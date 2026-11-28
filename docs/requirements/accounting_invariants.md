@@ -19,15 +19,18 @@ integer cents (CLAUDE.md rule 1). GL 1200 and GL 2400 are the account numbers gi
 ## Percentage of completion and WIP
 
 ### INV-POC1. Earned uses the unrounded percentage
-**Rule:** Earned = contract × (cost ÷ budget), computed with the unrounded percentage; only the percentage shown on screen is rounded.
+**Rule:** Earned = contract × (cost ÷ budget), computed with the full, unrounded percentage; the final earned amount is rounded once,
+half up, to the cent, and only the percentage shown on screen is otherwise rounded (owner 2026-11-28).
 **Example:** contract $1,200,000.00, budget $900,000.00, cost to date $300,000.00. Percentage complete is 33.333…%, shown as 33.3%.
 Earned = $1,200,000.00 × (300,000 ÷ 900,000) = $400,000.00. Using the shown 33.3% would give $399,600.00, which is wrong by $400.00.
-**Test:** `tests/test_invariant_poc_earned_unrounded.py`: earned is $400,000.00 for these numbers, never $399,600.00, and the shown
-percentage is 33.3%.
+Rounding: contract $100,000.00, cost $10,000.00, budget $30,000.00 gives $33,333.333…, rounded once to earned $33,333.33.
+**Test:** `tests/test_invariant_poc_earned_unrounded.py`: earned is $400,000.00 for the first numbers, never $399,600.00, with the shown
+percentage 33.3%; earned is $33,333.33 for the second; a result ending in exactly half a cent rounds up; nothing rounds before the final
+amount.
 
 ### INV-POC2. Over/(under) billing ties to the GL and the WIP schedule
-**Rule:** Over/(under) = billed − earned per job; total underbillings equal GL 1200, total overbillings equal GL 2400, and both equal
-the WIP schedule's columns.
+**Rule:** Over/(under) = billed − earned per job, using the rounded earned amount of INV-POC1; total underbillings equal GL 1200, total
+overbillings equal GL 2400, and both equal the WIP schedule's columns. The GL 1200 and 2400 entries use the same rounded amount.
 **Example:** Job A billed $450,000.00, earned $400,000.00: overbilled $50,000.00. Job B billed $350,000.00, earned $400,000.00:
 underbilled $50,000.00. GL 1200 = $50,000.00 (debit), GL 2400 = $50,000.00 (credit); the WIP schedule shows underbillings $50,000.00 and
 overbillings $50,000.00. The two jobs are not netted against each other.
@@ -79,11 +82,13 @@ $500,000.00, but anything that would leave it at $440,000.00 is refused.
 **Test:** `tests/test_invariant_billed_to_date_never_decreases.py`: a write that would lower billed to date is refused with nothing
 written.
 
-### INV-BIL2. The underbilling alert fires when a job is underbilled
-**Rule:** The underbilling alert shows for every job whose billed amount is below its earned amount.
-**Example:** Job B earned $400,000.00, billed $350,000.00: the alert shows for Job B (underbilled $50,000.00). Job A, billed above earned,
-gets no underbilling alert.
-**Test:** `tests/test_invariant_underbilling_alert.py`: the alert fires for Job B and not for Job A.
+### INV-BIL2. The underbilling alert fires when underbilling is above the company threshold
+**Rule:** The underbilling alert shows for every job whose underbilling (earned − billed) is above the company's underbilling threshold,
+a dollar amount in Settings (owner 2026-11-28; default $0.00, planning reading).
+**Example:** With the threshold at $1,000.00, a job underbilled by $10.00 gets no alert and a job underbilled by $1,500.00 does. With
+the default $0.00, any underbilling alerts; a job billed at or above earned never does.
+**Test:** `tests/test_invariant_underbilling_alert.py`: at a $1,000.00 threshold the $10.00 job does not alert and the $1,500.00 job does;
+at $0.00 a $0.01 underbilling alerts; an overbilled job never alerts.
 
 ## Screens
 
