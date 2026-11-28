@@ -1,11 +1,11 @@
-import sqlite3
-from tkinter import messagebox
-
+"""LEGACY user profile (Phase 3 rebuilds it). Security Phase 1 (AI-01): the signed-in user's own name and email are
+read and saved only through services.users; the role line is the person's roles in the open company."""
 import customtkinter as ctk
 
 from config import Theme
-from modules.services import auth
+from modules.services import auth, users
 from modules.services.errors import ServiceError
+from modules.ui_components import show_error, show_success
 
 
 def render_user_profile_view(parent_view, workspace_frame):
@@ -44,18 +44,16 @@ def render_user_profile_view(parent_view, workspace_frame):
 	col_r = ctk.CTkFrame(edit_card, fg_color="transparent")
 	col_r.grid(row=0, column=1, padx=25, pady=25, sticky="nsew")
 
+	session = getattr(parent_view, "session", None)
 	try:
-		with sqlite3.connect(parent_view.master_db_path) as conn:
-			conn.row_factory = sqlite3.Row
-			user_data = conn.execute(
-				"SELECT first_name, last_name, email, role FROM app_user WHERE username = ?",
-				(parent_view.current_user,),
-			).fetchone()
-	except sqlite3.Error as exc:
-		messagebox.showerror("Profile Error", f"Unable to read profile information: {exc}")
+		if session is None:
+			raise ServiceError("Sign in again to see your profile.")
+		user_data = users.own_profile(session)
+	except ServiceError as exc:
+		show_error(parent_view, "Profile not available", str(exc))
 		return
 
-	role_name = user_data["role"] if user_data and user_data["role"] else parent_view.current_role
+	role_name = parent_view.current_role
 	ctk.CTkLabel(col_l, text="Role:", font=Theme.body_font, anchor="w").pack(fill="x", pady=(5, 2))
 	role_entry = ctk.CTkEntry(col_l, height=36, fg_color=Theme.input_bg, border_color=Theme.glass_border, font=Theme.body_font)
 	role_entry.pack(fill="x", pady=(0, 15))
@@ -110,36 +108,25 @@ def render_user_profile_view(parent_view, workspace_frame):
 		email = ent_email.get().strip()
 		new_password = ent_pass.get()
 
+		# The profile first: a refused name or email must not leave the password already changed.
+		try:
+			users.update_own_profile(session, first_name, last_name, email)
+		except ServiceError as exc:
+			show_error(parent_view, "Profile not saved", str(exc))
+			return
 		if new_password:
-			session = getattr(parent_view, "session", None)
-			if session is None:
-				messagebox.showerror("Password Change", "Log in again to change your password.")
-				return
 			try:
 				auth.change_password(session, ent_current.get(), new_password)
 			except ServiceError as exc:
-				messagebox.showerror("Password Change", str(exc))
+				show_error(parent_view, "Password not changed",
+						   f"Your name and email were saved, but the password was not changed: {exc}")
 				return
-
-		try:
-			# Name and email are still saved here directly until Phase 3 rewrites this screen.
-			with sqlite3.connect(parent_view.master_db_path) as conn:
-				cursor = conn.cursor()
-				cursor.execute(
-					"UPDATE app_user SET first_name=?, last_name=?, email=? WHERE username=?",
-					(first_name, last_name, email, parent_view.current_user),
-				)
-				if cursor.rowcount != 1:
-					raise sqlite3.IntegrityError("The current user profile could not be found.")
-
-			parent_view.user_first_name = first_name or parent_view.current_user
-			parent_view.profile_card.configure(
-				text=f"{parent_view.current_user}\n[Role: {parent_view.current_role}]"
-			)
-			messagebox.showinfo("Success", "Master account profile updated successfully.")
-			parent_view.show_home_view()
-		except sqlite3.Error as exc:
-			messagebox.showerror("Profile Update Failed", f"Unable to save profile changes: {exc}")
+		parent_view.user_first_name = first_name or parent_view.current_user
+		parent_view.profile_card.configure(
+			text=f"{parent_view.current_user}\n[Role: {parent_view.current_role}]"
+		)
+		show_success(parent_view, "Profile saved", "Your profile was saved.")
+		parent_view.show_home_view()
 
 	ctk.CTkButton(
 		actions_bar,

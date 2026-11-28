@@ -17,13 +17,16 @@ from config import Theme  # noqa: E402
 from modules.sidebar import NavItem, Sidebar  # noqa: E402
 
 FAKE_ITEMS = (
-    NavItem("MAIN CHANNELS", "Flight Deck Base", "home", None, "⌂"),
-    NavItem("CUSTOMERS SYSTEMS", "Customers Flight Deck", "customers.dashboard", ("Master", "Admin"), "◈"),
-    NavItem("CUSTOMERS SYSTEMS", "Customer List", "customers.list", ("Master", "Admin"), "☰"),
-    NavItem("CUSTOMERS SYSTEMS", "Create / Edit Customers", "customers.create", ("Master", "Admin"), "✚"),
-    NavItem("REVENUES CORE TOOLS", "Billing & Invoices", "billing", ("Master", "Admin", "Accountant"), "▤"),
-    NavItem("OPERATIONS & COST (AP)", "Workforce HR & Payroll", "payroll", ("Master", "Accountant"), "⏲"),
+    NavItem("MAIN CHANNELS", "Flight Deck Base", "home", "⌂"),
+    NavItem("CUSTOMERS SYSTEMS", "Customers Flight Deck", "customers.dashboard", "◈"),
+    NavItem("CUSTOMERS SYSTEMS", "Customer List", "customers.list", "☰"),
+    NavItem("CUSTOMERS SYSTEMS", "Create / Edit Customers", "customers.create", "✚"),
+    NavItem("REVENUES CORE TOOLS", "Billing & Invoices", "billing", "▤"),
+    NavItem("OPERATIONS & COST (AP)", "Workforce HR & Payroll", "payroll", "⏲"),
 )
+# Fake access per previewed role (the app asks nav_access_model for the open company).
+FAKE_HIDDEN = {"Master": set(), "Admin": {"payroll"}, "Accountant": {"customers.dashboard", "customers.list",
+                                                                     "customers.create"}}
 
 
 def build_preview(role="Master", active="home", user_name="preview user", items=FAKE_ITEMS, root=None):
@@ -47,7 +50,9 @@ def build_preview(role="Master", active="home", user_name="preview user", items=
         sidebar.set_assistant_open(state["open"])
         status.configure(text=f"assistant open = {state['open']}")
 
-    sidebar = Sidebar(root, items=items, current_role=role, user_name=user_name,
+    hidden = FAKE_HIDDEN.get(role, set())
+    sidebar = Sidebar(root, items=items, can_open=lambda key: key not in hidden, role_label=role,
+                      user_name=user_name,
                       on_navigate=navigate, on_user_click=lambda: navigate(None),
                       on_toggle_assistant=toggle, assistant_open=state["open"])
     sidebar.grid(row=0, column=0, sticky="nsw")

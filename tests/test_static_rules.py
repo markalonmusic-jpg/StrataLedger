@@ -20,20 +20,23 @@ CONNECT_ALLOWED_FILES = {"modules/database.py"}
 CONNECT_ALLOWED_PREFIXES = ("tests/", "scripts/", "tools/")
 
 # Rule 11 offenders today. Remove each file when Phase 3 rewrites it.
+# Security Phase 1 (AA-01, AI-01) removed the legacy payroll, billing, wizard, registry and profile views.
+# app_strata.pyw keeps the signed-out launcher list until security Phase 2 (AA-03) removes it.
 CONNECT_ALLOW_LIST = {
     "app_strata.pyw",
-    "modules/views_billing.py",
-    "modules/views_payroll.py",
-    "modules/views_registry.py",
-    "modules/views_user_profile.py",
-    "modules/views_wizard.py",
 }
 
 # Rule 12 offenders today (print in modules/). Remove each file when Phase 3
 # rewrites it.
-PRINT_ALLOW_LIST = {
-    "modules/views_registry.py",
-    "modules/views_wizard.py",
+PRINT_ALLOW_LIST = set()
+
+# AI-01: a screen reaches data only through services, so no view, shared widget, screen model or the app opens
+# a connection by any route (sqlite3.connect or modules.database). The staff picker in views_new_user.py reads the
+# master before login until security Phase 2 (AA-03) removes it. This list only shrinks.
+CONNECTION_OPENERS = {"connect", "get_connection", "get_readonly_connection", "read_connection", "write_transaction"}
+VIEW_CONNECTION_ALLOW_LIST = {
+    "app_strata.pyw",
+    "modules/views_new_user.py",
 }
 
 
@@ -96,6 +99,41 @@ def test_connect_allow_list_has_no_stale_entries():
     assert not stale, f"remove from CONNECT_ALLOW_LIST (no longer offending): {sorted(stale)}"
 
 
+def _is_connection_opener(func):
+    name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+    return name in CONNECTION_OPENERS
+
+
+def screen_connection_offenders():
+    """Screens (views, sidebar, shared widgets, screen models) and the app that open a connection themselves."""
+    found = {}
+    for path, rel in project_sources():
+        is_screen = rel == "app_strata.pyw" or (rel.startswith("modules/") and "/" not in rel[len("modules/"):])
+        if not is_screen or rel == "modules/database.py":
+            continue
+        lines = find_calls(path, _is_connection_opener)
+        if lines:
+            found[rel] = lines
+    return found
+
+
+def test_no_screen_opens_a_connection_outside_the_allow_list():
+    new = {f: lines for f, lines in screen_connection_offenders().items() if f not in VIEW_CONNECTION_ALLOW_LIST}
+    assert not new, f"a screen opened a connection; call a service instead (AI-01): {new}"
+
+
+def test_view_connection_allow_list_has_no_stale_entries():
+    stale = VIEW_CONNECTION_ALLOW_LIST - set(screen_connection_offenders())
+    assert not stale, f"remove from VIEW_CONNECTION_ALLOW_LIST (no longer offending): {sorted(stale)}"
+
+
+def test_screen_connection_check_sees_both_routes():
+    sample = "import sqlite3\nfrom modules import database\nsqlite3.connect('x')\ndatabase.get_readonly_connection('y')\n"
+    tree = ast.parse(sample)
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_connection_opener(n.func)]
+    assert len(calls) == 2
+
+
 def test_no_print_in_modules_outside_allow_list():
     new = {f: lines for f, lines in print_offenders().items() if f not in PRINT_ALLOW_LIST}
     assert not new, f"print() in modules/ (rule 12): {new}"
@@ -138,9 +176,13 @@ DENY_CALLS = {"authorize", "deny", "_deny", "_deny_master"}
 #    authorizes ledger.verify first; checkpoint_on_close, system upkeep when a company is closed or the app
 #    exits (it signs the ledger head as the closing user; audit design 2.6); and record_close_checkpoint, which
 #    authorizes period.close (called only by the period and year closes, after they authorized it).
+#  * users.update_own_profile: self-service on the signed-in user's own master row (name and email), like
+#    change_password; no company permission applies (owner, 2026-11-28, security Phase 1). It re-reads the user
+#    (active_user) before writing, and a non-Master gets the neutral message for another user's email.
 RULE_10_EXCLUDED = {
     "tx.py:write_transaction", "authz.py:_write_access_event",
     "auth.py:create_first_master", "auth.py:change_password", "auth.py:recover_master", "auth.py:_auth_write",
+    "users.py:update_own_profile",
     "periods.py:ensure_upcoming_years", "ledger_verify.py:_record",
 }
 

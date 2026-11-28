@@ -47,9 +47,11 @@ def _navigate(app_module, key):
     class StandIn:
         navigate_to = app_module.App.navigate_to
         switch_customers_view = app_module.App.switch_customers_view
-        show_billing_invoices_view = app_module.App.show_billing_invoices_view
         show_payroll_view = app_module.App.show_payroll_view
         workspace_content = _Workspace()
+
+        def may_open(self, page_key):   # access is tested in test_two_company_roles.py; this maps routes only
+            return True
 
         def show_home_view(self):
             opened.append(APP_DRAWN)

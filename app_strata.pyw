@@ -6,20 +6,19 @@ from tkinter import filedialog, messagebox
 
 from config import BASE_PROJECT_DIR, MASTER_DB_PATH, UPLOAD_DIR, Theme
 from modules.views_dashboard import render_dashboard_flight_deck
-from modules.views_billing import render_billing_view
 from modules.database import (
     SchemaUpgradeBlockedError,
     ensure_company_database as initialize_company_database,
     ensure_master_database as initialize_master_database,
 )
-from modules import first_run_model, platform_support
+from modules import first_run_model, nav_access_model, platform_support
 from modules.views_first_run import render_first_run, show_unreadable_master
 from modules.views_new_company import render_create_company_form
 from modules.views_new_user import render_new_user_form
 from modules.views_payroll import render_payroll_view, save_payroll_record as persist_payroll_record
 from modules.views_registry import render_customer_master_registry
 from modules.views_user_profile import render_user_profile_view
-from modules.views_wizard import CustomerIntakeWizard
+from modules.ui_components import show_error, show_info
 from modules.font_loader import ensure_inter_font
 from modules.sidebar import NavItem, Sidebar
 import config
@@ -49,18 +48,19 @@ def start_logging():
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
-# Sidebar navigation: (group, label, page_key, roles, glyph). roles=None means
-# every role; the role lists are the checks the sidebar already applied.
-_CUSTOMER_ROLES = ("Master", "Admin", "Accountant", "AR", "Sales")
+# Sidebar navigation: (group, label, page_key, glyph). Which items show is nav_access_model.can_open for the open
+# company (security Phase 1, AA-01). Billing and Create / Edit Customers are switched off until Phase 3 rebuilds them
+# (owner, 2026-11-28): the old screens could not save to the baseline schema.
 NAV_ITEMS = (
-    NavItem("MAIN CHANNELS", "Flight Deck Base", "home", None, "⌂"),
-    NavItem("CUSTOMERS SYSTEMS", "Customers Flight Deck", "customers.dashboard", _CUSTOMER_ROLES, "◈"),
-    NavItem("CUSTOMERS SYSTEMS", "Customer List", "customers.list", _CUSTOMER_ROLES, "☰"),
-    NavItem("CUSTOMERS SYSTEMS", "Create / Edit Customers", "customers.create", _CUSTOMER_ROLES, "✚"),
-    NavItem("REVENUES CORE TOOLS", "Billing & Invoices", "billing", ("Master", "Admin", "Accountant", "AR"), "▤"),
-    NavItem("OPERATIONS & COST (AP)", "Workforce HR & Payroll", "payroll", ("Master", "Admin", "Accountant", "HR"), "⏲"),
+    NavItem("MAIN CHANNELS", "Flight Deck Base", "home", "⌂"),
+    NavItem("CUSTOMERS SYSTEMS", "Customers Flight Deck", "customers.dashboard", "◈"),
+    NavItem("CUSTOMERS SYSTEMS", "Customer List", "customers.list", "☰"),
+    NavItem("OPERATIONS & COST (AP)", "Workforce HR & Payroll", "payroll", "⏲"),
 )
-_CUSTOMER_VIEW_KEYS = {"Dashboard": "customers.dashboard", "Master": "customers.list", "Create": "customers.create"}
+_CUSTOMER_VIEW_KEYS = {"Dashboard": "customers.dashboard", "Master": "customers.list"}
+SWITCHED_OFF_CUSTOMER_EDIT = ("Creating and editing customers is switched off until the new Customers screen is built; "
+                              "use the Customer List to look a customer up.")
+SWITCHED_OFF_BILLING = "Billing is switched off until the new invoice screen is built, so this chat cannot open it."
 
 
 class App(ctk.CTk):
@@ -270,7 +270,7 @@ class App(ctk.CTk):
             return
         self.context = context
         self.current_user = self.session.username
-        self.current_role = "Master" if self.session.is_master else (self.session.legacy_role or "User")
+        self.current_role = nav_access_model.role_label(context)   # roles in THIS company, never a global role
         self.user_first_name = self.session.first_name or self.session.username
         self.db = context.company_db_path
         self.active_company_name = company_name
@@ -379,7 +379,8 @@ class App(ctk.CTk):
         self.sidebar = Sidebar(
             self,
             items=NAV_ITEMS,
-            current_role=self.current_role,
+            can_open=lambda page_key: nav_access_model.can_open(self.context, page_key),
+            role_label=self.current_role,
             user_name=self.current_user,
             on_navigate=self.navigate_to,
             on_user_click=self.show_user_profile_edit_view,
@@ -554,8 +555,6 @@ class App(ctk.CTk):
             "home": self.show_home_view,
             "customers.dashboard": lambda: self.switch_customers_view("Dashboard"),
             "customers.list": lambda: self.switch_customers_view("Master"),
-            "customers.create": lambda: self.switch_customers_view("Create"),
-            "billing": self.show_billing_invoices_view,
             "payroll": self.show_payroll_view,
         }
         handlers[page_key]()
@@ -702,12 +701,21 @@ class App(ctk.CTk):
         self.reset_session()
         self.show_no_company_open_screen()
 
-    def show_billing_invoices_view(self, cust="", amt=""):
-        self.set_active_nav("billing")
-        self.set_breadcrumb("PLATFORM", "REVENUE", "BILLING")
-        render_billing_view(self, self.workspace_content, cust, amt)
+    def may_open(self, page_key):
+        """Point-of-use check (AA-01): the person's roles in the open company; a refusal is logged and shown.
+
+        A fresh context (R19), so a refusal is logged at the time it happens, not when the company was opened.
+        """
+        try:
+            nav_access_model.require_open(self.action_context(), page_key)
+        except ServiceError as exc:
+            show_error(self, "Not available", str(exc))
+            return False
+        return True
 
     def show_payroll_view(self):
+        if not self.may_open("payroll"):
+            return
         self.set_active_nav("payroll")
         self.set_breadcrumb("PLATFORM", "OPERATIONS", "PAYROLL")
         render_payroll_view(self, self.workspace_content)
@@ -740,24 +748,25 @@ class App(ctk.CTk):
                 status="Attachment noted",
             )
 
+        # The assistant opens no screen on its own (AA-01): it used to open billing, which is switched off.
         cmd_lower = cmd.lower()
         if "bill" in cmd_lower or "invoice" in cmd_lower:
-            self.show_billing_invoices_view("Extracted Client", "1250.00")
-            self.add_chat_message(
-                "Opened the billing workspace with a sample invoice draft.",
-                role="assistant",
-                status="Workspace action",
-            )
+            self.add_chat_message(SWITCHED_OFF_BILLING, role="assistant", status="Not available")
         elif cmd:
             self.add_chat_message(
-                "This chat can open the billing workspace for invoice-related requests.",
+                "This chat cannot open screens yet; use the sidebar.",
                 role="assistant",
-                status="Available action",
+                status="Not available",
             )
         return "break"
 
     def switch_customers_view(self, target_view, edit_id=None):
-        self.set_active_nav(_CUSTOMER_VIEW_KEYS.get(target_view))
+        if target_view not in _CUSTOMER_VIEW_KEYS:   # "Create": the customer wizard is switched off until Phase 3
+            show_info(self, "Customers", SWITCHED_OFF_CUSTOMER_EDIT)
+            return
+        if not self.may_open(_CUSTOMER_VIEW_KEYS[target_view]):
+            return
+        self.set_active_nav(_CUSTOMER_VIEW_KEYS[target_view])
         for child in self.workspace_content.winfo_children():
             child.destroy()
         if target_view == "Dashboard":
@@ -766,8 +775,6 @@ class App(ctk.CTk):
         elif target_view == "Master":
             self.set_breadcrumb("PLATFORM", "CUSTOMERS", "CUSTOMER LIST")
             render_customer_master_registry(self, self.workspace_content)
-        elif target_view == "Create":
-            CustomerIntakeWizard(self, self.workspace_content, edit_contact_id=edit_id)
 
 
 if __name__ == "__main__":

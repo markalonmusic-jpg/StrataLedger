@@ -1,7 +1,11 @@
+"""LEGACY customer list (Phase 3 rebuilds it). Security Phase 1 (AA-01, AI-01): rows come only from
+contacts.list_customers, which needs ar.view or customer.manage in the open company. Opening a row is switched off
+with the customer wizard."""
 import customtkinter as ctk
-import sqlite3
 from tkinter import ttk
 from config import Theme
+from modules.services import contacts
+from modules.services.errors import ServiceError
 
 def render_customer_master_registry(parent_view, workspace_frame):
     view_frame = ctk.CTkFrame(workspace_frame, corner_radius=0, fg_color="transparent")
@@ -58,50 +62,25 @@ def render_customer_master_registry(parent_view, workspace_frame):
     tree.column("financials", width=180, anchor="w")
     tree.column("region", width=100, anchor="w")
 
-    # 📊 LIVE DATABASE DATA SYNC LINK
     try:
-        conn = sqlite3.connect(parent_view.db)
-        cursor = conn.cursor()
-        
-        # Select active records from database matching contacts
-        contacts = cursor.execute("""
-            SELECT c.contact_id, c.name, c.entity_type, c.address,
-                   CASE WHEN s.contact_id IS NOT NULL THEN 'B2B SaaS Subscriptions' ELSE 'Construction Contracts' END as channel
-            FROM contact c
-            LEFT JOIN saas_subscription s ON c.contact_id = s.contact_id
-            WHERE c.is_customer = 1 AND c.is_active = 1
-        """).fetchall()
-        
-        for row in contacts:
-            c_id, name, entity, addr, channel = row
-            # Format row data safely to mirror visual design parameters
-            tree.insert("", "end", values=(
-                c_id, 
-                name, 
-                entity if entity else "Corp", 
-                channel, 
-                "Balance: $0.00 (Current)", 
-                addr if addr else "NCR (PH)"
-            ))
-        conn.close()
-    except Exception as e:
-        print(f"Error querying live rows from contact registry database space: {str(e)}")
+        customers = contacts.list_customers(parent_view.action_context())
+    except ServiceError as exc:
+        ctk.CTkLabel(grid_frame, text=str(exc), font=Theme.body_font, text_color=Theme.error_glow,
+                     wraplength=600).grid(row=0, column=0, padx=20, pady=40)
+        return
+    for row in customers:
+        channel = "B2B SaaS Subscriptions" if row["has_subscription"] else "Construction Contracts"
+        tree.insert("", "end", values=(
+            row["contact_id"],
+            row["name"],
+            row["entity_type"] or "Corp",
+            channel,
+            "Balance: $0.00 (Current)",
+            row["address"] or "NCR (PH)",
+        ))
 
     tree.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
     
     scrollbar = ttk.Scrollbar(grid_frame, orient="vertical", command=tree.yview)
     tree.configure(yscrollcommand=scrollbar.set)
     scrollbar.grid(row=0, column=1, sticky="ns", pady=10)
-
-    # MOUSE ROUTING HANDLER LAYER
-    def handle_double_click_row(event):
-        selected_item = tree.selection()
-        if not selected_item:
-            return
-            
-        row_values = tree.item(selected_item, "values")
-        if row_values:
-            target_contact_id = int(row_values[0])  # Extracts genuine database primary key index
-            parent_view.switch_customers_view("Create", edit_id=target_contact_id)
-
-    tree.bind("<Double-Button-1>", handle_double_click_row)

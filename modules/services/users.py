@@ -15,6 +15,9 @@ a parent covers its subsidiaries). On top of that:
 * reset_password: the Master for anyone; others with company.users.manage only
   for users in their companies, never for the Master or anyone holding Admin.
 * A non-Master creating a user whose email exists gets a neutral message.
+* own_profile / update_own_profile: any signed-in, active user reads and changes their own name and email;
+  no company permission applies (owner, 2026-11-28, security Phase 1). Passwords change only through
+  auth.change_password.
 """
 from modules.services import auth, authz, passwords
 from modules.services.auth import _Actor, active_user, require_master
@@ -96,6 +99,33 @@ def reset_password(session, target_user_id, new_password):
         auth.clear_throttle(conn, target["username"])
         auth._insert_event(conn, "Password reset", username=target["username"], user_id=target_user_id,
                            actor_user_id=session.user_id)
+
+
+def own_profile(session):
+    """The signed-in user's own username, first name, last name and email."""
+    active_user(session)
+    conn = read_connection(session.master_db_path)
+    try:
+        row = conn.execute("SELECT username, first_name, last_name, email FROM app_user WHERE user_id = ?",
+                           (session.user_id,)).fetchone()
+    finally:
+        conn.close()
+    return {"username": row["username"], "first_name": row["first_name"], "last_name": row["last_name"],
+            "email": row["email"]}
+
+
+def update_own_profile(session, first_name, last_name, email):
+    """Change the signed-in user's own first name, last name and email (self-service, no permission code)."""
+    auth.check_person(first_name, last_name, email)
+    actor = active_user(session)
+    email = email.strip()
+    with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
+        if conn.execute("SELECT 1 FROM app_user WHERE lower(email) = lower(?) AND user_id <> ?",
+                        (email, session.user_id)).fetchone():
+            raise ValidationError("That email address is already used by another user"
+                                  if actor["is_master"] == 1 else NEUTRAL_EMAIL)
+        conn.execute("UPDATE app_user SET first_name = ?, last_name = ?, email = ? WHERE user_id = ?",
+                     (first_name.strip(), last_name.strip(), email, session.user_id))
 
 
 def authorize_reset(session, actor, target):

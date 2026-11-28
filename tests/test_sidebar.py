@@ -13,10 +13,12 @@ from config import Theme  # noqa: E402
 from modules.sidebar import NavItem, Sidebar, initials_for, visible_items  # noqa: E402
 
 ITEMS = (
-    NavItem("MAIN", "Home", "home", None, "⌂"),
-    NavItem("MONEY", "Billing", "billing", ("Master", "AR"), "▤"),
-    NavItem("MONEY", "Payroll", "payroll", ("Master", "HR"), "⏲"),
+    NavItem("MAIN", "Home", "home", "⌂"),
+    NavItem("MONEY", "Billing", "billing", "▤"),
+    NavItem("MONEY", "Payroll", "payroll", "⏲"),
 )
+# What each stand-in person may open; the app asks nav_access_model for the open company instead.
+OPENS = {"Master": {"home", "billing", "payroll"}, "AR": {"home", "billing"}, "HR": {"home", "payroll"}}
 
 
 @pytest.fixture
@@ -30,7 +32,8 @@ def root(tk_app):
 
 def build(root, role="Master", calls=None):
     calls = calls if calls is not None else []
-    sidebar = Sidebar(root, items=ITEMS, current_role=role, user_name="mark aglugub",
+    sidebar = Sidebar(root, items=ITEMS, can_open=lambda key: key in OPENS[role], role_label=role,
+                      user_name="mark aglugub",
                       on_navigate=lambda key: calls.append(("nav", key)),
                       on_user_click=lambda: calls.append(("user", None)),
                       on_toggle_assistant=lambda: calls.append(("toggle", None)),
@@ -47,10 +50,10 @@ def test_builds_and_destroys(root):
     root.update_idletasks()
 
 
-def test_role_filter_matches_the_old_rule(root):
+def test_items_follow_can_open(root):
     sidebar, _ = build(root, role="AR")
     assert set(sidebar.rows) == {"home", "billing"}
-    assert [i.page_key for i in visible_items(ITEMS, "HR")] == ["home", "payroll"]
+    assert [i.page_key for i in visible_items(ITEMS, OPENS["HR"].__contains__)] == ["home", "payroll"]
 
 
 def test_set_active_switches_styling(root):
@@ -115,8 +118,9 @@ def test_preview_tool_builds_and_destroys(root):
 
 
 def test_scrolls_only_when_items_overflow(root):
-    many = ITEMS + tuple(NavItem("MORE", f"Item {n}", f"more.{n}", None, "") for n in range(30))
-    sidebar = Sidebar(root, items=many, current_role="Master", user_name="u", on_navigate=lambda k: None,
+    many = ITEMS + tuple(NavItem("MORE", f"Item {n}", f"more.{n}", "") for n in range(30))
+    sidebar = Sidebar(root, items=many, can_open=lambda key: True, role_label="Master", user_name="u",
+                      on_navigate=lambda k: None,
                       on_user_click=lambda: None, on_toggle_assistant=lambda: None, assistant_open=False)
     sidebar.grid(row=0, column=0, sticky="nsw")
     root.geometry("300x400")

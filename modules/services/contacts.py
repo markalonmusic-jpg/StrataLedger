@@ -20,10 +20,11 @@ from modules.services.errors import DuplicateContactError, NotFoundError, Valida
 from modules.services.tx import read_connection, write_transaction
 
 __all__ = ["DuplicateContactError", "code_prefix", "format_code", "create_contact", "update_contact",
-           "deactivate_contact", "make_customer", "make_vendor", "find_duplicates"]
+           "deactivate_contact", "make_customer", "make_vendor", "find_duplicates", "list_customers"]
 
 CUSTOMER_PERMISSION = "customer.manage"
 VENDOR_PERMISSION = "vendor.manage"
+RECEIVABLES_VIEW = "ar.view"
 ARTICLES = {"the", "a", "an"}
 EDITABLE_FIELDS = ("name", "bir_registered_name", "entity_type", "email", "phone", "address", "tax_id",
                    "mailing_street", "mailing_city", "mailing_state", "mailing_zip", "is_employee")
@@ -157,6 +158,29 @@ def find_duplicates(context, name, tax_id=None, email=None):
         return _find(conn, name, tax_id, email, show)
     finally:
         conn.close()
+
+
+def list_customers(context):
+    """Active customers for the customer list, by name: contact_id, customer_code, name, entity_type, address and
+    has_subscription (a SaaS subscription row exists).
+
+    Needs ar.view or customer.manage in the open company (security Phase 1, owner 2026-11-28); a denial is logged
+    for customer.manage.
+    """
+    permission = RECEIVABLES_VIEW if is_allowed(context, RECEIVABLES_VIEW) else CUSTOMER_PERMISSION
+    authorize(context, permission, record_type="contact")
+    conn = read_connection(context.company_db_path)
+    try:
+        rows = conn.execute(
+            "SELECT c.contact_id, c.customer_code, c.name, c.entity_type, c.address, "
+            "CASE WHEN s.contact_id IS NULL THEN 0 ELSE 1 END AS has_subscription "
+            "FROM contact c LEFT JOIN saas_subscription s ON s.contact_id = c.contact_id "
+            "WHERE c.is_customer = 1 AND c.is_active = 1 ORDER BY c.name, c.contact_id").fetchall()
+    finally:
+        conn.close()
+    return [{"contact_id": r["contact_id"], "customer_code": r["customer_code"], "name": r["name"],
+             "entity_type": r["entity_type"], "address": r["address"], "has_subscription": r["has_subscription"] == 1}
+            for r in rows]
 
 
 def create_contact(context, name, *, is_customer=False, is_vendor=False, is_employee=False,

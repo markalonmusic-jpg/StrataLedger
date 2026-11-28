@@ -1,9 +1,12 @@
-import sqlite3
-from tkinter import messagebox
-
+"""LEGACY time entry screen (Phase 3 rebuilds it). Security Phase 1 (AA-01, AI-01): it saves only through
+services.time_entries, which checks time.enter and payroll.view in the open company; the app checks the same codes
+before drawing it (nav_access_model)."""
 import customtkinter as ctk
 
 from config import Theme
+from modules.services import time_entries
+from modules.services.errors import ServiceError
+from modules.ui_components import show_error, show_success
 
 
 def render_payroll_view(parent_view, workspace_frame):
@@ -60,24 +63,17 @@ def render_payroll_view(parent_view, workspace_frame):
 
 
 def save_payroll_record(parent_view):
-    employee_id = parent_view.emp_inp.get().strip()
-    hours = parent_view.hours_inp.get().strip()
-    wage = parent_view.wage_inp.get().strip()
-    burden = parent_view.burden_inp.get().strip()
-    if not all((employee_id, hours, wage, burden)):
-        return
-
     try:
-        with sqlite3.connect(parent_view.db) as conn:
-            conn.execute(
-                "INSERT INTO time_entry (contact_id, work_date, hours, wage_cents, burden_cents) "
-                "VALUES (?, DATE('now'), ?, ?, ?)",
-                (employee_id, hours, wage, burden),
-            )
-        messagebox.showinfo("Success", "Labor run logged successfully inside database space.")
-        parent_view.emp_inp.delete(0, ctk.END)
-        parent_view.hours_inp.delete(0, ctk.END)
-        parent_view.wage_inp.delete(0, ctk.END)
-        parent_view.burden_inp.delete(0, ctk.END)
-    except sqlite3.Error as exc:
-        messagebox.showerror("Error", str(exc))
+        time_entries.create_time_entry(
+            parent_view.action_context(),
+            contact_id=parent_view.emp_inp.get().strip(),
+            hours=parent_view.hours_inp.get().strip(),
+            wage_cents=parent_view.wage_inp.get().strip(),
+            burden_cents=parent_view.burden_inp.get().strip(),
+        )
+    except ServiceError as exc:
+        show_error(parent_view, "Time entry not saved", str(exc))
+        return
+    show_success(parent_view, "Time entry saved", "The time entry was saved.")
+    for entry in (parent_view.emp_inp, parent_view.hours_inp, parent_view.wage_inp, parent_view.burden_inp):
+        entry.delete(0, ctk.END)

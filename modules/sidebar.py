@@ -15,8 +15,8 @@ import customtkinter as ctk
 
 from config import Theme
 
-NavItem = namedtuple("NavItem", "group label page_key roles glyph")
-NavItem.__doc__ = """One navigation entry. roles=None means every role sees it."""
+NavItem = namedtuple("NavItem", "group label page_key glyph")
+NavItem.__doc__ = """One navigation entry. Whether it shows is the app's can_open(page_key) for the open company."""
 
 
 def initials_for(name):
@@ -27,9 +27,9 @@ def initials_for(name):
     return (words[0][0] + (words[1][0] if len(words) > 1 else "")).upper()
 
 
-def visible_items(items, current_role):
-    """Items the role may see (the same rule the old sidebar applied inline)."""
-    return [item for item in items if item.roles is None or current_role in item.roles]
+def visible_items(items, can_open):
+    """Items whose page the person may open in the open company (can_open(page_key) -> bool; AA-01)."""
+    return [item for item in items if can_open(item.page_key)]
 
 
 def _glyph_font_available(widget):
@@ -235,7 +235,7 @@ class AssistantToggle(ctk.CTkFrame, _Activatable):
 class Sidebar(ctk.CTkFrame):
     """Fixed-width, full-height sidebar: header, user card, scrolling nav, pinned toggle."""
 
-    def __init__(self, master, *, items, current_role, user_name, on_navigate,
+    def __init__(self, master, *, items, can_open, role_label, user_name, on_navigate,
                  on_user_click, on_toggle_assistant, assistant_open):
         super().__init__(master, width=Theme.sidebar_width, corner_radius=0, fg_color=Theme.sidebar_bg,
                          border_width=1, border_color=Theme.glass_border)
@@ -257,7 +257,7 @@ class Sidebar(ctk.CTkFrame):
                      text_color=Theme.accent_text).pack(side="left")
 
         # 2. User card.
-        self.user_card = UserCard(self, user_name, current_role, on_user_click)
+        self.user_card = UserCard(self, user_name, role_label, on_user_click)
         self.user_card.grid(row=1, column=0, sticky="ew", padx=Theme.pad_md, pady=(0, Theme.pad_md))
 
         # 3. Navigation, scrolling when it overflows.
@@ -267,7 +267,7 @@ class Sidebar(ctk.CTkFrame):
         self.nav.grid(row=2, column=0, sticky="nsew", padx=(Theme.pad_sm, Theme.pad_xs))
         self.nav.grid_columnconfigure(0, weight=1)
         show_glyph = _glyph_font_available(self)
-        allowed = {item.page_key for item in visible_items(items, current_role)}
+        allowed = {item.page_key for item in visible_items(items, can_open)}
         row_index = 0
         groups = []
         for item in items:  # group labels show even when every item is hidden (as before)
