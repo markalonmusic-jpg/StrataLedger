@@ -1,0 +1,119 @@
+# Accounting invariants
+
+Requirements, 2026-11-28 (owner). Each invariant is always on: it is an integrity rule in the sense of CLAUDE.md section 0, not a
+configurable control. Each has an ID, the rule in one line, an example with numbers, and the test that proves it. The tests do not
+exist yet; each is written first (failing) before the code that satisfies it. Money in examples is shown in dollars; the code holds
+integer cents (CLAUDE.md rule 1). GL 1200 and GL 2400 are the account numbers given by the owner for underbillings and overbillings.
+
+| ID | Area |
+|---|---|
+| INV-POC1 to INV-POC3 | Percentage of completion and WIP |
+| INV-GL1, INV-GL2 | Ledger balance |
+| INV-AR1 | Receivables |
+| INV-AP1 | Payables |
+| INV-BIL1, INV-BIL2 | Billing and alerts |
+| INV-UI1 | Screens |
+| INV-PL1 | Period and area locks |
+| INV-CRM1 | Leads and pipeline |
+
+## Percentage of completion and WIP
+
+### INV-POC1. Earned uses the unrounded percentage
+**Rule:** Earned = contract × (cost ÷ budget), computed with the unrounded percentage; only the percentage shown on screen is rounded.
+**Example:** contract $1,200,000.00, budget $900,000.00, cost to date $300,000.00. Percentage complete is 33.333…%, shown as 33.3%.
+Earned = $1,200,000.00 × (300,000 ÷ 900,000) = $400,000.00. Using the shown 33.3% would give $399,600.00, which is wrong by $400.00.
+**Test:** `tests/test_invariant_poc_earned_unrounded.py`: earned is $400,000.00 for these numbers, never $399,600.00, and the shown
+percentage is 33.3%.
+
+### INV-POC2. Over/(under) billing ties to the GL and the WIP schedule
+**Rule:** Over/(under) = billed − earned per job; total underbillings equal GL 1200, total overbillings equal GL 2400, and both equal
+the WIP schedule's columns.
+**Example:** Job A billed $450,000.00, earned $400,000.00: overbilled $50,000.00. Job B billed $350,000.00, earned $400,000.00:
+underbilled $50,000.00. GL 1200 = $50,000.00 (debit), GL 2400 = $50,000.00 (credit); the WIP schedule shows underbillings $50,000.00 and
+overbillings $50,000.00. The two jobs are not netted against each other.
+**Test:** `tests/test_invariant_wip_ties_to_gl.py`: for these two jobs, GL 1200, GL 2400 and the WIP schedule columns all equal $50,000.00.
+
+### INV-POC3. GL revenue by job equals earned
+**Rule:** For every job, contract revenue in the GL tagged to that job equals the job's earned amount.
+**Example:** Job A earned $400,000.00 and billed $450,000.00. The GL holds $400,000.00 of revenue tagged to Job A (the $50,000.00
+difference sits in GL 2400, not in revenue).
+**Test:** `tests/test_invariant_gl_revenue_equals_earned.py`: for each job, the sum of revenue lines tagged to the job equals earned.
+
+## Ledger balance
+
+### INV-GL1. Every journal entry balances
+**Rule:** In every journal entry, total debits equal total credits.
+**Example:** Debit Accounts receivable $1,250.00, credit Revenue $1,250.00 posts. Debit $1,250.00 against credit $1,249.99 is refused, and
+nothing is posted.
+**Test:** `tests/test_invariant_entries_balance.py`: every posted entry has debits equal to credits, and an entry out by $0.01 is
+refused with nothing written.
+
+### INV-GL2. The balance sheet balances
+**Rule:** On every balance sheet, total assets equal total liabilities plus total equity (current-year earnings included).
+**Example:** Assets $500,000.00 = liabilities $300,000.00 + equity $200,000.00, of which $40,000.00 is current-year earnings.
+**Test:** `tests/test_invariant_balance_sheet_balances.py`: for any as-of date, assets minus (liabilities + equity) is $0.00.
+
+## Receivables
+
+### INV-AR1. An open invoice is in AR and in the GL
+**Rule:** Every invoice with an open balance appears in AR (the aging) and in the GL accounts-receivable balance, for the same amount.
+**Example:** Invoice 1001 for $5,000.00 with $2,000.00 received is open for $3,000.00. The AR aging lists 1001 at $3,000.00 and the GL
+accounts-receivable balance includes the same $3,000.00.
+**Test:** `tests/test_invariant_open_invoice_in_ar_and_gl.py`: each open invoice is in the aging at its open balance, and the aging total
+equals the GL accounts-receivable balance.
+
+## Payables
+
+### INV-AP1. No payment is dated before its bill
+**Rule:** A payment applied to a bill cannot be dated earlier than that bill.
+**Example:** Bill dated 2026-03-10. A payment dated 2026-03-09 is refused; one dated 2026-03-10 is accepted.
+**Test:** `tests/test_invariant_payment_not_before_bill.py`: a payment one day before the bill date is refused with nothing written, and
+one on the bill date posts.
+
+## Billing and alerts
+
+### INV-BIL1. Billed to date never goes down
+**Rule:** A job's billed-to-date amount never decreases.
+**Example:** After pay application 3, Job A's billed to date is $450,000.00. Pay application 4 may raise it, for example to
+$500,000.00, but anything that would leave it at $440,000.00 is refused.
+**Test:** `tests/test_invariant_billed_to_date_never_decreases.py`: a write that would lower billed to date is refused with nothing
+written.
+
+### INV-BIL2. The underbilling alert fires when a job is underbilled
+**Rule:** The underbilling alert shows for every job whose billed amount is below its earned amount.
+**Example:** Job B earned $400,000.00, billed $350,000.00: the alert shows for Job B (underbilled $50,000.00). Job A, billed above earned,
+gets no underbilling alert.
+**Test:** `tests/test_invariant_underbilling_alert.py`: the alert fires for Job B and not for Job A.
+
+## Screens
+
+### INV-UI1. Every banner number equals the rows it links to
+**Rule:** A number shown on a banner (count or amount) equals the count or total of the rows its link opens.
+**Example:** A banner reads "3 overdue invoices, $12,500.00". Its link opens a list of exactly 3 invoices whose open balances total
+$12,500.00.
+**Test:** `tests/test_invariant_banner_matches_rows.py`: for each banner, the count and total equal the rows returned by the service
+behind its link.
+
+## Period and area locks
+
+Moved word for word from docs/security/security_findings_2026-11-28.md section e (finding AI-02), 2026-11-28.
+
+**INV-PL1.** Every service that writes accounting rows (journal, payments, payroll, inventory, banking) checks the period and its area lock inside its
+write transaction, through the one shared check (`period_locks.check_open`), for its own area: Sales, Purchases, Banking, Payroll, Inventory or
+Journal (the areas allowed by `fiscal_period_lock.area`). A locked period or area refuses the write with a one-sentence reason and writes nothing.
+No write path, legacy view included, may skip it. A stored lock that no entry point enforces is a defect.
+
+**Test (to add, tests first):** `tests/test_area_locks_all_entry_points.py` proves, for every write entry point, that a Journal-area lock refuses a manual
+journal entry, a Payroll-area lock refuses a payroll posting, a Sales or Purchases lock refuses payment allocation, an open area in the same period still
+posts, and the refusal leaves the audit log and ledger unchanged. A static test (in `tests/test_static_rules.py`) proves every journal-writing service
+module calls `period_locks.check_open`.
+
+## Leads and pipeline
+
+### INV-CRM1. A signed lead is Closed/Won, valued at its signed contract
+**Rule:** A signed lead leaves the open pipeline and counts as Closed/Won; until signing a lead's value is its latest estimate, after
+signing it is the signed contract value (owner 2026-11-27, 23:23 and 23:26).
+**Example:** A lead's first estimate is $80,000.00 and its revised estimate $95,000.00: the open pipeline counts it at $95,000.00. The
+customer signs a contract for $92,000.00: the lead leaves the open pipeline and Closed/Won counts $92,000.00.
+**Test:** `tests/test_invariant_signed_lead_closed_won.py`: before signing the pipeline holds $95,000.00 for the lead; after signing the
+open pipeline holds $0.00 for it and Closed/Won holds $92,000.00.
