@@ -87,8 +87,14 @@ written.
 a dollar amount in Settings (owner 2026-11-28; default $0.00, planning reading).
 **Example:** With the threshold at $1,000.00, a job underbilled by $10.00 gets no alert and a job underbilled by $1,500.00 does. With
 the default $0.00, any underbilling alerts; a job billed at or above earned never does.
+**Setting:** the threshold is on ERP Settings, not the Controls page (owner 2026-11-28). Every change is logged with who, when, old → new
+and a reason, for example "Underbilling alert threshold $0.00 → $1,000.00, by Dana, reason …". Planning reading: only someone who can
+edit ERP Settings changes it, and the reason needs at least 10 typed characters.
 **Test:** `tests/test_invariant_underbilling_alert.py`: at a $1,000.00 threshold the $10.00 job does not alert and the $1,500.00 job does;
 at $0.00 a $0.01 underbilling alerts; an overbilled job never alerts.
+**Test (logged change):** `tests/test_underbilling_threshold_change_logged.py`: changing the threshold from $0.00 to $1,000.00 writes one
+log entry with the user, the time, old $0.00, new $1,000.00 and the reason; someone who cannot edit ERP Settings is refused; a reason under
+10 characters is refused; a refused change leaves the threshold and the log unchanged.
 
 ## Screens
 
