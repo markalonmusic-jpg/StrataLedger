@@ -93,6 +93,19 @@ def test_time_entry_refuses_bad_values_and_writes_nothing(world, jamie, field, v
     assert time_rows(world, SUMMIT) == []
 
 
+def test_time_entry_for_a_vendor_contact_is_refused_logged_and_writes_nothing(world, jamie):
+    [vendor] = world.rows(SUMMIT, "INSERT INTO contact (name, is_vendor, vendor_code) VALUES ('Supply Co', 1, 'VSU0001') "
+                                  "RETURNING contact_id")
+    before = audit_rows(world, SUMMIT)
+    with pytest.raises(PermissionDeniedError) as caught:
+        entry(world, jamie, SUMMIT, contact_id=vendor["contact_id"])
+    assert str(caught.value) == time_entries.NOT_AN_EMPLOYEE
+    assert time_rows(world, SUMMIT) == []
+    assert audit_rows(world, SUMMIT) == before
+    [denied] = [e for e in world.events(SUMMIT) if e["event_type"] == "Denied"]
+    assert (denied["record_type"], denied["record_id"]) == ("contact", vendor["contact_id"])
+
+
 def test_time_entry_for_a_missing_contact_is_refused(world, jamie):
     with pytest.raises(NotFoundError):
         entry(world, jamie, SUMMIT, contact_id=999999)
