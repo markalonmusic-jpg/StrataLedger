@@ -19,6 +19,14 @@ GIT_HOOK = Path(__file__).resolve().parent.parent / ".githooks" / "pre-commit"
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def _no_inherited_git_variables(monkeypatch):
+    """Git sets GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE and the like while a hook runs. Dropped here so every git
+    call in this file (the tests', and the hook code's own) works only on its own temp repo, never on this one."""
+    for name in [n for n in os.environ if n.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+
+
 def load_hook(staged=None, real_git=False):
     """The hook module. staged_files is pinned (default None: "git cannot say", so the suite runs) so no test depends
     on what happens to be staged in this repo; real_git=True keeps the real function for the temp-repo tests."""
