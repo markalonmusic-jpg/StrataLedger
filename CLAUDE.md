@@ -21,7 +21,7 @@ Commands (from the repo root):
 QuickBooks-level flexibility for a small business by default; a company switches on stronger controls as it
 grows (not a NetSuite clone). Source: docs/decisions_2026-11-11.md section 0, as amended 2026-11-15.
 
-**Integrity rules: always on, never configurable.**
+**Integrity rules: always on, never configurable.** The testable invariants (IDs, examples, tests) are in docs/requirements/accounting_invariants.md.
 - Integer cents; balanced double entry checked in the posting transaction.
 - Posted `journal_line` rows are append-only; posted journal entries are reverse-only (documents: rule 8).
 - The audit log records every change and cannot be edited or deleted.
