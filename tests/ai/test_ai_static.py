@@ -4,8 +4,10 @@ The package may import only the standard-library modules below and its own modul
 a network or socket library, keyring, sqlite3, modules.database or any service) fails this test, so a later change
 that needs one has to change this list on purpose and be reviewed.
 
-Two named exceptions (build prompt 2): `gemini.py` is the ONLY module that may use the network (urllib, ssl, base64),
-and `gate.py` is the only one that may import the real `authorize` (modules.services.authz) and its error type.
+Named exceptions: `https.py` is the ONLY module that may import network code (urllib, ssl; build prompt 4, one
+shared helper); the two adapters, `gemini.py` and `claude.py`, reach the network only through it and may import base64
+for the inline file; and `gate.py` is the only one that may import the real `authorize` (modules.services.authz) and
+its error type.
 """
 import ast
 from pathlib import Path
@@ -23,8 +25,10 @@ FORBIDDEN = {
     "modules.database", "modules.services", "modules.services.ledger", "modules.services.approvals",
     "modules.services.payments", "modules.ledger_rules",
 }
-NETWORK_MODULE = "gemini.py"
-NETWORK_IMPORTS = {"base64", "ssl", "urllib.error", "urllib.request"}
+NETWORK_MODULE = "https.py"
+EXTRA_IMPORTS = {"https.py": {"ssl", "urllib.error", "urllib.request"}, "gemini.py": {"base64"},
+                 "claude.py": {"base64"}}
+ADAPTERS = {"gemini.py": "generativelanguage.googleapis.com", "claude.py": "api.anthropic.com"}
 GATE_MODULE = "gate.py"
 GATE_IMPORTS = {"modules.services.authz", "modules.services.errors"}
 FORBIDDEN_NAMES = {"post_entry", "post", "approve", "reject", "pay", "void", "reverse", "create_document_entry",
@@ -54,7 +58,7 @@ def test_the_ai_package_imports_only_allowed_modules():
             top = module.split(".")[0]
             if module.startswith("modules.ai") or top in ALLOWED_STDLIB:
                 continue
-            if path.name == NETWORK_MODULE and module in NETWORK_IMPORTS:
+            if module in EXTRA_IMPORTS.get(path.name, set()):
                 continue
             if path.name == GATE_MODULE and module in GATE_IMPORTS:
                 continue
@@ -65,7 +69,7 @@ def test_the_ai_package_imports_only_allowed_modules():
 def test_no_provider_network_database_or_posting_module_is_imported():
     for path in _sources():
         for module, names in _imports(path):
-            allowed = (NETWORK_IMPORTS if path.name == NETWORK_MODULE else set()) |                 (GATE_IMPORTS if path.name == GATE_MODULE else set())
+            allowed = EXTRA_IMPORTS.get(path.name, set()) | (GATE_IMPORTS if path.name == GATE_MODULE else set())
             if module in allowed:
                 continue
             assert not any(module == f or module.startswith(f + ".") for f in FORBIDDEN), (path.name, module)
@@ -107,12 +111,17 @@ def test_only_the_serializer_writes_out_a_read():
         assert "asdict" not in names | imported and "astuple" not in names | imported, path.name
 
 
-def test_only_the_adapter_names_the_network_and_only_the_gate_reaches_authorize():
-    network_words = ("urllib", "ssl", "socket", "http.client", "urlopen", "generativelanguage")
+def test_exactly_the_named_modules_use_the_network_and_only_the_gate_reaches_authorize():
+    network_words = ("urllib", "ssl", "socket", "http.client", "urlopen")
+    names = {p.name for p in _sources()}
+    assert {NETWORK_MODULE, *ADAPTERS} <= names
     for path in _sources():
         text = path.read_text(encoding="utf-8")
         if path.name != NETWORK_MODULE:
             assert not any(w in text for w in network_words), path.name
+        for adapter, host in ADAPTERS.items():
+            if path.name != adapter:
+                assert host not in text, (path.name, host)
         if path.name != GATE_MODULE:
             assert "modules.services" not in {m for m, _ in _imports(path)} and                 not any(m.startswith("modules.services") for m, _ in _imports(path)), path.name
 

@@ -10,6 +10,7 @@ import pytest
 
 from modules.ai import fields as F
 from modules.ai import gemini as G
+from modules.ai import https as H
 from modules.ai import read_file as RF
 from modules.ai import validator as V
 from modules.ai.ai_key import FakeKeyStore
@@ -73,7 +74,7 @@ def local_server():
 
 
 def test_the_transport_never_follows_a_redirect_so_the_key_goes_nowhere_else(local_server):
-    status, _ = G.urllib_transport("POST", local_server + "/start", {"x-goog-api-key": KEY}, b"{}", 5)
+    status, _ = H.https_transport("POST", local_server + "/start", {"x-goog-api-key": KEY}, b"{}", 5)
     assert status == 302
     assert _Server.seen == [("/start", KEY)]                      # /elsewhere was never asked, the key never sent
 
@@ -121,18 +122,18 @@ def test_list_models_drops_names_with_other_characters():
 def test_a_timeout_wrapped_in_a_url_error_is_did_not_answer_in_time(monkeypatch, raised):
     def opener_open(*args, **kwargs):
         raise raised
-    monkeypatch.setattr(G._OPENER, "open", opener_open)
+    monkeypatch.setattr(H._OPENER, "open", opener_open)
     with pytest.raises(ProviderError) as caught:
-        G.urllib_transport("POST", "https://example.invalid/x", {}, b"{}", 5)
+        H.https_transport("POST", "https://example.invalid/x", {}, b"{}", 5)
     assert str(caught.value) == G.TIMED_OUT and caught.value.status is None
 
 
 def test_an_unreachable_host_is_still_could_not_reach(monkeypatch):
     def opener_open(*args, **kwargs):
         raise urllib.error.URLError(OSError("getaddrinfo failed"))
-    monkeypatch.setattr(G._OPENER, "open", opener_open)
+    monkeypatch.setattr(H._OPENER, "open", opener_open)
     with pytest.raises(ProviderError, match="Could not reach"):
-        G.urllib_transport("POST", "https://example.invalid/x", {}, b"{}", 5)
+        H.https_transport("POST", "https://example.invalid/x", {}, b"{}", 5)
 
 
 # --- 5. Failures tell the truth ------------------------------------------------------------------------------
@@ -240,9 +241,9 @@ def test_the_smoke_tool_prints_the_sentence_the_status_and_the_400_hint(tmp_path
     bill.write_bytes(PDF)
     monkeypatch.setattr(smoke, "AiKeyStore", lambda credentials, ref: FakeKeyStore(KEY))
 
-    def fake_reader(model, store, **kw):
+    def fake_reader(provider, model, store, **kw):
         return G.GeminiReader(model, store, transport=Recorder((400, b'{"error": "bad schema"}')), **kw)
-    monkeypatch.setattr(smoke, "GeminiReader", fake_reader)
+    monkeypatch.setattr(smoke, "reader_for", fake_reader)
     assert smoke.main(["--test-data-only", "--model", "model-under-test", str(bill)]) == 1
     out = capsys.readouterr().out
     assert G.REFUSED in out and "HTTP status 400" in out
@@ -256,8 +257,8 @@ def test_the_smoke_tool_gives_no_hint_for_other_statuses(tmp_path, monkeypatch, 
     bill = tmp_path / "made_up.pdf"
     bill.write_bytes(PDF)
     monkeypatch.setattr(smoke, "AiKeyStore", lambda credentials, ref: FakeKeyStore(KEY))
-    monkeypatch.setattr(smoke, "GeminiReader",
-                        lambda model, store, **kw: G.GeminiReader(model, store, transport=Recorder((401, b"")), **kw))
+    monkeypatch.setattr(smoke, "reader_for", lambda provider, model, store, **kw: G.GeminiReader(
+        model, store, transport=Recorder((401, b"")), **kw))
     smoke.main(["--test-data-only", "--model", "model-under-test", str(bill)])
     out = capsys.readouterr().out
     assert G.KEY_REFUSED in out and "HTTP status 401" in out and "--schema-style" not in out

@@ -1,0 +1,23 @@
+{
+ "id": "msg_fixture",
+ "type": "message",
+ "role": "assistant",
+ "model": "model-under-test",
+ "content": [
+  {
+   "type": "text",
+   "text": "{\"document\": {\"type\": \"vendor_bi"
+  }
+ ],
+ "stop_reason": "max_tokens",
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 2100,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 900,
+  "output_tokens_details": {
+   "thinking_tokens": 350
+  }
+ }
+}

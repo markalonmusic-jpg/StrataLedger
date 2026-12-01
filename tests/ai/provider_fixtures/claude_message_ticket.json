@@ -1,0 +1,23 @@
+{
+ "id": "msg_fixture",
+ "type": "message",
+ "role": "assistant",
+ "model": "model-under-test",
+ "content": [
+  {
+   "type": "text",
+   "text": "{\"document\": {\"type\": \"delivery_ticket\", \"fields\": {\"document_kind\": {\"value\": \"delivery_ticket\", \"as_printed\": \"delivery_ticket\", \"page\": 1, \"found\": true, \"alternatives\": []}, \"vendor_name\": {\"value\": \"Sunbelt Panel Supply\", \"as_printed\": \"Sunbelt Panel Supply\", \"page\": 1, \"found\": true, \"alternatives\": []}, \"ticket_number\": {\"value\": \"DT-1106\", \"as_printed\": \"DT-1106\", \"page\": 1, \"found\": true, \"alternatives\": []}, \"delivery_date\": {\"value\": \"2026-11-06\", \"as_printed\": \"11/06/2026\", \"page\": 1, \"found\": true, \"alternatives\": []}, \"po_number\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"deliver_to\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"job_reference\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"received_by_name\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"notes_on_ticket\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"lines\": [], \"ready_mix\": {\"mix\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"yards\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"batch_time\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}, \"truck_number\": {\"value\": \"\", \"as_printed\": \"\", \"page\": 0, \"found\": false, \"alternatives\": []}}}}}"
+  }
+ ],
+ "stop_reason": "end_turn",
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 2100,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 900,
+  "output_tokens_details": {
+   "thinking_tokens": 350
+  }
+ }
+}

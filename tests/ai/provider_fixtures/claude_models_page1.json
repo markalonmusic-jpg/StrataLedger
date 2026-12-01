@@ -1,0 +1,45 @@
+{
+ "data": [
+  {
+   "type": "model",
+   "id": "model-a",
+   "display_name": "A",
+   "capabilities": {
+    "pdf_input": {
+     "supported": true
+    },
+    "image_input": {
+     "supported": true
+    },
+    "structured_outputs": {
+     "supported": true
+    }
+   }
+  },
+  {
+   "type": "model",
+   "id": "no-pdf",
+   "display_name": "B",
+   "capabilities": {
+    "pdf_input": {
+     "supported": false
+    },
+    "image_input": {
+     "supported": true
+    },
+    "structured_outputs": {
+     "supported": true
+    }
+   }
+  },
+  {
+   "type": "model",
+   "id": "bad id",
+   "display_name": "C",
+   "capabilities": null
+  }
+ ],
+ "has_more": true,
+ "first_id": "model-a",
+ "last_id": "bad-id-cursor"
+}

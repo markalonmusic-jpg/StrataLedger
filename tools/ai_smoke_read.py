@@ -4,6 +4,10 @@ The owner runs it by hand with MADE-UP documents only:
 
     python -m tools.ai_smoke_read --test-data-only --model <model id> made_up_bill.pdf
     python -m tools.ai_smoke_read --test-data-only --list-models
+    python -m tools.ai_smoke_read --test-data-only --provider claude --model <model id> made_up_bill.pdf
+
+* --provider gemini (the default) or claude. Each provider has its own stored key ("<secret-ref>.gemini",
+  "<secret-ref>.claude"), so typing a Claude key never replaces the Gemini one.
 
 * The key is typed at a hidden prompt (nothing echoed) the first time, or with --set-key, and stored in Windows
   Credential Manager for this Windows user under the --secret-ref name (default "smoke-test"). --delete-key removes it.
@@ -29,14 +33,16 @@ if str(ROOT) not in sys.path:
 
 from modules import platform_support  # noqa: E402
 from modules.ai.ai_key import AiKeyStore  # noqa: E402
-from modules.ai.gemini import MAX_FILE_BYTES, SCHEMA_STYLES, GeminiReader  # noqa: E402
+from modules.ai.gemini import SCHEMA_STYLES  # noqa: E402
+from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
+from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
 from modules.ai.ports import Price, cost_millicents  # noqa: E402
 from modules.ai.provider import ProviderError  # noqa: E402
 from modules.ai.reader import read_document, summary_for  # noqa: E402
 from modules.ai.serialize import to_fields_json  # noqa: E402
 
 MIME_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-              ".webp": "image/webp"}
+              ".webp": "image/webp", ".gif": "image/gif"}
 TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake")
 
 
@@ -45,9 +51,11 @@ def _arguments(argv):
     parser.add_argument("file", nargs="?", help="a made-up PDF or image")
     parser.add_argument("--test-data-only", action="store_true",
                         help="required: confirms the file is made up and holds no real company data")
+    parser.add_argument("--provider", choices=sorted(PROVIDERS), default="gemini")
     parser.add_argument("--model", help="the model id to use (see --list-models)")
     parser.add_argument("--type", choices=TYPES, help="the document type, as a drop place would suggest it")
-    parser.add_argument("--schema-style", choices=SCHEMA_STYLES, default="responseJsonSchema")
+    parser.add_argument("--schema-style", choices=SCHEMA_STYLES, default="responseJsonSchema",
+                        help="Gemini only")
     parser.add_argument("--secret-ref", default="smoke-test")
     parser.add_argument("--set-key", action="store_true", help="type a new key at a hidden prompt")
     parser.add_argument("--delete-key", action="store_true", help="remove the stored key and stop")
@@ -58,18 +66,28 @@ def _arguments(argv):
     return parser.parse_args(argv)
 
 
+def _store(args):
+    return AiKeyStore(platform_support.CREDENTIALS, key_ref(args.provider, args.secret_ref))
+
+
 def _key_store(args):
-    store = AiKeyStore(platform_support.CREDENTIALS, args.secret_ref)
+    store = _store(args)
     if args.set_key or not store.has_key():
-        key = getpass.getpass("AI key (hidden; stored in Windows Credential Manager for this user): ")
+        key = getpass.getpass(f"{DISPLAY_NAMES[args.provider]} key (hidden; stored in Windows Credential Manager "
+                              "for this user): ")
         print(f"Saved. The key ends in {store.set(key)}.")
     return store
+
+
+def _reader(args, store, model):
+    options = {"schema_style": args.schema_style} if args.provider == "gemini" else {}
+    return reader_for(args.provider, model, store, **options)
 
 
 def main(argv=None):
     args = _arguments(sys.argv[1:] if argv is None else argv)
     if args.delete_key:
-        removed = AiKeyStore(platform_support.CREDENTIALS, args.secret_ref).delete()
+        removed = _store(args).delete()
         print("Key removed." if removed else "No key was stored.")
         return 0
     if not args.test_data_only:
@@ -78,7 +96,7 @@ def main(argv=None):
     store = _key_store(args)
     if args.list_models:
         try:
-            for name in GeminiReader("listing", store, schema_style=args.schema_style).list_models():
+            for name in _reader(args, store, "listing").list_models():
                 print(name)
         except ProviderError as error:
             print(f"Could not list models: {error}")
@@ -97,7 +115,7 @@ def main(argv=None):
         print("This file is over 25 MB. Nothing was sent.")
         return 2
 
-    reader = GeminiReader(args.model, store, schema_style=args.schema_style)
+    reader = _reader(args, store, args.model)
     outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=args.type,
                             date_order=args.date_order)
     print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")

@@ -10,7 +10,7 @@ import pytest
 from modules.ai import gate
 from modules.ai import read_file as RF
 from modules.ai.ai_key import FakeKeyStore
-from modules.ai.gemini import GeminiReader
+from modules.ai.providers import reader_for
 from modules.ai.ports import AiPorts, AiSettings, InMemoryPrices, InMemorySettings, InMemoryUsage, Price, UsageRow, \
     cost_millicents
 from modules.ai.provider import FakeProvider, ProviderError, ProviderReply
@@ -213,8 +213,9 @@ def test_today_comes_from_the_context(setup):
     assert "far_date" in {c.code for c in result.summary.checks}
 
 
-def test_with_the_assistant_off_no_network_call_is_attempted(setup, monkeypatch):
-    """A real GeminiReader with its real urllib transport; every way out to the network is blocked."""
+@pytest.mark.parametrize("provider", ["gemini", "claude"])
+def test_with_the_assistant_off_no_network_call_is_attempted(setup, monkeypatch, provider):
+    """A real reader for each provider with its real HTTPS transport; every way out to the network is blocked."""
     _, context, ports = setup
     attempts = []
 
@@ -225,6 +226,6 @@ def test_with_the_assistant_off_no_network_call_is_attempted(setup, monkeypatch)
     monkeypatch.setattr(socket, "create_connection", blocked)
     monkeypatch.setattr(urllib.request, "urlopen", blocked)
     settings(ports, context, assistant_on=False)
-    adapter = GeminiReader("model-under-test", ports.key)
+    adapter = reader_for(provider, "model-under-test", ports.key)
     result = RF.read_file(context, ports, adapter, ports.key, b"%PDF", "application/pdf", "vendor_bill")
     assert result.refusal == gate.ASSISTANT_OFF and attempts == []
