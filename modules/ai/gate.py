@@ -1,0 +1,76 @@
+"""The gate before every reader call, and the usage row after it (build prompt 2, B4; AG3, AG8, owner O14).
+
+`check_before_read(context, ports, estimated_cost)` returns GateResult(ok=True) or a refusal with one fixed
+sentence. Order: who may use it first (rule 10: the real `authorize` for `ai.use`, unchanged), then the company's
+switches, the key, the paid plan, the model and price, and the two caps. A refusal means no provider call is made.
+
+The context must already have origin Agent (the person it acts for, limited to AGENT_ALLOWED). This module does not
+switch a context's origin: the repo allows that only through ServiceContext's own methods (static rule, section 13),
+so the app builds the assistant's context. A Human-origin context here is a programming error (ValueError).
+
+Reading a file the person sends needs only the assistant on (owner 11/30, section 8 answer 2); the records switch is
+not checked here. Caps compare month-to-date usage plus this call's estimate with the cap.
+"""
+from dataclasses import dataclass
+
+from modules.ai.ports import MILLICENTS_PER_CENT, UsageRow
+from modules.services.authz import authorize
+from modules.services.errors import PermissionDeniedError
+
+USE_PERMISSION = "ai.use"
+
+NOT_ALLOWED = "Your role cannot use the AI assistant in this company."
+ASSISTANT_OFF = "The AI assistant is off for this company. An Admin can turn it on in Company controls."
+NO_KEY = "No AI key is saved on this computer. An Admin can add one in Settings > Connections."
+NOT_PAID = "The AI key is not confirmed as a paid plan, so no company files are sent. An Admin can confirm it in " \
+           "Settings > Connections."
+NO_MODEL = "No AI model is chosen. An Admin can choose one in Settings > Connections."
+NO_PRICE = "The AI price for this model is not set, so the spending cap cannot be checked."
+COMPANY_CAP = "The company's AI spending cap for this month is reached."
+PERSON_CAP = "Your AI spending cap for this month is reached."
+
+
+@dataclass(frozen=True)
+class GateResult:
+    ok: bool
+    refusal: str = ""
+
+
+def check_before_read(context, ports, estimated_cost):
+    """`estimated_cost` is in millicents (ports.cost_millicents), or None when the model has no price."""
+    if context.origin != "Agent":
+        raise ValueError("The AI gate takes the assistant's context, with origin Agent")
+    try:
+        authorize(context, USE_PERMISSION, record_type="ai_read")
+    except PermissionDeniedError:
+        return GateResult(False, NOT_ALLOWED)
+    settings = ports.settings.get(context.company_id)
+    if not settings.assistant_on:
+        return GateResult(False, ASSISTANT_OFF)
+    if not ports.key.has_key():
+        return GateResult(False, NO_KEY)
+    if not settings.paid_plan_confirmed:
+        return GateResult(False, NOT_PAID)
+    if not settings.model:
+        return GateResult(False, NO_MODEL)
+    if estimated_cost is None:                      # no price for the model: the cap cannot be checked
+        return GateResult(False, NO_PRICE)
+    month = context.today[:7]
+    company_used = ports.usage.month_to_date(context.company_id, month)
+    if company_used + estimated_cost > settings.company_cap_cents * MILLICENTS_PER_CENT:
+        return GateResult(False, COMPANY_CAP)
+    if settings.person_cap_cents is not None:
+        person_used = ports.usage.month_to_date(context.company_id, month, user_id=context.user_id)
+        if person_used + estimated_cost > settings.person_cap_cents * MILLICENTS_PER_CENT:
+            return GateResult(False, PERSON_CAP)
+    return GateResult(True)
+
+
+def record_usage(context, ports, *, provider, model, form_code, input_tokens, output_tokens, cost_millicents,
+                 outcome):
+    """Append one usage row. Takes no file, field or key, so none can be written."""
+    row = UsageRow(used_at=context.now, company_id=context.company_id, user_id=context.user_id, provider=provider,
+                   model=model, form_code=form_code, input_tokens=int(input_tokens), output_tokens=int(output_tokens),
+                   cost_millicents=int(cost_millicents), outcome=outcome)
+    ports.usage.append(row)
+    return row

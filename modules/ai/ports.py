@@ -1,0 +1,96 @@
+"""Ports for the AI settings, the usage log and the price table, with in-memory fakes (build prompt 2, B4).
+
+No tables exist yet (Area 20 plans `ai_setting`, `ai_usage` and a price table). Each port is the small interface the
+gate needs; the database-backed versions come with the 2.9 baseline and must keep the same methods.
+
+Costs are estimates in integer **millicents** (1/1000 of a cent): one reader call costs a fraction of a cent, so whole
+cents would overstate it several times. Caps are set in cents (Area 20: `monthly_cap_cents`, default 2500) and compared
+in millicents. Prices are cents per million tokens, from the price table, never written into code.
+"""
+from dataclasses import dataclass, field
+from typing import Optional
+
+MILLICENTS_PER_CENT = 1000
+
+
+@dataclass(frozen=True)
+class AiSettings:
+    assistant_on: bool = False                     # AG3: off until an Admin or the Master turns it on
+    paid_plan_confirmed: bool = False
+    read_company_records: bool = False             # the records switch (owner 11/30); not needed to read a file
+    company_cap_cents: int = 2500
+    person_cap_cents: Optional[int] = None         # optional per-person cap (owner O14)
+    provider: str = "Google Gemini"
+    model: Optional[str] = None
+    secret_ref: Optional[str] = None
+    date_order: str = "MDY"
+
+
+@dataclass(frozen=True)
+class Price:
+    input_cents_per_million: int
+    output_cents_per_million: int
+
+
+@dataclass(frozen=True)
+class UsageRow:
+    """One row per provider call (AG8): who, when, provider, model, form, tokens, estimated cost, outcome.
+    Never the file, the fields or the key."""
+    used_at: str
+    company_id: int
+    user_id: int
+    provider: str
+    model: str
+    form_code: str
+    input_tokens: int
+    output_tokens: int
+    cost_millicents: int
+    outcome: str
+
+
+@dataclass(frozen=True)
+class AiPorts:
+    settings: object          # .get(company_id) -> AiSettings
+    usage: object             # .month_to_date(company_id, month, user_id=None) -> millicents; .append(UsageRow)
+    prices: object            # .get(provider, model) -> Price or None
+    key: object               # .has_key() -> bool (an AiKeyStore for the company)
+
+
+def cost_millicents(price, input_tokens, output_tokens):
+    """Estimated cost, rounded up to the next millicent (an estimate errs high, so the cap errs safe)."""
+    total = input_tokens * price.input_cents_per_million + output_tokens * price.output_cents_per_million
+    return -(-total * MILLICENTS_PER_CENT // 1_000_000)
+
+
+# --- In-memory fakes ---------------------------------------------------------------------------------------------
+
+@dataclass
+class InMemorySettings:
+    by_company: dict = field(default_factory=dict)
+
+    def get(self, company_id):
+        return self.by_company.get(company_id, AiSettings())
+
+
+@dataclass
+class InMemoryUsage:
+    rows: list = field(default_factory=list)
+
+    def month_to_date(self, company_id, month, user_id=None):
+        """Sum for a company (and one user when given) in the month "YYYY-MM"."""
+        return sum(r.cost_millicents for r in self.rows
+                   if r.company_id == company_id and r.used_at[:7] == month
+                   and (user_id is None or r.user_id == user_id))
+
+    def append(self, row):
+        if not isinstance(row, UsageRow):
+            raise TypeError("A usage row is a UsageRow")
+        self.rows.append(row)
+
+
+@dataclass
+class InMemoryPrices:
+    by_model: dict = field(default_factory=dict)        # (provider, model) -> Price
+
+    def get(self, provider, model):
+        return self.by_model.get((provider, model))

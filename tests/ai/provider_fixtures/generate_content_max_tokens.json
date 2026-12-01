@@ -1,0 +1,17 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "{}"
+     }
+    ]
+   },
+   "finishReason": "MAX_TOKENS"
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 5
+ }
+}

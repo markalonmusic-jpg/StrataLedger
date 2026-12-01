@@ -1,0 +1,23 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "{\"document\": {\"type\": \"vendor_bill\", \"fields\": {\"document_kind\": {\"value\": \"invoice\", \"as_printed\": \"INVOICE\", \"page\": 1, \"found\": true}, \"vendor_name\": {\"value\": \"Sunbelt Panel Supply\", \"as_printed\": \"Sunbelt Panel Supply\", \"page\": 1, \"found\": true}, \"vendor_address\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"bill_number\": {\"value\": \"SPS-88231\", \"as_printed\": \"SPS-88231\", \"page\": 1, \"found\": true}, \"bill_date\": {\"value\": \"2026-11-12\", \"as_printed\": \"11/12/2026\", \"page\": 1, \"found\": true}, \"due_date\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"terms_text\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"po_number\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"job_reference\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"currency\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"subtotal\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"tax_amount\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"freight_amount\": {\"value\": null, \"as_printed\": null, \"page\": null, \"found\": false}, \"total\": {\"value\": \"4605.00\", \"as_printed\": \"$4,605.00\", \"page\": 1, \"found\": true}, \"lines\": []}}}"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 1834,
+  "candidatesTokenCount": 612,
+  "thoughtsTokenCount": 40,
+  "totalTokenCount": 2486
+ },
+ "modelVersion": "model-under-test"
+}
