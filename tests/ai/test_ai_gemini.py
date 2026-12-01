@@ -132,7 +132,7 @@ def test_a_full_read_through_the_adapter_and_the_validator():
     assert outcome.ok and outcome.result.fields["total"].value == 460500 and outcome.input_tokens == 1834
 
 
-@pytest.mark.parametrize("name", ["generate_content_blocked.json", "generate_content_max_tokens.json"])
+@pytest.mark.parametrize("name", ["generate_content_blocked.json"])    # MAX_TOKENS: its own sentence (prompt 3)
 def test_a_blocked_or_unfinished_reply_is_no_reply(name):
     with pytest.raises(ProviderError, match="did not return a reply"):
         reader(Recorder((200, fixture(name)))).read_document(F.reply_schema(), PDF, "application/pdf", None)

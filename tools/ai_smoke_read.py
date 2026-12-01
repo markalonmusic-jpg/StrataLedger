@@ -107,6 +107,10 @@ def main(argv=None):
     if not outcome.ok:
         failure = outcome.result
         print(f"Not read ({failure.kind}): {failure.message}")
+        if failure.status is not None:
+            print(f"HTTP status {failure.status}.")
+            if failure.status == 400:
+                print("Try --schema-style responseFormat, or check the model id with --list-models.")
         if failure.detail:
             print(f"Detail: {failure.detail}")
         return 1

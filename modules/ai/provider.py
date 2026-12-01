@@ -9,7 +9,12 @@ from dataclasses import dataclass
 
 
 class ProviderError(Exception):
-    """The provider could not answer (offline, refused, timed out). Carries a fixed sentence, never content."""
+    """The provider could not answer (offline, refused, timed out). Carries a fixed sentence, never content, and the
+    HTTP status number when there was one (build prompt 3, item 5). Nothing else rides along."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)

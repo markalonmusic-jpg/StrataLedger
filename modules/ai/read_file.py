@@ -52,6 +52,8 @@ def read_file(context, ports, provider, key_provider, file_bytes, mime_type, typ
                             date_order=settings.date_order)
     if outcome.ok:
         result_word = "read"
+    elif outcome.result.status is not None:
+        result_word = f"failed: {outcome.result.kind} {outcome.result.status}"
     else:
         result_word = f"failed: {outcome.result.kind}"
     row = gate.record_usage(context, ports, provider=settings.provider, model=settings.model,

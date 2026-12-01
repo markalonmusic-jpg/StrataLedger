@@ -77,6 +77,7 @@ class ReadFailure:
     retry_allowed: bool
     detail: str = ""              # a field path and a fixed phrase, never reply content
     message: str = dc_field(default=COULD_NOT_READ)
+    status: object = None         # the provider's HTTP status, for a provider failure that had one
 
 
 @dataclass(frozen=True)
