@@ -815,7 +815,7 @@ Area 7's amendment lines are already in areas 6, 8, 10, 13, 15, 17 and 18; these
   the restore service on `database.restore_database` (`company.restore`, K5's Master override, the
   Audit-ready flag); scheduled backups with E7 retention (`pre-upgrade` and `pre-restore` never pruned, AX2); after
   a recovery-code reissue, list the older master backups and offer to remove them, the choice audit-logged
-  (secrets audit M1, owner 2026-11-18). PW1-PW11.
+  (secrets audit M1, owner 2026-11-18).
   Backups must include the company's attachments (owner 2026-11-18, area 18 Q14): a company backup without them
   is not complete; only the database-only safety copies (`pre-upgrade`, `addon-<key>`, `pre-restore`, AX2) are
   exempt. Each run is recorded in the master `backup_run` (docs/replan_2.9/area_18_admin_security_audit.md

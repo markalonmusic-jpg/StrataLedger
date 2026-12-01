@@ -837,3 +837,61 @@ def test_dash_and_space_forgiveness_is_only_for_a_pending_temporary_password(org
     with pytest.raises(AuthenticationError):
         auth.login(org["w"].master, "ann", "abcd efgh ijkl mnop")
     assert auth.login(org["w"].master, "ann", "ABCDEFGHIJKLMNOP")
+
+
+# --- follow-up to the 2.8a verifier (M13, M35, login timing) ------------------------------------------------------
+
+def test_an_admin_reset_clears_the_backup_code_cooling_off_so_new_codes_work_at_once(org, clock):
+    w = org["w"]
+    for _ in range(5):
+        with pytest.raises(AuthenticationError):
+            backup_codes.recover_with_code(w.master, "ann", "AAAAA-AAAAA", NEW)
+    with pytest.raises(LoginThrottledError):
+        backup_codes.recover_with_code(w.master, "ann", "AAAAA-AAAAA", NEW)
+    conn = sqlite3.connect(w.master)
+    conn.row_factory = sqlite3.Row
+    try:
+        secret = auth._throttle_secret(conn)
+    finally:
+        conn.close()
+    key = auth.throttle_key(secret, auth.BACKUP_THROTTLE_PREFIX + "ann")
+    assert w.master_rows("SELECT 1 FROM login_throttle WHERE throttle_key = ?", (key,))
+    issued = users.reset_password(org["s"](org["boss"]), org["ann"])
+    assert not w.master_rows("SELECT 1 FROM login_throttle WHERE throttle_key = ?", (key,))
+    backup_codes.recover_with_code(w.master, "ann", issued.backup_codes[0], NEW)      # no waiting
+
+
+def test_a_wrong_master_code_during_the_pause_writes_nothing_and_does_not_extend_it(world, clock):
+    owner = auth.create_first_master(world.master, "owner", PASSWORD, "A", "O", "o@x.test")
+    session = auth.login(world.master, "owner", PASSWORD)
+    for index in range(20):
+        with pytest.raises(AuthenticationError):
+            backup_codes.recover_with_code(world.master, f"nobody{index}", "AAAAA-AAAAA", NEW)
+    assert event_types(world).count("Recovery paused") == 1
+    clock(1)
+    before = len(event_types(world))
+    for _ in range(25):
+        with pytest.raises(RecoveryPausedError):
+            auth.change_master_password(session, PASSWORD, "AAAA-AAAA-AAAA-AAAA", NEW)
+        clock(1)
+    assert event_types(world).count("Recovery paused") == 1 and len(event_types(world)) == before
+    clock(900 - 26)                                           # the pause still ends 15 minutes after it began
+    with pytest.raises(AuthenticationError):
+        auth.change_master_password(session, PASSWORD, "AAAA-AAAA-AAAA-AAAA", NEW)
+    assert auth.change_master_password(session, PASSWORD, owner.recovery_code, NEW)
+
+
+def test_a_wrong_password_runs_one_scrypt_check_for_every_kind_of_user(org, monkeypatch):
+    w = org["w"]
+    users.reset_password(org["s"](org["boss"]), org["ann"], new_backup_codes=False)    # ann: temporary password pending
+    w.user("gone", active=False)
+    calls = []
+    real = passwords.verify_password
+    monkeypatch.setattr(passwords, "verify_password", lambda *a, **k: calls.append(1) or real(*a, **k))
+    counts = []
+    for name in ("nobody", "gone", "boss", "ann"):
+        calls.clear()
+        with pytest.raises(AuthenticationError):
+            auth.login(w.master, name, "AAAA-AAAA-AAAA-AAAA")
+        counts.append(len(calls))
+    assert counts == [1, 1, 1, 1]

@@ -120,7 +120,7 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
     - **2.8a Password recovery (built on branch phase2.8a-password-recovery, 2026-11-30; not merged):** PW1-PW11
       services and tests: generated 72-hour temporary password, `user.reset_password`, personal backup codes, the
       Master recovery code on every change, the sign-in limits, the policy additions and `app_user.session_epoch`.
-      Schema: `app_user.temp_password_expires_at` and `session_epoch` (Area 18 wording), plus `user_backup_code`, six
+      Schema: `app_user.temp_password_expires_at` and `session_epoch` (Area 18 wording), plus `user_backup_code`, seven
       `auth_event` types and the `user.reset_password` permission row that PW3 and PW5 need. Optional email, TOTP and
       every screen stay out (screens are Phase 3).
     - **2.8b Restore and backups (after 2.9):** restore, scheduled backups that include attachments (backlog 16,
@@ -224,7 +224,7 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
    writers, used by every report and list as it is built; XLSX upload and fuller row errors for the importer;
    import templates. Needs: XlsxWriter, openpyxl and defusedxml after the licence and PyInstaller check; an
    `export_event` table; a streaming write in `storage.py`; journal entry and budget import types.
-7. Backup/export (Phase 2.8), installer (Phase 6), licensing.
+7. Backup/export (Phase 2.8b), installer (Phase 6), licensing.
 8. (Done in Phase 2.6: customer and vendor codes.) Still open: the wizard
    shows the code (Phase 3).
 9. After Phase 4, unscheduled (each job carries its dimension settings, JD1): (a) pipeline, stages, stage history and the
@@ -250,7 +250,7 @@ See docs/crm_pm_design.md section 11.
     backups) runs it in the background with progress and a responsive window (docs/audit_readiness_design.md 2.6).
 15. Review draft/ui-mockups (design-chat mockups plus unreviewed Theme/ui_components changes) at the start of Phase 3.
     The current mockups live in C:\Users\marka\StrataLedger_mockups (the copy on the draft branch is older).
-16. With the backup step (Phase 2.8): the passphrase-protected company key bundle (Master only, K8), so an exported
+16. With the backup step (Phase 2.8b): the passphrase-protected company key bundle (Master only, K8), so an exported
     or backed-up company can be verified on another computer; then drop the `EXPORT_NOT_VERIFIABLE` warning
     (KS11). Every company backup also backs up `system_master.db` (KS10).
    The key bundle is part of one portable company package that serves backups, exports and the cloud move
@@ -263,7 +263,7 @@ See docs/crm_pm_design.md section 11.
     backlog 17, so a folder copied or created outside the installer is caught).
 19. Support bundles (when built) redact absolute paths and the Windows profile name from the log files before
     they leave the computer (owner, 2026-11-13; the log itself keeps them; R38).
-20. Move a company to the cloud (CM1, CM2; archive/design_drafts_2026-11/cloud_migration_design.md). Phase 2.8, with backlog 16: the
+20. Move a company to the cloud (CM1, CM2; archive/design_drafts_2026-11/cloud_migration_design.md). Phase 2.8b, with backlog 16: the
     portable company package, the key bundle, attachment hashes at upload, the email rules for users (present,
     valid, unique) and the desktop pre-flight. The rest (cloud import and proof, Key Vault, user sign-in, the
     read-only desktop state) waits for the hosted product (P5), whose own design comes first.

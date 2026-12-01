@@ -387,7 +387,10 @@ def _verify_own_password(session, password):
 
 
 def _verify_master_code(master_db_path, code):
-    """Check the Master recovery code (throttled under RECOVERY_KEY); AuthenticationError if it is not valid."""
+    """Check the Master recovery code (throttled under RECOVERY_KEY); AuthenticationError if it is not valid.
+    During the installation-wide pause (PW8) it is refused first, so a wrong code writes nothing and cannot
+    start a second pause."""
+    check_recovery_not_paused(master_db_path)
     _check_throttle(master_db_path, recovery=True)
     conn = read_connection(master_db_path)
     try:
@@ -456,7 +459,8 @@ def change_password(session, old_password, new_password):
         conn.close()
     if row is not None and row["session_epoch"] != session.session_epoch:
         raise SessionEndedError()
-    if row is not None and row["must_change_password"] == 1 and row["temp_password_expires_at"]             and _now() >= datetime.fromisoformat(row["temp_password_expires_at"]):
+    if row is not None and row["must_change_password"] == 1 and row["temp_password_expires_at"] \
+            and _now() >= datetime.fromisoformat(row["temp_password_expires_at"]):
         raise AuthenticationError(TEMP_PASSWORD_EXPIRED)
     if row is not None and row["is_master"] == 1:
         _deny_master_change(session)
@@ -562,13 +566,15 @@ def _deny_master(session, permission_code, message=MASTER_ONLY):
 # --- internals -----------------------------------------------------------------------------------
 
 def _verify_typed(password, row):
-    """Check a typed password against the user's row (or a dummy for no row). While a temporary password is
-    pending it is stored without dashes, so it is also tried with dashes and spaces ignored (L9)."""
+    """Check a typed password against the user's row (or a dummy for no row) with exactly one scrypt check, so a
+    wrong password costs the same for an unknown user, an inactive one and one with a pending temporary
+    password. While a temporary password is pending it is stored without dashes, so what was typed is compared
+    with dashes and spaces ignored (L9)."""
     if row is None:
         return passwords.verify_password(password, _dummy())
     pending = row["must_change_password"] == 1 and row["temp_password_expires_at"]
-    if pending and passwords.verify_password(passwords.normalize_temporary_password(password), row["password_hash"]):
-        return True
+    if pending:
+        password = passwords.normalize_temporary_password(password)
     return passwords.verify_password(password, row["password_hash"])
 
 
@@ -667,12 +673,12 @@ def _pause_if_spraying(conn, now):
     """PW8: after PAUSE_AFTER_FAILURES recovery failures inside the window (counting only those since the last
     pause began), write 'Recovery paused'; check_recovery_not_paused then refuses every recovery for 15 minutes."""
     since = _iso(now - timedelta(seconds=PAUSE_WINDOW_SECONDS))
-    last_pause = conn.execute("SELECT MAX(occurred_at) FROM auth_event WHERE event_type = 'Recovery paused'").fetchone()[0]
-    if last_pause and last_pause > since:
-        since = last_pause
+    last = conn.execute("SELECT event_id, occurred_at FROM auth_event WHERE event_type = 'Recovery paused' "
+                        "ORDER BY event_id DESC LIMIT 1").fetchone()
+    after_id = last["event_id"] if last and last["occurred_at"] >= since else 0  # by id: same-second ties count once
     marks = ", ".join("?" * len(RECOVERY_FAILURES))
-    failures = conn.execute(f"SELECT COUNT(*) FROM auth_event WHERE event_type IN ({marks}) AND occurred_at >= ?",
-                            (*RECOVERY_FAILURES, since)).fetchone()[0]
+    failures = conn.execute(f"SELECT COUNT(*) FROM auth_event WHERE event_type IN ({marks}) AND occurred_at >= ? "
+                            "AND event_id > ?", (*RECOVERY_FAILURES, since, after_id)).fetchone()[0]
     if failures >= PAUSE_AFTER_FAILURES:
         _insert_event(conn, "Recovery paused")
         _logger.warning("password recovery paused for everyone after %d failed attempts", failures)
