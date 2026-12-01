@@ -1,7 +1,7 @@
 # StrataLedger (Accounting LibreBase) - project rules for Claude Code
 
-Desktop accounting app for Windows: Python 3.11, SQLite, CustomTkinter today (moving to an HTML front end,
-AQ2). Subscription-free, local data. A hosted version (PostgreSQL on Azure, AQ1) comes later, so services stay
+Desktop accounting app for Windows: Python 3.11, SQLite, HTML webview front end (AQ2; the legacy CustomTkinter screens
+remain until Phase 3 rebuilds them). Subscription-free, local data. A hosted version (PostgreSQL on Azure, AQ1) comes later, so services stay
 portable (rule 15). The system and product design is docs/design.md.
 
 This file holds the rules, the file map and where the project stands; keep it to 200 lines or fewer (MR7).

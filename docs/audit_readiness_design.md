@@ -30,6 +30,8 @@ Screens, help pages and marketing use only these words.
 Out of scope for v1: malware running as the user, a modified build of StrataLedger, and hardware attacks.
 The hosted product (P5) changes this model; it gets its own threat model when it is designed.
 
+**Requirement added 2026-11-28 (owner 00:50 and 01:00; security findings DP-01, DP-02):** keys stay protected at machine scope (K1), so every Windows account on the PC can open Melara; no switch to per-account DPAPI. The data, master, backup and key folders are protected with Windows folder permissions instead: the installer sets them so that only the Windows accounts that use Melara, plus Administrators and SYSTEM, can read them (roadmap backlog 17); and a startup check warns when any of those folders is readable by a wider group than that. Per the owner (2026-11-28 01:00) the warning does not block start-up: Melara still opens, the Master sees the warning with a repair action, it is logged, and other users see nothing. The installer permission setup and this check are built in security phase 5 (release integrity, with the installer work). Tests and the fix order: docs/security/security_findings_2026-11-28.md.
+
 ---
 
 ## 2. Tamper-evident ledger

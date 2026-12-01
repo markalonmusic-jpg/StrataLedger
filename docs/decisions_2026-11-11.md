@@ -256,7 +256,7 @@ K. Audit readiness:
 PW. Password recovery:
 - PW1 Temporary password expires after 72 hours
 - PW2 Who can reset an Admin
-- PW3 user.reset_password permission
+- PW3 user.reset_password permission (amended 2026-11-28: an Admin resets only a user who belongs to that one company)
 - PW4 App-generated temporary password
 - PW5 Backup codes
 - PW6 Installation-level email settings
@@ -1071,6 +1071,7 @@ comes in v1.1, and passwords are never emailed. All of these are integrity rules
   company.
 - PW3 New sensitive permission `user.reset_password` (module Company), seeded to Admin; it replaces
   `company.users.manage` as the reset gate, so managing users and resetting passwords can be split.
+  *Amended 2026-11-28 (owner 00:50):* PW3 stays, narrowed: a company's Admin can reset the password of someone who belongs ONLY to that company. A person in 2 or more companies is reset only by the Master or with their own recovery code. Checked at reset time. Example: Summit's Admin resets Ana (Summit only) but not Jamie (Summit and Westline). The original text above stays as history.
 - PW4 The app generates the temporary password (16 characters, unambiguous base32, groups of four, 80 bits);
   the Admin no longer types one. It is shown once with the secret-safe Copy and an "I have handed this over"
   button that clears the clipboard.

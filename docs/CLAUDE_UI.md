@@ -287,7 +287,7 @@ Where this file says "danger", "success" or "warning" it means `error_glow`,
 
 ---
 
-## 10. CustomTkinter implementation notes
+## 10. Legacy desktop screens (CustomTkinter) implementation notes
 
 - The mockups were drawn for the web: glow effects, blur, gradients and
   semi-transparent layers are NOT available. Approximate them with flat tinted
@@ -312,7 +312,7 @@ Where this file says "danger", "success" or "warning" it means `error_glow`,
 
 ## 10A. AQ2 HTML front end rules (AX5-AX10)
 
-The CustomTkinter screens move to one HTML/CSS/JS front end (AQ2). These rules
+The front end is an HTML webview app (owner correction 2026-11-19); the legacy CustomTkinter screens move to one HTML/CSS/JS front end (AQ2). These rules
 apply to it; the full text is in docs/decisions_2026-11-11.md.
 
 - AX5 one view manager owns navigation and the back stack.
