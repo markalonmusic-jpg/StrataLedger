@@ -40,10 +40,12 @@ from modules.ai.ports import Price, cost_millicents  # noqa: E402
 from modules.ai.provider import ProviderError  # noqa: E402
 from modules.ai.reader import read_document, summary_for  # noqa: E402
 from modules.ai.serialize import to_fields_json  # noqa: E402
+from modules.ai.statement import read_statement  # noqa: E402
+from modules.ai.statement_checks import money  # noqa: E402
 
 MIME_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
               ".webp": "image/webp", ".gif": "image/gif"}
-TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake")
+TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake", "bank_statement")
 
 
 def _arguments(argv):
@@ -54,6 +56,7 @@ def _arguments(argv):
     parser.add_argument("--provider", choices=sorted(PROVIDERS), default="gemini")
     parser.add_argument("--model", help="the model id to use (see --list-models)")
     parser.add_argument("--type", choices=TYPES, help="the document type, as a drop place would suggest it")
+    parser.add_argument("--account-last4", help="the chosen account's last 4 digits (bank_statement only)")
     parser.add_argument("--schema-style", choices=SCHEMA_STYLES, default="responseJsonSchema",
                         help="Gemini only")
     parser.add_argument("--secret-ref", default="smoke-test")
@@ -84,6 +87,36 @@ def _reader(args, store, model):
     return reader_for(args.provider, model, store, **options)
 
 
+def _statement(args, reader, data, mime_type):
+    """A statement takes several calls; each prints its tokens, so the cost of sending the whole file again shows."""
+    used = []
+
+    def after_call(tokens_in, tokens_out, outcome):
+        used.append((tokens_in, tokens_out))
+        print(f"Call {len(used)}: {outcome}. Tokens: {tokens_in} in, {tokens_out} out.")
+    result = read_statement(reader, data, mime_type, today=date.today().isoformat(), date_order=args.date_order,
+                            account_last4=args.account_last4, after_call=after_call)
+    if args.price_in is not None and args.price_out is not None:
+        cost = sum(cost_millicents(Price(args.price_in, args.price_out), *tokens) for tokens in used)
+        print(f"Estimated cost: {cost / 1000:.3f} cents.")
+    if not result.ok:
+        print(f"Not read: {result.refusal}")
+        if result.status is not None:
+            print(f"HTTP status {result.status}.")
+        if result.detail:
+            print(f"Detail: {result.detail}")
+        return 1
+    statement = result.statement
+    for name, value in statement.header.items():
+        print(f"{name}: {money(value.value) if isinstance(value.value, int) else value.value}")
+    print(f"Lines: {len(statement.lines)}. Ties out: yes.")
+    for reason in statement.reasons:
+        print(f"  - {reason.message}")
+    for line in statement.lines[:5]:
+        print(f"{line.date} {line.direction} {money(line.amount_cents)} {line.description}")
+    return 0
+
+
 def main(argv=None):
     args = _arguments(sys.argv[1:] if argv is None else argv)
     if args.delete_key:
@@ -92,6 +125,10 @@ def main(argv=None):
         return 0
     if not args.test_data_only:
         print("Refused: add --test-data-only to confirm the document is made up. Nothing was sent.")
+        return 2
+    last4 = args.account_last4
+    if last4 is not None and not (len(last4) == 4 and last4.isascii() and last4.isdigit()):
+        print("--account-last4 is 4 digits. Nothing was sent.")
         return 2
     store = _key_store(args)
     if args.list_models:
@@ -116,6 +153,8 @@ def main(argv=None):
         return 2
 
     reader = _reader(args, store, args.model)
+    if args.type == "bank_statement":
+        return _statement(args, reader, data, mime_type)
     outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=args.type,
                             date_order=args.date_order)
     print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")

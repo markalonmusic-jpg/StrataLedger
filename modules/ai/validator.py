@@ -121,6 +121,19 @@ def _options(date_order, today):
 
 def _validate(raw, type_hint, opts):
     allowed = F.allowed_types(type_hint)
+    data = _load_reply(raw)
+    _expect_keys(data, "reply", {"type", "fields"})
+    doc_type = data["type"]
+    if not isinstance(doc_type, str) or doc_type not in allowed:
+        raise _Refused("reply.type", "is not an allowed type")
+    entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
+    notes = []
+    values = _check_object(data["fields"], entries, "fields", opts, notes)
+    return CheckedRead(doc_type, values, tuple(notes))
+
+
+def _load_reply(raw):
+    """The raw reply as JSON data, or _Refused (shared with statement_validator.py)."""
     if isinstance(raw, bytes):
         try:
             raw = raw.decode("utf-8")
@@ -131,20 +144,11 @@ def _validate(raw, type_hint, opts):
     if len(raw) > MAX_REPLY_CHARS:
         raise _Refused("reply", "is too large", TOO_LARGE)
     try:
-        data = json.loads(raw, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
+        return json.loads(raw, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
     except _Refused:
         raise
     except (ValueError, RecursionError):
         raise _Refused("reply", "is not JSON", NOT_JSON) from None
-
-    _expect_keys(data, "reply", {"type", "fields"})
-    doc_type = data["type"]
-    if not isinstance(doc_type, str) or doc_type not in allowed:
-        raise _Refused("reply.type", "is not an allowed type")
-    entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
-    notes = []
-    values = _check_object(data["fields"], entries, "fields", opts, notes)
-    return CheckedRead(doc_type, values, tuple(notes))
 
 
 def _no_duplicate_keys(pairs):

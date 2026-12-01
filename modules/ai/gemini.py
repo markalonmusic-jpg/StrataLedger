@@ -37,8 +37,8 @@ from modules.ai.https import (BUSY, KEY_REFUSED, MAX_FILE_BYTES, NO_KEY, NO_REPL
                               REFUSED, TIMED_OUT, TIMEOUT_SECONDS, TOO_BIG, TOO_LONG, WRAPPER_KEY, count, https_transport,
                               load_json, model_id, require_file, require_https, safe_token, status_error, unwrap,
                               wrap)
-from modules.ai.instructions import READER_INSTRUCTIONS, TYPE_HINT_TEXT
-from modules.ai.provider import ProviderError, ProviderReply, ReaderProvider
+from modules.ai.instructions import READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text
+from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 MAX_OUTPUT_TOKENS = 8192          # planning figure: a bill or form reply in the fixtures is far below it
@@ -49,6 +49,12 @@ _status_error = status_error      # older names, kept for the step 2 and 3 tests
 
 def _model_id(name):
     return model_id(name, "models/")
+
+
+def _tokens(data):
+    usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+    return (count(usage.get("promptTokenCount")),
+            count(usage.get("candidatesTokenCount")) + count(usage.get("thoughtsTokenCount")))
 
 
 class GeminiReader(ReaderProvider):
@@ -79,10 +85,12 @@ class GeminiReader(ReaderProvider):
 
     def build_request(self, schema, file_bytes, mime_type, type_hint):
         """(url, body dict) for one document. Separate from the call so tests can check it against the docs."""
+        text = None if type_hint is None else TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())
+        return self._request(schema, file_bytes, mime_type, text)
+
+    def _request(self, schema, file_bytes, mime_type, text):
         file_bytes = require_file(file_bytes)
-        parts = []
-        if type_hint is not None:
-            parts.append({"text": TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())})
+        parts = [] if text is None else [{"text": text}]
         parts.append({"inlineData": {"mimeType": mime_type, "data": base64.b64encode(file_bytes).decode("ascii")}})
         wrapped = wrap(schema)
         if self._schema_style == "responseJsonSchema":
@@ -97,7 +105,12 @@ class GeminiReader(ReaderProvider):
         return f"{self._base_url}/models/{self._model}:generateContent", body
 
     def read_document(self, schema, file_bytes, mime_type, type_hint):
-        url, body = self.build_request(schema, file_bytes, mime_type, type_hint)
+        return self._send(*self.build_request(schema, file_bytes, mime_type, type_hint))
+
+    def read_statement_part(self, schema, file_bytes, mime_type, pages):
+        return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)))
+
+    def _send(self, url, body):
         status, raw = self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"),
                                       TIMEOUT_SECONDS)
         if status != 200:
@@ -120,17 +133,14 @@ class GeminiReader(ReaderProvider):
             raise ProviderError(NO_REPLY)
         first = candidates[0]
         if first.get("finishReason") == "MAX_TOKENS":
-            raise ProviderError(TOO_LONG)
+            raise CutOffError(TOO_LONG, *_tokens(data))
         if first.get("finishReason") not in (None, "STOP"):
             raise ProviderError(NO_REPLY)
         parts = (first.get("content") or {}).get("parts") or []
         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
         if not text:
             raise ProviderError(NO_REPLY)
-        usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
-        tokens_in = count(usage.get("promptTokenCount"))
-        tokens_out = count(usage.get("candidatesTokenCount")) + count(usage.get("thoughtsTokenCount"))
-        return ProviderReply(unwrap(text), tokens_in, tokens_out)
+        return ProviderReply(unwrap(text), *_tokens(data))
 
     # --- models and the key test ---------------------------------------------------------------------------------
 

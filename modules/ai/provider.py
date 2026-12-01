@@ -17,6 +17,14 @@ class ProviderError(Exception):
         self.status = status
 
 
+class CutOffError(ProviderError):
+    """The reply was cut off at the output limit. Carries the token counts it used, as numbers (build prompt 5)."""
+
+    def __init__(self, message, input_tokens=0, output_tokens=0):
+        super().__init__(message)
+        self.input_tokens, self.output_tokens = input_tokens, output_tokens
+
+
 @dataclass(frozen=True)
 class ProviderReply:
     text: object            # the raw reply: str or bytes; untrusted
@@ -32,6 +40,11 @@ class ReaderProvider(ABC):
     def read_document(self, schema, file_bytes, mime_type, type_hint):
         """Send one document with the reply schema; return a ProviderReply. Raise ProviderError on failure."""
 
+    def read_statement_part(self, schema, file_bytes, mime_type, pages):
+        """One part of a statement: the header when `pages` is None, else the lines on pages (first, last). Raise
+        CutOffError when the reply hit the output limit, ProviderError on any other failure."""
+        raise NotImplementedError
+
 
 @dataclass(frozen=True)
 class FakeCall:
@@ -40,6 +53,7 @@ class FakeCall:
     file_size: int
     mime_type: str
     type_hint: object
+    pages: object = None       # a statement part's page range
 
 
 class FakeProvider(ReaderProvider):
@@ -54,7 +68,13 @@ class FakeProvider(ReaderProvider):
         self.calls = []
 
     def read_document(self, schema, file_bytes, mime_type, type_hint):
-        self.calls.append(FakeCall(schema, len(file_bytes or b""), mime_type, type_hint))
+        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, type_hint))
+
+    def read_statement_part(self, schema, file_bytes, mime_type, pages):
+        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, None, pages))
+
+    def _next(self, call):
+        self.calls.append(call)
         if not self._replies:
             raise ProviderError("The fake provider has no more replies.")
         reply = self._replies.pop(0)

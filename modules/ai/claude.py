@@ -35,8 +35,9 @@ from modules.ai.fields import DOCUMENT_TYPES, Field, GroupField, ListField
 from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_SECONDS, TOO_LONG, WRAPPER_KEY,
                               WRONG_KIND, count, load_json, model_id, require_file, require_https, safe_token,
                               status_error, https_transport, wrap)
-from modules.ai.instructions import READER_INSTRUCTIONS, TYPE_HINT_TEXT
-from modules.ai.provider import ProviderError, ProviderReply, ReaderProvider
+from modules.ai.instructions import READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text
+from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.statement_fields import DIRECTIONS, LINES_CODE, STATEMENT
 
 BASE_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_VERSION = "2026-10-21"
@@ -123,6 +124,14 @@ def _map_object(obj, entries):
     return out
 
 
+def _map_line(line):
+    """A statement line whose direction differs from the schema's only in capitalization takes its spelling."""
+    direction = line.get("direction") if isinstance(line, dict) else None
+    if isinstance(direction, str) and direction.lower() in DIRECTIONS:
+        return dict(line, direction=direction.lower())
+    return line
+
+
 def map_reply(text):
     """Claude's reply mapped back to the contract shape (unwrapped), or the text unchanged if it is not the shape."""
     try:
@@ -133,8 +142,13 @@ def map_reply(text):
         return text
     document = data[WRAPPER_KEY]
     doc_type = document.get("type")
-    if doc_type in DOCUMENT_TYPES and isinstance(document.get("fields"), dict):
-        document = dict(document, fields=_map_object(document["fields"], DOCUMENT_TYPES[doc_type].fields))
+    if not isinstance(doc_type, str):
+        return json.dumps(document)
+    known = STATEMENT if doc_type == STATEMENT.code else DOCUMENT_TYPES.get(doc_type)
+    if known is not None and isinstance(document.get("fields"), dict):
+        document = dict(document, fields=_map_object(document["fields"], known.fields))
+    if doc_type == LINES_CODE and isinstance(document.get("lines"), list):
+        document = dict(document, lines=[_map_line(line) for line in document["lines"]])
     return json.dumps(document)                        # `other`, or a shape the validator will refuse
 
 
@@ -159,6 +173,10 @@ class ClaudeReader(ReaderProvider):
 
     def build_request(self, schema, file_bytes, mime_type, type_hint):
         """(url, body dict) for one document. Separate from the call so tests can check it against the docs."""
+        text = None if type_hint is None else TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())
+        return self._request(schema, file_bytes, mime_type, text)
+
+    def _request(self, schema, file_bytes, mime_type, text):
         file_bytes = require_file(file_bytes)
         data = base64.b64encode(file_bytes).decode("ascii")
         if mime_type == "application/pdf":
@@ -168,16 +186,20 @@ class ClaudeReader(ReaderProvider):
         else:
             raise ProviderError(WRONG_KIND)
         content = [block]
-        if type_hint is not None:
-            content.append({"type": "text",
-                            "text": TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())})
+        if text is not None:
+            content.append({"type": "text", "text": text})
         body = {"model": self._model, "max_tokens": self._max_tokens, "system": READER_INSTRUCTIONS,
                 "messages": [{"role": "user", "content": content}],
                 "output_config": {"format": {"type": "json_schema", "schema": claude_reply_schema(schema)}}}
         return f"{self._base_url}/messages", body
 
     def read_document(self, schema, file_bytes, mime_type, type_hint):
-        url, body = self.build_request(schema, file_bytes, mime_type, type_hint)
+        return self._send(*self.build_request(schema, file_bytes, mime_type, type_hint))
+
+    def read_statement_part(self, schema, file_bytes, mime_type, pages):
+        return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)))
+
+    def _send(self, url, body):
         status, raw = self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"),
                                       TIMEOUT_SECONDS)
         if status != 200:
@@ -198,7 +220,7 @@ class ClaudeReader(ReaderProvider):
             raise ProviderError(NO_REPLY)
         stop = data.get("stop_reason")
         if stop == "max_tokens":
-            raise ProviderError(TOO_LONG)
+            raise CutOffError(TOO_LONG, *_tokens(data))
         if stop == "refusal":
             raise ProviderError(DECLINED)
         if stop != "end_turn":
@@ -208,10 +230,7 @@ class ClaudeReader(ReaderProvider):
                        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
         if not text:
             raise ProviderError(NO_REPLY)
-        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-        tokens_in = (count(usage.get("input_tokens")) + count(usage.get("cache_creation_input_tokens"))
-                     + count(usage.get("cache_read_input_tokens")))
-        return ProviderReply(map_reply(text), tokens_in, count(usage.get("output_tokens")))
+        return ProviderReply(map_reply(text), *_tokens(data))
 
     # --- models and the key test ---------------------------------------------------------------------------------
 
@@ -242,6 +261,13 @@ class ClaudeReader(ReaderProvider):
         except ProviderError as error:
             return ("Invalid key" if str(error) in (KEY_REFUSED, NO_KEY) else "Offline"), False
         return "Connected", self._model in models
+
+
+def _tokens(data):
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    tokens_in = (count(usage.get("input_tokens")) + count(usage.get("cache_creation_input_tokens"))
+                 + count(usage.get("cache_read_input_tokens")))
+    return tokens_in, count(usage.get("output_tokens"))
 
 
 def _can_read(model):

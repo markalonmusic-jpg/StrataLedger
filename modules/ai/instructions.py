@@ -18,3 +18,26 @@ READER_INSTRUCTIONS = (
 )
 
 TYPE_HINT_TEXT = "The person dropped this file where a {label} is expected. If it is not one, use type other."
+
+# The statement calls (build prompt 5). Only two whole numbers, the page range, are ever filled in.
+STATEMENT_HEADER_TEXT = (
+    "The attached file should be a bank or card statement. Return only its header fields and, in page_count, the "
+    "number of pages in the file. account_last4 is only the last 4 digits of the account or card number, in "
+    "as_printed too. total_in and total_out are only for totals the statement prints. If the file is not a "
+    "statement, document_kind is other."
+)
+STATEMENT_LINES_TEXT = (
+    "Return only the transaction lines printed on pages {first} to {last} of the attached statement, counting the "
+    "file's first page as 1, in the order printed. One object per printed transaction; no balances, totals or "
+    "summaries. amount is always positive; direction is in for deposits, and for card payments and credits; out for "
+    "withdrawals, checks and fees, and for card charges. If a line's date shows no year, use the year in the "
+    "statement period. check_number and balance_after are empty text when not printed on the line. page is the page "
+    "the line is printed on."
+)
+
+
+def statement_text(pages):
+    """The user-turn text for one statement call; `pages` is None for the header, else (first, last)."""
+    if pages is None:
+        return STATEMENT_HEADER_TEXT
+    return STATEMENT_LINES_TEXT.format(first=int(pages[0]), last=int(pages[1]))
