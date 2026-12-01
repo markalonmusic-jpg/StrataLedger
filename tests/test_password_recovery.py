@@ -718,3 +718,122 @@ def test_a_wrong_temporary_password_and_a_settled_password_ignore_dashes_rule(or
     auth.change_password(session, result.temporary_password, "Dash-Free-Passphrase-1")
     with pytest.raises(AuthenticationError):                       # a normal password is compared exactly
         auth.login(org["w"].master, "ann", "dashfreepassphrase1")
+
+
+# --- mutation-test additions (step 2.8a) ---------------------------------------------------------------------------
+
+def _until(clock, moment_iso):
+    from datetime import datetime
+    clock((datetime.fromisoformat(moment_iso) - auth._now()).total_seconds())
+
+
+def test_a_temporary_password_is_expired_at_the_exact_moment_it_expires(org, clock):
+    result = users.reset_password(org["s"](org["boss"]), org["ann"], new_backup_codes=False)
+    session = auth.login(org["w"].master, "ann", result.temporary_password)
+    _until(clock, result.expires_at)
+    with pytest.raises(AuthenticationError) as at_login:
+        auth.login(org["w"].master, "ann", result.temporary_password)
+    assert str(at_login.value) == auth.TEMP_PASSWORD_EXPIRED
+    with pytest.raises(AuthenticationError) as at_change:
+        auth.change_password(session, result.temporary_password, NEW)
+    assert str(at_change.value) == auth.TEMP_PASSWORD_EXPIRED
+
+
+def test_a_spent_code_tried_again_is_a_counted_failure(org):
+    issued = backup_codes.issue_set_for(org["s"](org["boss"]), org["ann"])
+    backup_codes.recover_with_code(org["w"].master, "ann", issued.codes[0], NEW)
+    with pytest.raises(AuthenticationError):
+        backup_codes.recover_with_code(org["w"].master, "ann", issued.codes[0], NEWER)
+    assert event_types(org["w"]).count("Backup code failed") == 1
+
+
+def test_a_code_spent_between_the_check_and_the_write_is_refused(org, monkeypatch):
+    issued = backup_codes.issue_set_for(org["s"](org["boss"]), org["ann"])
+    real = passwords.verify_password
+    state = {"done": False}
+
+    def spend_midway(*args, **kwargs):
+        if not state["done"]:
+            state["done"] = True
+            master_exec(org["w"], "UPDATE user_backup_code SET used_at = '2026-01-01T00:00:00+00:00'")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(passwords, "verify_password", spend_midway)
+    with pytest.raises(AuthenticationError) as refused:
+        backup_codes.recover_with_code(org["w"].master, "ann", issued.codes[0], NEW)
+    assert str(refused.value) == NEUTRAL
+    monkeypatch.setattr(passwords, "verify_password", real)
+    auth.login(org["w"].master, "ann", PASSWORD)                        # the password did not change
+
+
+def _hand_made_set(world, user_id, code, issued_by):
+    master_exec(world, "INSERT INTO user_backup_code (user_id, set_id, slot, code_hash, issued_at, issued_by) "
+                       "VALUES (?, 1, 1, ?, '2026-01-01T00:00:00+00:00', ?)",
+                (user_id, passwords.hash_password(passwords.normalize_recovery_code(code)), issued_by))
+
+
+def test_the_master_and_an_inactive_user_cannot_use_a_backup_code(org):
+    w = org["w"]
+    _hand_made_set(w, org["owner"], "AAAAA-BBBBB", org["boss"])
+    gone = w.user("gone", active=False)
+    _hand_made_set(w, gone, "CCCCC-DDDDD", org["boss"])
+    for username, code in (("owner", "AAAAA-BBBBB"), ("gone", "CCCCC-DDDDD")):
+        with pytest.raises(AuthenticationError) as refused:
+            backup_codes.recover_with_code(w.master, username, code, NEW)
+        assert str(refused.value) == NEUTRAL
+    assert event_types(w).count("Backup code failed") == 2
+
+
+def test_an_admin_cannot_make_their_own_set_through_the_admin_path(org):
+    with pytest.raises(ValidationError):
+        backup_codes.issue_set_for(org["s"](org["boss"]), org["boss"])
+
+
+def test_the_installation_pause_lasts_exactly_fifteen_minutes(org, clock):
+    for index in range(20):
+        with pytest.raises(AuthenticationError):
+            backup_codes.recover_with_code(org["w"].master, f"nobody{index}", "AAAAA-AAAAA", NEW)
+    clock(899)
+    with pytest.raises(RecoveryPausedError):
+        backup_codes.recover_with_code(org["w"].master, "ann", "AAAAA-AAAAA", NEW)
+    clock(1)
+    with pytest.raises(AuthenticationError):                             # no longer paused: an ordinary failure
+        backup_codes.recover_with_code(org["w"].master, "ann", "AAAAA-AAAAA", NEW)
+
+
+def test_the_master_never_gets_the_backup_code_prompt(org):
+    _hand_made_set(org["w"], org["owner"], "AAAAA-BBBBB", org["boss"])
+    assert auth.login(org["w"].master, "owner", PASSWORD).backup_codes_prompt is False
+
+
+def test_status_reports_who_made_the_set_and_when_codes_run_low(org):
+    issued = backup_codes.issue_set_for(org["s"](org["boss"]), org["ann"])
+    assert backup_codes.status(auth.login(org["w"].master, "ann", PASSWORD))["made_by_other"] is True
+    for position in range(7):
+        backup_codes.recover_with_code(org["w"].master, "ann", issued.codes[position], NEW)
+    three = backup_codes.status(auth.login(org["w"].master, "ann", NEW))
+    assert (three["codes_left"], three["low"]) == (3, False)
+    backup_codes.recover_with_code(org["w"].master, "ann", issued.codes[7], NEW)
+    two = backup_codes.status(auth.login(org["w"].master, "ann", NEW))
+    assert (two["codes_left"], two["low"]) == (2, True)
+    own = backup_codes.issue_own_set(auth.login(org["w"].master, "ann", NEW), NEW)
+    assert own.codes and backup_codes.status(auth.login(org["w"].master, "ann", NEW))["made_by_other"] is False
+
+
+def test_recovering_with_a_code_clears_the_sign_in_cooling_off_too(org, clock):
+    issued = backup_codes.issue_set_for(org["s"](org["boss"]), org["ann"])
+    for _ in range(5):
+        with pytest.raises(AuthenticationError):
+            auth.login(org["w"].master, "ann", "wrong password here")
+    with pytest.raises(LoginThrottledError):
+        auth.login(org["w"].master, "ann", PASSWORD)
+    backup_codes.recover_with_code(org["w"].master, "ann", issued.codes[0], NEW)
+    assert auth.login(org["w"].master, "ann", NEW)
+
+
+def test_dash_and_space_forgiveness_is_only_for_a_pending_temporary_password(org):
+    result = users.reset_password(org["s"](org["boss"]), org["ann"], new_backup_codes=False)
+    session = auth.login(org["w"].master, "ann", result.temporary_password)
+    auth.change_password(session, result.temporary_password, "ABCDEFGHIJKLMNOP")
+    with pytest.raises(AuthenticationError):
+        auth.login(org["w"].master, "ann", "abcd efgh ijkl mnop")
+    assert auth.login(org["w"].master, "ann", "ABCDEFGHIJKLMNOP")
