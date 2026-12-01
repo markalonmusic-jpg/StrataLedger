@@ -161,12 +161,12 @@ and step B2). Now: step 2.9 schema replan, docs only so far: 9 of 21 areas owner
 first, after the replan is approved. Phase order: 2.9, 2.8 (PW1-PW11), 3 HTML front end, 4, 5, 6.
 
 **Known issues (code as it is today):**
-- `auth._now()` is the one allowed clock read in services (H2 allow-list) until auth takes `now` as an argument.
+- Every clock read goes through `auth._now()`, from any file (H2 allow-list), until auth takes `now` as an argument.
+- The Master has no in-app Change Master password screen until Phase 3, so the password dialog sends the Master to a screen that doesn't exist yet. The Phase 3 plan must include it.
 - `views_billing.py` cannot load or save (its SQL names tables and columns that are not in the baseline);
   `views_wizard.py` inserts a customer without a code, which the baseline rejects. Phase 3.
 - The launcher's "Open Existing Ledger File" button cannot work (it passes a path as a company id) and the
-  launcher list shows archived companies. Phase 3.
-- Modal badge styles in `ui_components` hold hex colours. Phase 3.
+  launcher list shows archived companies (Phase 3). Modal badge styles in `ui_components` hold hex colours (Phase 3).
 - `app_user.role` is legacy free text read only by the sidebar's `NAV_ITEMS`; Phase 3 replaces and removes it.
 - Tests share one hidden Tk window (`tk_app` in conftest.py); live-clipboard tests need `STRATALEDGER_LIVE_CLIPBOARD=1`.
 

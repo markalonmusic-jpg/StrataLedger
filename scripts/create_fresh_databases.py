@@ -282,7 +282,8 @@ def sample_company(master_path, code, apply):
         return EXIT_FAILED
     keys.set_provider(provider)
     session = auth.Session(user_id=user_id, username=username, first_name=first_name, is_master=True,
-                           legacy_role="Master", must_change_password=False, master_db_path=str(master_path))
+                           legacy_role="Master", must_change_password=False, master_db_path=str(master_path),
+                           session_epoch=0)   # a fresh Master has never changed the password
     try:
         created = companies.create_company(session, legal_name=f"Sample Company {code}", code=code,
                                            first_fiscal_year=datetime.now().year, template="construction")

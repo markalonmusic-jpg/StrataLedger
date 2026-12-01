@@ -13,6 +13,7 @@ PERMISSIONS = {
     # Company
     "company.settings": Permission("Company", "Change company settings", False),
     "company.users.manage": Permission("Company", "Create users and assign roles and access", False),
+    "user.reset_password": Permission("Company", "Reset a user's password and make their backup codes", True),
     "company.roles.manage": Permission("Company", "Create and edit roles and approval limits", False),
     "company.backup": Permission("Company", "Back up and export the company", False),
     "company.restore": Permission("Company", "Restore the company from a backup", True),

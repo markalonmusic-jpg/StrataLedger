@@ -333,7 +333,7 @@ class App(ctk.CTk):
                 messagebox.showerror("Password Change", "The new passwords do not match.")
                 return
             try:
-                auth.change_password(self.session, current, new)
+                self.session = auth.change_password(self.session, current, new)
             except ServiceError as exc:
                 messagebox.showerror("Password Change", str(exc))
                 return

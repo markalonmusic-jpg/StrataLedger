@@ -70,7 +70,8 @@ class World:
             row = c.execute("SELECT * FROM app_user WHERE user_id = ?", (user_id,)).fetchone()
         return Session(user_id=row["user_id"], username=row["username"], first_name=row["first_name"],
                        is_master=bool(row["is_master"]), legacy_role=row["role"],
-                       must_change_password=bool(row["must_change_password"]), master_db_path=str(self.master))
+                       must_change_password=bool(row["must_change_password"]), master_db_path=str(self.master),
+                       session_epoch=row["session_epoch"])
 
     def master_rows(self, sql, params=()):
         with self._master() as c:

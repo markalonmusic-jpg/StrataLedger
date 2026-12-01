@@ -116,7 +116,7 @@ def render_user_profile_view(parent_view, workspace_frame):
 			return
 		if new_password:
 			try:
-				auth.change_password(session, ent_current.get(), new_password)
+				parent_view.session = session = auth.change_password(session, ent_current.get(), new_password)
 			except ServiceError as exc:
 				show_error(parent_view, "Password not changed",
 						   f"Your name and email were saved, but the password was not changed: {exc}")

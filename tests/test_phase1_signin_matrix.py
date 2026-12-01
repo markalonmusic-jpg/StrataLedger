@@ -94,9 +94,9 @@ def test_role_changes_its_password(world, person, label):
         auth.login(world.master, name, PASSWORD)
 
 
-def test_master_changes_its_password(world):
-    owner = world.user("owner", master=True)
-    auth.change_password(world.session(owner), PASSWORD, NEW)
+def test_master_changes_its_password_with_the_recovery_code(world):
+    created = auth.create_first_master(world.master, "owner", PASSWORD, "A", "O", "o@x.test")
+    auth.change_master_password(auth.login(world.master, "owner", PASSWORD), PASSWORD, created.recovery_code, NEW)
     auth.login(world.master, "owner", NEW)
 
 
@@ -107,18 +107,18 @@ def test_company_admin_resets_a_role_and_the_master_resets_anyone(world, person,
     install_role(world, SUMMIT, "Admin")
     world.grant(admin, SUMMIT, "Admin")
     owner = world.user("owner", master=True)
-    users.reset_password(world.session(admin), target, NEW)
-    assert auth.login(world.master, label.lower().replace(" ", "_"), NEW).must_change_password
-    users.reset_password(world.session(owner), target, "another new passphrase")
-    assert auth.login(world.master, label.lower().replace(" ", "_"), "another new passphrase").must_change_password
+    first = users.reset_password(world.session(admin), target)
+    assert auth.login(world.master, label.lower().replace(" ", "_"), first.temporary_password).must_change_password
+    second = users.reset_password(world.session(owner), target)
+    assert auth.login(world.master, label.lower().replace(" ", "_"), second.temporary_password).must_change_password
 
 
 def test_only_the_master_resets_an_admin(world, person):
     target = person("Admin")
     other = person("Accountant")
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(world.session(other), target, NEW)
-    users.reset_password(world.session(world.user("owner", master=True)), target, NEW)
+        users.reset_password(world.session(other), target)
+    users.reset_password(world.session(world.user("owner", master=True)), target)
 
 
 def test_master_recovery_code_resets_the_master_password(tmp_path):

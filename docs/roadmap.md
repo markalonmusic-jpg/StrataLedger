@@ -100,8 +100,8 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
     Next (owner, 2026-11-15): **the consolidated pre-release baseline update** (below, "Target architecture
     and the consolidated baseline update"), then step 7. Step 1c landed before any screen can post; 2.5 is not
     done until step 7 is.
-    Accepted until step 2.8: the Master can change the password without the recovery code
-    (`auth.change_password`).
+    Accepted until step 2.8a: the Master can change the password without the recovery code
+    (`auth.change_password`). Closed in 2.8a: `change_password` refuses the Master; `change_master_password` needs the code.
   - **2.6 Customer and vendor codes (done):** `customer_number` and
     `vendor_number`, `contact.customer_code` / `vendor_code` (unique, CHECKed,
     immutable, coded contacts cannot be deleted), `modules/services/contacts.py`
@@ -117,9 +117,15 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
     as of 2026-11-25 (18, 13, 12, 10, 17, 8, 15, 6, 7, 5, 4, 3, 2, 14, 9, 20, 1, 11); [Updated 2026-11-25: Area 19 approved 4:00 PM at 7b73ad2 and Area 21 approved 10:18 PM at 024efb3; all 21 areas approved.] [Update 2026-11-25: Area 21 (whole-app setup and conversion) drafted, awaiting owner answers Q1 to Q13; all 21 areas now drafted.] [Updated 2026-11-25: Area 21 revised for owner answers Q1 to Q13, Q2b, Q5b; awaiting owner approval.] [Update 2026-11-25 3:00 PM: Area 19 revised for the owner answers A19-Q1 to Q9, awaiting approval.] [Update 2026-11-25: Area 19 (payroll import) drafted, awaiting approval; area 21 to draft.] [Update 2026-11-25 1:18 PM: Area 16 (custom fields, 23a8b6b) approved by the owner; 19 of 21 areas approved; areas 19 and 21 to draft.] [Update 2026-11-25 2:49 AM: Areas 1 (61706a1) and 11 (c464cc1) approved by the owner; 18 of 21.] [Update 2026-11-25: Area 11 (fixed assets, depreciation, disposals, loans) drafted, awaiting approval; areas 16, 19 and 21 to draft.] [Update 2026-11-25 1:00 AM: Areas 9 (re-approved with serial tracking) and 20 approved by the owner, as committed in 43e824e; 16 of 21.] [Update 2026-11-25 12:31 AM: Area 9 approved by the owner.] [Update 2026-11-25: Area 20 (connections, email, capture inbox, notifications, Playbook) drafted, awaiting approval; areas 1 (drafted), 11, 16, 19, 21 to draft.] [Update 2026-11-24 11:55 PM: Area 9 (materials, POs, inventory) drafted, awaiting approval; areas 11, 16, 19, 20, 21 to draft.] [Update 2026-11-24: Area 1 drafted, awaiting approval.] [Update 2026-11-24 10:20 PM: Area 14 (approvals) drafted, awaiting approval; areas 9, 11, 16, 19, 20, 21 to draft.] [Update 2026-11-24 10:40 PM: Area 14 (approvals) approved after the final QA; Q8 answered (journal entries excluded from the self-approval fallback).] Area 14 includes the approval kind
     "Schedule baseline rebuilds" (Area 8 §12.20).
   - **2.9 notes from the mockups code audit (2026-11-26; 2.9 not started by this note):** the lead lives in the project table (owner 2026-11-13), so a lead must save without a PM or a contact (S2-02: `project.assigned_pm_id` and `contact_id` are NOT NULL today). Baseline and Forecast dates (S2-03; Area 7 plans only `target_start_on` and `target_finish_on`) and the Contract Stage > Stage > Phase > Task tree with milestones as special tasks (S2-05; the baseline has `service_stage` and `stage_trigger` only) need homes in the plan.
-  - **2.8 Password recovery, restore and backups (next after 2.9):** password recovery (PW1-PW11), restore, and
-    scheduled backups that include attachments (the backup step: backlog 16, with the portable company package and
-    key bundle). Gap: docs/roadmap.md "Baseline gaps", Step 2.8.
+  - **2.8 is split (owner, 2026-11-30 14:30).**
+    - **2.8a Password recovery (built on branch phase2.8a-password-recovery, 2026-11-30; not merged):** PW1-PW11
+      services and tests: generated 72-hour temporary password, `user.reset_password`, personal backup codes, the
+      Master recovery code on every change, the sign-in limits, the policy additions and `app_user.session_epoch`.
+      Schema: `app_user.temp_password_expires_at` and `session_epoch` (Area 18 wording), plus `user_backup_code`, seven
+      `auth_event` types and the `user.reset_password` permission row that PW3 and PW5 need. Optional email, TOTP and
+      every screen stay out (screens are Phase 3).
+    - **2.8b Restore and backups (after 2.9):** restore, scheduled backups that include attachments (backlog 16,
+      with the portable company package and key bundle). Gap: docs/roadmap.md "Baseline gaps", Step 2.8.
 
   Scope of the phase (kept from the earlier plan):
   - hook registry, add-on registry and add-on migration runner;
@@ -221,7 +227,7 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
    writers, used by every report and list as it is built; XLSX upload and fuller row errors for the importer;
    import templates. Needs: XlsxWriter, openpyxl and defusedxml after the licence and PyInstaller check; an
    `export_event` table; a streaming write in `storage.py`; journal entry and budget import types.
-7. Backup/export (Phase 2.8), installer (Phase 6), licensing.
+7. Backup/export (Phase 2.8b), installer (Phase 6), licensing.
 8. (Done in Phase 2.6: customer and vendor codes.) Still open: the wizard
    shows the code (Phase 3).
 9. After Phase 4, unscheduled (each job carries its dimension settings, JD1): (a) pipeline, stages, stage history and the
@@ -247,7 +253,7 @@ See docs/crm_pm_design.md section 11.
     backups) runs it in the background with progress and a responsive window (docs/audit_readiness_design.md 2.6).
 15. Review draft/ui-mockups (design-chat mockups plus unreviewed Theme/ui_components changes) at the start of Phase 3.
     The current mockups live in C:\Users\marka\StrataLedger_mockups (the copy on the draft branch is older).
-16. With the backup step (Phase 2.8): the passphrase-protected company key bundle (Master only, K8), so an exported
+16. With the backup step (Phase 2.8b): the passphrase-protected company key bundle (Master only, K8), so an exported
     or backed-up company can be verified on another computer; then drop the `EXPORT_NOT_VERIFIABLE` warning
     (KS11). Every company backup also backs up `system_master.db` (KS10).
    The key bundle is part of one portable company package that serves backups, exports and the cloud move
@@ -260,7 +266,7 @@ See docs/crm_pm_design.md section 11.
     backlog 17, so a folder copied or created outside the installer is caught).
 19. Support bundles (when built) redact absolute paths and the Windows profile name from the log files before
     they leave the computer (owner, 2026-11-13; the log itself keeps them; R38).
-20. Move a company to the cloud (CM1, CM2; archive/design_drafts_2026-11/cloud_migration_design.md). Phase 2.8, with backlog 16: the
+20. Move a company to the cloud (CM1, CM2; archive/design_drafts_2026-11/cloud_migration_design.md). Phase 2.8b, with backlog 16: the
     portable company package, the key bundle, attachment hashes at upload, the email rules for users (present,
     valid, unique) and the desktop pre-flight. The rest (cloud import and proof, Key Vault, user sign-in, the
     read-only desktop state) waits for the hosted product (P5), whose own design comes first.

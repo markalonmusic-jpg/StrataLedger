@@ -249,33 +249,28 @@ def test_admin_and_master_have_no_ceiling(world, org):
 # --- reset_password ----------------------------------------------------------------------------------
 
 def test_master_resets_anyone_and_the_user_must_change(world, org):
-    users.reset_password(org["s"]("master"), org["client"], NEW)
-    session = auth.login(world.master, "client", NEW)
+    result = users.reset_password(org["s"]("master"), org["client"])
+    session = auth.login(world.master, "client", result.temporary_password)
     assert session.must_change_password
     events = world.master_rows("SELECT event_type, user_id, actor_user_id FROM auth_event WHERE event_type = 'Password reset'")
     assert events == [{"event_type": "Password reset", "user_id": org["client"], "actor_user_id": org["master"]}]
 
 
 def test_admin_resets_only_users_in_its_companies(world, org):
-    users.reset_password(org["s"]("admin"), org["staff"], NEW)
+    users.reset_password(org["s"]("admin"), org["staff"])
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(org["s"]("admin"), org["client"], NEW)
+        users.reset_password(org["s"]("admin"), org["client"])
 
 
 def test_non_master_cannot_reset_the_master_or_an_admin(world, org):
     users.grant_access(org["s"]("master"), org["admin2"], org["cid"]("OTHER"), "Admin")
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(org["s"]("admin"), org["master"], NEW)
+        users.reset_password(org["s"]("admin"), org["master"])
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(org["s"]("mgr"), org["admin"], NEW)
+        users.reset_password(org["s"]("mgr"), org["admin"])
     users.grant_access(org["s"]("master"), org["admin2"], org["cid"]("PARENT"), "Viewer")
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(org["s"]("admin"), org["admin2"], NEW)  # Admin elsewhere
-
-
-def test_reset_checks_the_password_policy(world, org):
-    with pytest.raises(ValidationError):
-        users.reset_password(org["s"]("master"), org["staff"], "short")
+        users.reset_password(org["s"]("admin"), org["admin2"])  # Admin elsewhere
 
 
 # --- Audit trail ------------------------------------------------------------------------------------
@@ -293,7 +288,7 @@ def test_access_and_role_changes_are_audited_with_the_actor(world, org):
 
 def test_no_audit_row_ever_holds_a_password_hash(world, org):
     users.create_user(org["s"]("master"), "newbie", PASSWORD, "N", "B", "newbie@x.test")
-    users.reset_password(org["s"]("master"), org["staff"], NEW)
+    users.reset_password(org["s"]("master"), org["staff"])
     for row in world.master_rows("SELECT old_value, new_value FROM audit_log"):
         text = (row["old_value"] or "") + (row["new_value"] or "")
         assert "password_hash" not in text and "scrypt$" not in text
@@ -319,7 +314,7 @@ def test_an_admin_through_a_role_row_is_protected_like_any_admin(world, org):
     with pytest.raises(PermissionDeniedError):
         users.set_role(org["s"]("admin"), org["admin2"], org["cid"]("PARENT"), "Viewer")
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(org["s"]("mgr"), org["admin2"], NEW)
+        users.reset_password(org["s"]("mgr"), org["admin2"])
 
 
 def test_an_admin_through_a_role_row_counts_as_the_companys_admin(world, org):
@@ -435,4 +430,5 @@ def test_admin_anywhere_reads_the_effective_roles(world, org):
     manager may reset that user's password."""
     world.grant(org["staff"], "PARENT", "Admin")
     world.add_roles(org["staff"], "PARENT", "Viewer")
-    users.reset_password(org["s"]("mgr"), org["staff"], NEW)
+    world.grant_permission("PARENT", "UserMgr", "user.reset_password")
+    users.reset_password(org["s"]("mgr"), org["staff"])

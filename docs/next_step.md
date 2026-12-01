@@ -737,7 +737,7 @@ Area 6's amendment lines are already in areas 8, 15 and 18; these are the items 
   `estimates.py`. **Area 17:** `src_leads_estimates` field ids and the rep on the contract. **Area 20:** the proposal
   email and its log id. **Area 21:** notifications (PM assigned, Ask the rep, send back, the 3-day expiry reminder) **[Amendment 2026-11-25: now Area 20 §7]** and
   `row_version` on the new `company_settings` columns.
-- **2.8 (backups):** the company logo's `storage.py` key (`company_branding.logo_storage_key`) is included in the
+- **2.8b (backups):** the company logo's `storage.py` key (`company_branding.logo_storage_key`) is included in the
   company backup and restore, like attachments, and recorded in `backup_run`.
 - **Build items for later phases (area 6):** `estimates.py`, `contracts.py`, `pricing.py`, `rate_cards.py`,
   `contract_templates.py`, and one PDF renderer service (the library choice is for the build step).
@@ -810,10 +810,12 @@ Area 7's amendment lines are already in areas 6, 8, 10, 13, 15, 17 and 18; these
   `database.backup_database`.
 - An add-on table cannot drop a column while its audit triggers name it (HA9). An add-on is trusted installation
   code (HA3, HA8).
-- Phase 2.8: the restore service on `database.restore_database` (`company.restore`, K5's Master override, the
+- Phase 2.8 is split (owner, 2026-11-30 14:30): **2.8a password recovery** (PW1-PW11 services; built on branch
+  phase2.8a-password-recovery, awaiting the owner's approval) and **2.8b restore and backups** (after 2.9). 2.8b:
+  the restore service on `database.restore_database` (`company.restore`, K5's Master override, the
   Audit-ready flag); scheduled backups with E7 retention (`pre-upgrade` and `pre-restore` never pruned, AX2); after
   a recovery-code reissue, list the older master backups and offer to remove them, the choice audit-logged
-  (secrets audit M1, owner 2026-11-18). PW1-PW11.
+  (secrets audit M1, owner 2026-11-18).
   Backups must include the company's attachments (owner 2026-11-18, area 18 Q14): a company backup without them
   is not complete; only the database-only safety copies (`pre-upgrade`, `addon-<key>`, `pre-restore`, AX2) are
   exempt. Each run is recorded in the master `backup_run` (docs/replan_2.9/area_18_admin_security_audit.md

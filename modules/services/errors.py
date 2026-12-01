@@ -89,6 +89,24 @@ class LoginThrottledError(ServiceError):
         super().__init__(f"Too many failed attempts; try again in {self.retry_after} seconds")
 
 
+class RecoveryPausedError(ServiceError):
+    """Too many failed recovery attempts across the whole installation (PW8): "Forgot password" is paused for a while."""
+
+    MESSAGE = "Password recovery is paused for a few minutes after many failed attempts."
+
+    def __init__(self):
+        super().__init__(self.MESSAGE)
+
+
+class SessionEndedError(ServiceError):
+    """The user's password was changed or reset after this session started (session_epoch): sign in again."""
+
+    MESSAGE = "Your password was changed. Sign in again."
+
+    def __init__(self):
+        super().__init__(self.MESSAGE)
+
+
 class PasswordChangeRequiredError(ServiceError):
     """The user's password was reset; only change_password is allowed until it is changed."""
 

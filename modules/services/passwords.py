@@ -29,11 +29,17 @@ MAX_LENGTH = 1024
 RECOVERY_BYTES = 20  # 160 bits
 
 
-def check_password_policy(password):
+def check_password_policy(password, username=None):
+    """The policy for every NEW password: 12 to 1024 characters, not only spaces (PW10), and not the username in
+    any letter case. Existing passwords are never re-checked."""
     if not isinstance(password, str) or len(password) < MIN_LENGTH:
         raise ValidationError(f"Passwords must be at least {MIN_LENGTH} characters")
     if len(password) > MAX_LENGTH:
         raise ValidationError(f"Passwords must be at most {MAX_LENGTH} characters")
+    if not password.strip():
+        raise ValidationError("A password cannot be only spaces")
+    if username is not None and password.strip().casefold() == str(username).strip().casefold():
+        raise ValidationError("A password cannot be your username")
 
 
 def _derive(secret, salt, n, r, p):
@@ -107,3 +113,29 @@ def hash_recovery_code(code):
 
 def verify_recovery_code(code, stored):
     return verify_password(normalize_recovery_code(code), stored)
+
+
+# --- Temporary passwords and backup codes -------------------------------------------------------------
+
+_BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+
+def _random_base32(length):
+    return "".join(secrets.choice(_BASE32) for _ in range(length))
+
+
+def generate_temporary_password():
+    """PW4: 16 characters from the base32 alphabet (80 bits) in four groups of four, e.g. K7QX-M2RD-4PHT-9WZA."""
+    raw = _random_base32(16)
+    return "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+
+def normalize_temporary_password(typed):
+    """A temporary password as it is hashed and compared: dashes and spaces ignored, upper case (L9)."""
+    return "".join(ch for ch in str(typed or "").upper() if ch.isalnum())
+
+
+def generate_backup_code():
+    """PW5: 10 base32 characters (50 bits) shown as two groups of five."""
+    raw = _random_base32(10)
+    return raw[:5] + "-" + raw[5:]
