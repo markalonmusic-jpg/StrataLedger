@@ -5,6 +5,7 @@ rules-based posting and statement files). The services that use these objects co
 an allowed and a refused case.
 """
 import json
+import sqlite3
 
 import pytest
 
@@ -315,8 +316,37 @@ def test_a_bank_statement_import_records_the_file_and_where_it_came_from(conn):
     for column, value in (("file_format", "PDF"), ("file_origin", "Capture inbox"), ("file_sha256", "short"),
                           ("file_sha256", "G" * 64), ("line_count", -1), ("bank_account_id", None),
                           ("file_sha256", None), ("file_format", None), ("file_origin", None)):
-        assert rejects(conn, *batch(bank_id, **{column: value})), column
+        # a hash not used above, so the refusal is the column's own CHECK and not the duplicate-file index
+        assert rejects(conn, *batch(bank_id, **{"file_sha256": "c" * 64, column: value})), column
+    assert not rejects(conn, *batch(bank_id, file_sha256="c" * 64))  # the same row with nothing wrong is accepted
     assert not rejects(conn, *insert_sql("import_batch", batch_type="Bills", file_name="x.csv"))  # others unchanged
+
+
+def test_the_same_statement_file_twice_for_one_account_is_refused(conn):
+    bank_id, _ = bank(conn)
+    conn.execute(*batch(bank_id, file_name="march_checking.csv"))
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed: import_batch.bank_account_id, "
+                                                     "import_batch.file_sha256"):
+        conn.execute(*batch(bank_id, file_name="march_checking.csv"))
+    # the file's content decides, not its name, format or where it came from
+    assert rejects(conn, *batch(bank_id, file_name="renamed.csv", file_format="OFX", file_origin="Import screen"))
+    assert not rejects(conn, *batch(bank_id, file_name="march_checking.csv", file_sha256="b" * 64))
+    assert rejects(conn, "UPDATE import_batch SET file_sha256 = ? WHERE file_sha256 = ?", ("a" * 64, "b" * 64))
+
+
+def test_the_same_statement_file_for_a_different_account_is_allowed(conn):
+    first, _ = bank(conn)
+    second, _ = bank(conn, "1011")
+    conn.execute(*batch(first))
+    conn.execute(*batch(second))
+    assert conn.execute("SELECT COUNT(*) FROM import_batch WHERE file_sha256 = ?", ("a" * 64,)).fetchone()[0] == 2
+
+
+def test_the_duplicate_file_index_leaves_other_batch_types_alone(conn):
+    for bank_id in (None, bank(conn)[0]):
+        for _ in range(2):
+            assert not rejects(conn, *batch(bank_id, batch_type="Bills"))
+    assert not rejects(conn, *batch(bank_id))  # a Bills batch does not block the statement import
 
 
 def test_company_settings_carry_the_rules_control_and_the_discrepancies_role(conn):

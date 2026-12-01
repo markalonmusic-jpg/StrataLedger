@@ -785,3 +785,10 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   only the unmatch transition (back to Not cleared) while the reconciliation is Finished, and any change once it has
   left Finished (an undo or a period reopen moves the state first); `journal_line.recon_id` is dropped, so a posted
   line has no editable column; `permissions.py` and the Controller template list the three bank codes.
+- **Amended 2026-12-01 (owner 08:45), the four follow-up answers:** (1) `bank_account.kind` keeps DEFAULT 'Checking'; the
+  bank service always requires the kind. (2) The un-match guard stays as built; the service sets "Changed after finish"
+  before it un-matches a line in a finished reconciliation, and there is no workflow trigger (H4). (3) The database
+  refuses a second import of the same statement file for the same account: unique index
+  `import_batch_statement_file_unique` on `(bank_account_id, file_sha256)` for 'Bank statement' batches. Example:
+  march_checking.csv dropped Monday and again Tuesday: the second import is refused; the same file for another account
+  is allowed. (4) Deposit numbers start at 1000.
