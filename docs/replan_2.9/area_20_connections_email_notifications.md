@@ -176,13 +176,13 @@ Sources read (only these, searched by section, date or code):
   - Discard needs a reason (OD-31). Rejected and deleted messages are kept `capture_rejected_retention_days` (default 30, owner) and then
     **purged**: the files and sender text are deleted and a stub row stays (status Purged, content fingerprint, sender, dates) so a repeat of the same
     message is still recognized (owner A20-Q4: the stub keeps only a content fingerprint, the sender and the dates; a re-sent bill photo is flagged "already received 01/12, rejected").
-  - **Assistant off:** the photo still arrives; the person types the delivery beside it (live). The reading is Phase 6; the tray works
+  - **Assistant off:** the photo still arrives; the person types the delivery beside it (live). The reading is Phase 6 (built on the AI lane (owner, 2026-12-01)); the tray works
     without it.
   - On Confirm the reply to the sender is previewed and, with a mailbox, sent and logged (`email_log` kind 'Capture reply'); with
     none, nothing is sent.
   - The desktop app reads mail only while open (owner A20-Q2: every 15 minutes, an Admin may choose 5, plus Check now; mail waits in the mailbox while the app is closed); the interval lives in §3.
 - **Serial numbers:** serial tracking is in (owner 12:53 AM; Area 9 §8.3). A delivery-ticket draft may carry typed serials into the Area 9 receipt, which a person
-  confirms; reading a serial list from a pallet label by the assistant is Phase 6.
+  confirms; reading a serial list from a pallet label by the assistant is Phase 6 (built on the AI lane (owner, 2026-12-01)).
 - Tests: `test_capture_message_never_booked_twice_same_provider_id`, `test_capture_unsorted_when_no_match_never_guessed`,
   `test_capture_sender_not_allowed_is_rejected_nothing_read_no_ai_cost`,
   `test_allow_sender_covers_only_that_address_and_reprocess_enters_review`,
@@ -273,7 +273,7 @@ Sources read (only these, searched by section, date or code):
 
 ## 9. AI assistant connection, usage and the capture draft path
 
-- Section 3 holds the settings and `ai_usage`. **Phase 6** builds the assistant; this area only makes the tray, the drafts and the
+- Section 3 holds the settings and `ai_usage`. **Phase 6** builds the assistant (built on the AI lane (owner, 2026-12-01)); this area only makes the tray, the drafts and the
   setting. `AGENT_ALLOWED` is unchanged; the assistant stays Agent origin with a run id; it never approves, posts or moves money; matching is
   local (AG6); extraction sends only the chosen file or pasted text (AG4); the model returns only that form's fields (AG5); every call is
   logged without content or key (AG8).
@@ -380,7 +380,7 @@ connections, with a reason; a document is marked sent only by a recorded send re
 
 - Delivery of notices to a phone, push or SMS; read receipts; mention emails to people without a user.
 - Bank feed connections and the payee-ID upload layout (Area 2 O1, "Area 20 or the bank connection"); not designed here.
-- Reading serial numbers from labels, and reading delivery photos and bills (Phase 6).
+- Reading serial numbers from labels, and reading delivery photos and bills (Phase 6; built on the AI lane (owner, 2026-12-01)).
 - Sending a statement or invoice by email as a bulk run; email templates and a company signature; bounce handling beyond "Failed".
 - Remittance advice format and the vendor document request wording (Area 3 owns the content; this area sends).
 - Hosted multi-mailbox and per-job capture addresses (M5).

@@ -13,7 +13,7 @@ phase2.8a-password-recovery):** sections 1 to 5 as services and tests. Not built
   it is pending.
 * The installation-wide pause counts recovery failures from `auth_event` ("Backup code failed", "Recovery failed")
   and records "Recovery paused"; there is no `#forgot-all` throttle row. The Master's own password change is paused
-  during an installation recovery pause (owner, 22:50), like the \"Forgot password\" paths.
+  during an installation recovery pause (owner, 22:50), like the "Forgot password" paths.
 * Backup codes: `modules/services/backup_codes.py`; one `issue_own_set(session, password)` makes the first set and
   every reissue; `issue_set_for` is the Admin or Master path; `recover_with_code` is Forgot password. A superseded
   set is marked in `superseded_at`; `used_at` and `superseded_at` are the only columns that change.

@@ -21,7 +21,7 @@ v1.0 core accounting, then v1.1 construction, then v1.2 AI Copilot.
 
 **Phases (current plan; owner's phase order, 2026-11-19):** 1 database rebuild; 2 service layer (2.1-2.7 and the
 posting fixes after Codex batch 2 done; 2.9 schema replan in progress; then 2.8); 3 HTML front end; 4 double-entry
-posting; 5 AI features; 6 installer package; after the desktop app, the hosted edition on Azure.
+posting; 5 AI features (built on the AI lane (owner, 2026-12-01)); 6 installer package; after the desktop app, the hosted edition on Azure.
 - **Phase 1 - Database rebuild:** rebuild `database.py` from
   `accounting_librebase.db` with versioned `schema_version` migrations and safe
   handling of legacy empty 5-table company files. (Historical: on 2026-11-11
@@ -125,7 +125,7 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
       `auth_event` types and the `user.reset_password` permission row that PW3 and PW5 need. Optional email, TOTP and
       every screen stay out (screens are Phase 3).
     - **2.8b Restore and backups (after 2.9):** restore, scheduled backups that include attachments (backlog 16,
-      with the portable company package and key bundle). Gap: docs/roadmap.md "Baseline gaps", Step 2.8.
+      with the portable company package and key bundle). Gap: docs/roadmap.md "Baseline gaps", Step 2.8b.
 
   Scope of the phase (kept from the earlier plan):
   - hook registry, add-on registry and add-on migration runner;
@@ -367,7 +367,7 @@ archive/design_drafts_2026-11/export_design.md section 13.
   the consolidated baseline update above):** `payment_allocation` gets its own apply date (CB1 recognizes cash on the date a payment is applied, B4) and room for a credit-memo
   target (B6). The `allocation_one_target` CHECK (invoice or deferral) is the one Step 7 already tests, so the
   target list is decided there; the loan target waits for the loans step.
-- **Step 2.8 (password recovery, PW1-PW11):** `app_user.email` required (not empty), valid in form and unique
+- **Step 2.8a (password recovery, PW1-PW11):** `app_user.email` required (not empty), valid in form and unique
   ignoring case for new and changed users, with a warning for existing users who lack one (cloud pre-flight, CM2;
   password design 6 also needs a trusted address).
 - **Phase 4 (double-entry posting of documents, bank reconciliation, reports):**
@@ -392,7 +392,7 @@ archive/design_drafts_2026-11/export_design.md section 13.
   format (csv_import_design.md question 3).
 - **Attachments (when designed):** `file_attachment.sha256` recorded at upload and a storage key instead of a path
   (H3; audit design 10; the cloud package's hashes).
-- **Backups (Phase 2.8, backlog 16):** the portable company package and the key bundle (no schema change expected);
+- **Backups (2.8b, backlog 16):** the portable company package and the key bundle (no schema change expected);
   the `Secrets/` folder excluded from backups and support bundles (bank feeds 4).
 - **Hosted (P5):** the `Migration` checkpoint kind in `ledger_checkpoint.kind` and the master `chain_checkpoint.kind`;
   the company registry's "moved to cloud" state; a record of each move (`cloud_move` or an `auth_event` type); the

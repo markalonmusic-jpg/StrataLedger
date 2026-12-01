@@ -162,5 +162,5 @@ in code (`tests/test_config_paths.py` fails on one).
     to the key store; services never import this module (H1).
   - `views_new_user.py` and `views_user_profile.py` - global user provisioning
     and profile management.
-  - `ai_agent.py` - planned (Phase 6), provider adapter (Gemini first); see
+  - `ai_agent.py` - planned (built on the AI lane (owner, 2026-12-01)), provider adapter (Gemini first); see
     archive/design_drafts_2026-11/ai_copilot_design.md.
