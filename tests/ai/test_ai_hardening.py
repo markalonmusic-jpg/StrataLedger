@@ -47,6 +47,7 @@ class _Server(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         _Server.seen.append((self.path, self.headers.get("x-goog-api-key")))
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))    # unread, Windows may abort the connection
         if self.path == "/start":
             self.send_response(302)
             self.send_header("Location", "/elsewhere")

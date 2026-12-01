@@ -19,11 +19,18 @@ The owner runs it by hand with MADE-UP documents only:
 
 The app's gate (company switch, paid plan, caps, authorize) is not used here: this tool has no company context.
 It writes no file and no database, and prints no key.
+
+When the provider answers 4xx, this tool (never the app) prints the error type and message from the reply, with the stored
+key taken out. Headers and the request are never printed. --show-schema prints the JSON schema the chosen provider would
+be sent for --type; it needs no file or key and sends nothing.
 """
 import argparse
 import getpass
 import json
 import sys
+import unicodedata
+import urllib.error
+import urllib.request
 from datetime import date
 from pathlib import Path
 
@@ -32,6 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from modules import platform_support  # noqa: E402
+from modules.ai import fields, https, statement_fields  # noqa: E402
 from modules.ai.ai_key import AiKeyStore  # noqa: E402
 from modules.ai.gemini import SCHEMA_STYLES  # noqa: E402
 from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
@@ -46,6 +54,9 @@ from modules.ai.statement_checks import money  # noqa: E402
 MIME_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
               ".webp": "image/webp", ".gif": "image/gif"}
 TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake", "bank_statement")
+MAX_ERROR_BODY = 64 * 1024
+MAX_ERROR_TEXT = 2_000
+KEY_REMOVED = "[key removed]"
 
 
 def _arguments(argv):
@@ -63,6 +74,8 @@ def _arguments(argv):
     parser.add_argument("--set-key", action="store_true", help="type a new key at a hidden prompt")
     parser.add_argument("--delete-key", action="store_true", help="remove the stored key and stop")
     parser.add_argument("--list-models", action="store_true", help="list models that can read documents")
+    parser.add_argument("--show-schema", action="store_true",
+                        help="print the JSON schema for --provider and --type; sends nothing")
     parser.add_argument("--price-in", type=int, help="cents per million input tokens")
     parser.add_argument("--price-out", type=int, help="cents per million output tokens")
     parser.add_argument("--date-order", choices=("MDY", "DMY"), default="MDY")
@@ -84,7 +97,87 @@ def _key_store(args):
 
 def _reader(args, store, model):
     options = {"schema_style": args.schema_style} if args.provider == "gemini" else {}
-    return reader_for(args.provider, model, store, **options)
+    reader = reader_for(args.provider, model, store, **options)
+    transport = getattr(reader, "_transport", None)
+    if transport is not None:
+        if transport is https.https_transport:          # the app's transport throws an error reply's body away
+            transport = _body_keeping_transport
+        reader._transport = _explaining(transport, store)
+    return reader
+
+
+def _body_keeping_transport(method, url, headers, body, timeout):
+    """https.https_transport, except that a 4xx answer keeps its body. The same opener, so redirects stay refused."""
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with https._OPENER.open(request, timeout=timeout) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        with error:
+            try:
+                return error.code, error.read(MAX_ERROR_BODY) if 400 <= error.code < 500 else b""
+            except OSError:
+                return error.code, b""
+    except TimeoutError:
+        raise ProviderError(https.TIMED_OUT) from None
+    except urllib.error.URLError as error:
+        timed_out = isinstance(error.reason, TimeoutError) or "timed out" in str(error.reason).lower()
+        raise ProviderError(https.TIMED_OUT if timed_out else https.OFFLINE) from None
+    except (OSError, ValueError):
+        raise ProviderError(https.OFFLINE) from None
+
+
+def _explaining(transport, store):
+    def call(method, url, headers, body, timeout):
+        status, raw = transport(method, url, headers, body, timeout)
+        if 400 <= status < 500:
+            for text in _error_lines(raw, store.get()):
+                print(text)
+        return status, raw
+    return call
+
+
+def _error_lines(raw, key):
+    """The error's type and message only, from {"error": {"type" or "status", "message"}}; nothing else of the reply."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        data = None
+    if isinstance(data, list) and data:
+        data = data[0]
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        return ["The provider's reply gave no error message."]
+    kind = error.get("type") or error.get("status")
+    return [f"Provider error {label}: {_printable(text, key)}"
+            for label, text in (("type", kind), ("message", error.get("message"))) if isinstance(text, str)] \
+        or ["The provider's reply gave no error message."]
+
+
+def _printable(text, key):
+    """The key removed first (again after cleaning, in case hidden characters split it), then cleaned and cut."""
+    text = text.replace(key, KEY_REMOVED) if key else text
+    text = "".join(ch if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co") else ("" if ch not in "\n\t" else " ")
+                   for ch in text)
+    text = text.replace(key, KEY_REMOVED) if key else text
+    return text[:MAX_ERROR_TEXT].encode("ascii", "backslashreplace").decode("ascii")
+
+
+def _schema_for(args):
+    """The schema as the adapter itself builds it into the request (no key, no call)."""
+    reader = reader_for(args.provider, "show-schema", lambda: None,
+                        **({"schema_style": args.schema_style} if args.provider == "gemini" else {}))
+
+    def sent(schema):
+        _, body = reader.build_request(schema, b"nothing is sent", "application/pdf", None)
+        if args.provider == "claude":
+            return body["output_config"]["format"]["schema"]
+        config = body["generationConfig"]
+        return config.get("responseJsonSchema") or config["responseFormat"]["text"]["schema"]
+    if args.type == "bank_statement":                   # a statement is two requests
+        return {"header_call": sent(statement_fields.header_schema()),
+                "lines_call": sent(statement_fields.lines_schema())}
+    return sent(fields.reply_schema(args.type))
 
 
 def _statement(args, reader, data, mime_type):
@@ -119,6 +212,9 @@ def _statement(args, reader, data, mime_type):
 
 def main(argv=None):
     args = _arguments(sys.argv[1:] if argv is None else argv)
+    if args.show_schema:
+        print(json.dumps(_schema_for(args), indent=1))
+        return 0
     if args.delete_key:
         removed = _store(args).delete()
         print("Key removed." if removed else "No key was stored.")
@@ -137,6 +233,8 @@ def main(argv=None):
                 print(name)
         except ProviderError as error:
             print(f"Could not list models: {error}")
+            if error.status is not None:
+                print(f"HTTP status {error.status}.")
             return 1
         return 0
     if not args.file or not args.model:
