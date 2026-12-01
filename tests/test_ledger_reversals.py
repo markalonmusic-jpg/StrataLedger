@@ -750,7 +750,7 @@ def test_every_journal_line_column_is_mirrored_or_named():
     finally:
         conn.close()
         os.remove(path)
-    not_copied = {"line_id", "entry_id", "debit_cents", "credit_cents", "recon_id"}   # keys, swapped sides, B10
+    not_copied = {"line_id", "entry_id", "debit_cents", "credit_cents"}   # keys and swapped sides
     assert columns == set(ledger.MIRRORED_LINE_FIELDS) | not_copied
 
 

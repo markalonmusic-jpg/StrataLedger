@@ -254,19 +254,17 @@ def test_draft_lines_take_a_clearing_id_and_posted_lines_keep_it(conn):
     assert rejects(conn, "UPDATE journal_line SET entity_id = NULL WHERE line_id = ?", (line_id,))
 
 
-def test_reconciling_a_posted_line_cannot_move_its_entity_or_clearing_group(conn):
-    """recon_id is the one column reconciliation may change; the two new ids ride along only unchanged."""
+def test_a_posted_line_cannot_change_at_all(conn):
+    """Area 12 (Q1 A): the cleared state left journal_line, so no column of a posted line is editable."""
     entity = insert(conn, "company_entity", code="E2", name="Entity 2")
     entry_id = make_entry(conn, [(500, 0), (0, 500)])
-    line_id, account_id = conn.execute("SELECT line_id, account_id FROM journal_line WHERE entry_id = ? LIMIT 1",
-                                       (entry_id,)).fetchone()
+    line_id = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? LIMIT 1", (entry_id,)).fetchone()[0]
     conn.execute("UPDATE journal_line SET clearing_id = 7, entity_id = ? WHERE line_id = ?", (entity, line_id))
     post(conn, entry_id)
-    recon = insert(conn, "bank_reconciliation", account_id=account_id, statement_date="2026-03-31",
-                   statement_balance_cents=0)
-    assert rejects(conn, "UPDATE journal_line SET recon_id = ?, entity_id = NULL WHERE line_id = ?", (recon, line_id))
-    assert rejects(conn, "UPDATE journal_line SET recon_id = ?, clearing_id = 8 WHERE line_id = ?", (recon, line_id))
-    assert not rejects(conn, "UPDATE journal_line SET recon_id = ? WHERE line_id = ?", (recon, line_id))
+    assert rejects(conn, "UPDATE journal_line SET entity_id = NULL WHERE line_id = ?", (line_id,))
+    assert rejects(conn, "UPDATE journal_line SET clearing_id = 8 WHERE line_id = ?", (line_id,))
+    assert rejects(conn, "UPDATE journal_line SET memo = 'x' WHERE line_id = ?", (line_id,))
+    assert "recon_id" not in columns(conn, "journal_line")
 
 
 def test_open_item_index_and_account_marker(conn):
@@ -580,65 +578,67 @@ def test_pay_run_and_lines(conn, bank):
                              "payment_ref = 'BANK-77' WHERE line_id = ?", (payment_id, line))
 
 
+def statement(conn, bank, **values):
+    row = {"bank_account_id": bank, "source": "Manual", "posted_date": "2026-03-03", "amount_cents": -250,
+           "fingerprint": "fp-" + str(conn.execute("SELECT COUNT(*) FROM bank_statement_line").fetchone()[0])}
+    row.update(values)
+    return insert(conn, "bank_statement_line", **row)
+
+
 def test_bank_statement_lines_and_matches(conn, bank):
-    line = insert(conn, "bank_statement_line", bank_account_id=bank, source="File", external_id="T1",
-                  posted_date="2026-03-03", description="Deposit", amount_cents=1000)
-    insert(conn, "bank_statement_line", bank_account_id=bank, source="Manual", posted_date="2026-03-03",
-           amount_cents=-250)
-    insert(conn, "bank_statement_line", bank_account_id=bank, source="Manual", posted_date="2026-03-03",
-           amount_cents=-250)
+    line = statement(conn, bank, source="File", external_id="T1", description="Deposit", amount_cents=1000)
+    statement(conn, bank, fingerprint="same")
+    statement(conn, bank, fingerprint="same")  # a repeat is allowed: the fingerprint warns, it never refuses
     assert conn.execute("SELECT status FROM bank_statement_line WHERE statement_line_id = ?",
-                        (line,)).fetchone()[0] == "Unmatched"
+                        (line,)).fetchone()[0] == "For review"
     assert rejects(conn, *insert_sql("bank_statement_line", bank_account_id=bank, source="File", external_id="T1",
-                                     posted_date="2026-03-04", amount_cents=5))
+                                     posted_date="2026-03-04", amount_cents=5, fingerprint="a"))
     assert rejects(conn, *insert_sql("bank_statement_line", bank_account_id=bank, source="Fax",
-                                     posted_date="2026-03-04", amount_cents=5))
+                                     posted_date="2026-03-04", amount_cents=5, fingerprint="b"))
     assert rejects(conn, *insert_sql("bank_statement_line", bank_account_id=bank, source="File",
-                                     posted_date="2026-03-04", amount_cents=5.5))
-    payment_id = make_payment(conn)
+                                     posted_date="2026-03-04", amount_cents=5.5, fingerprint="c"))
+    assert rejects(conn, *insert_sql("bank_statement_line", bank_account_id=bank, source="File",
+                                     posted_date="2026-03-04", amount_cents=5))  # the fingerprint is required
     entry_id = make_entry(conn, [(100, 0), (0, 100)])
-    journal_line = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? LIMIT 1",
-                                (entry_id,)).fetchone()[0]
-    assert rejects(conn, *insert_sql("bank_statement_match", statement_line_id=line, amount_cents=1000))
-    assert rejects(conn, *insert_sql("bank_statement_match", statement_line_id=line, payment_id=payment_id,
-                                     journal_line_id=journal_line, amount_cents=1000))
-    match = insert(conn, "bank_statement_match", statement_line_id=line, payment_id=payment_id, amount_cents=1000,
-                   matched_by=1, matched_at="2026-03-04T09:00:00+00:00")
+    line_ids = [r[0] for r in conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? ORDER BY line_id",
+                                           (entry_id,))]
+    base = dict(statement_line_id=line, record_type="Journal entry", record_id=entry_id, match_kind="Match",
+                amount_cents=100, matched_by=1, matched_at="2026-03-04T09:00:00+00:00")
+    assert rejects(conn, *insert_sql("bank_statement_match", **{**base, "journal_line_id": None}))
+    assert rejects(conn, *insert_sql("bank_statement_match", **{**base, "journal_line_id": line_ids[0],
+                                                                "record_type": "Cheque"}))
+    match = insert(conn, "bank_statement_match", **base, journal_line_id=line_ids[0])
     assert rejects(conn, "UPDATE bank_statement_match SET amount_cents = 5 WHERE match_id = ?", (match,))
     assert rejects(conn, "DELETE FROM bank_statement_match WHERE match_id = ?", (match,))
     assert rejects(conn, "UPDATE bank_statement_match SET released_at = '2026-03-05T09:00:00+00:00' "
                          "WHERE match_id = ?", (match,))
     # Any update that is not a release is refused, even one that changes nothing.
     assert rejects(conn, "UPDATE bank_statement_match SET amount_cents = amount_cents WHERE match_id = ?", (match,))
-    other_line = insert(conn, "bank_statement_line", bank_account_id=bank, source="Manual", posted_date="2026-03-05",
-                        amount_cents=1)
+    other_line = statement(conn, bank, posted_date="2026-03-05", amount_cents=1)
     release = ("UPDATE bank_statement_match SET released_at = '2026-03-05T09:00:00+00:00', released_by = 1, "
                "release_reason = 'x', {} = ? WHERE match_id = ?")
-    for column, value in (("match_id", 9999), ("statement_line_id", other_line), ("payment_id", make_payment(conn)),
+    for column, value in (("match_id", 9999), ("statement_line_id", other_line), ("journal_line_id", line_ids[1]),
+                          ("record_type", "Deposit"), ("record_id", 99), ("match_kind", "Categorize"),
                           ("amount_cents", 5), ("matched_by", 9), ("matched_at", "2026-01-01T00:00:00+00:00")):
         assert rejects(conn, release.format(column), (value, match)), column
-    line_ids = [r[0] for r in conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? ORDER BY line_id",
-                                           (entry_id,))]
-    line_match = insert(conn, "bank_statement_match", statement_line_id=line, journal_line_id=line_ids[0],
-                        amount_cents=100, matched_by=1, matched_at="2026-03-04T09:00:00+00:00")
-    assert rejects(conn, release.format("journal_line_id"), (line_ids[1], line_match))
     conn.execute("UPDATE bank_statement_match SET released_at = '2026-03-05T09:00:00+00:00', released_by = 1, "
                  "release_reason = 'Wrong payment' WHERE match_id = ?", (match,))
     assert rejects(conn, "UPDATE bank_statement_match SET release_reason = 'x' WHERE match_id = ?", (match,))
+    # a book line clears against one live match; a released one can be matched again
+    assert not rejects(conn, *insert_sql("bank_statement_match", **base, journal_line_id=line_ids[0]))
+    assert rejects(conn, *insert_sql("bank_statement_match", **base, journal_line_id=line_ids[0]))
 
 
-def test_statement_lines_of_a_completed_reconciliation_are_locked(conn, bank):
-    account_id = conn.execute("SELECT account_id FROM bank_account WHERE bank_account_id = ?", (bank,)).fetchone()[0]
-    recon = insert(conn, "bank_reconciliation", account_id=account_id, statement_date="2026-03-31",
-                   statement_balance_cents=0)
-    line = insert(conn, "bank_statement_line", bank_account_id=bank, source="File", posted_date="2026-03-03",
-                  amount_cents=1000)
+def test_statement_lines_of_a_finished_reconciliation_are_locked(conn, bank):
+    recon = insert(conn, "bank_reconciliation", bank_account_id=bank, beginning_balance_cents=0,
+                   statement_date="2026-03-31", statement_balance_cents=0)
+    line = statement(conn, bank, source="File", amount_cents=1000)
     conn.execute("UPDATE bank_statement_line SET recon_id = ? WHERE statement_line_id = ?", (recon, line))
-    conn.execute("UPDATE bank_reconciliation SET is_complete = 1 WHERE recon_id = ?", (recon,))
+    conn.execute("UPDATE bank_reconciliation SET state = 'Finished', finished_by = 1, "
+                 "finished_at = '2026-03-31T10:00:00+00:00' WHERE recon_id = ?", (recon,))
     assert rejects(conn, "UPDATE bank_statement_line SET recon_id = NULL WHERE statement_line_id = ?", (line,))
     assert rejects(conn, "DELETE FROM bank_statement_line WHERE statement_line_id = ?", (line,))
-    loose = insert(conn, "bank_statement_line", bank_account_id=bank, source="Manual", posted_date="2026-03-04",
-                   amount_cents=5)
+    loose = statement(conn, bank, amount_cents=5)
     assert rejects(conn, "UPDATE bank_statement_line SET recon_id = ? WHERE statement_line_id = ?", (recon, loose))
     assert not rejects(conn, "DELETE FROM bank_statement_line WHERE statement_line_id = ?", (loose,))
 

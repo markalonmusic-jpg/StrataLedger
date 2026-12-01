@@ -47,7 +47,6 @@ DATE_COLUMNS = {
 }
 FLAG_COLUMNS = {
     "account": ["is_postable", "is_active", "is_deferral_account"],
-    "bank_reconciliation": ["is_complete"],
     "company_addon": ["enabled"],
     "company_settings": ["manual_entry_approval"],
     "contact": ["is_customer", "is_vendor", "is_employee", "is_active"],
@@ -432,7 +431,7 @@ def test_eis_flag_change_is_audit_logged(conn):
 
 # --- Ledger keys (C11, X1) ------------------------------------------------------
 
-@pytest.mark.parametrize("column", ["contact_id", "project_id", "cost_code_id", "deferral_id", "batch_id", "recon_id"])
+@pytest.mark.parametrize("column", ["contact_id", "project_id", "cost_code_id", "deferral_id", "batch_id"])
 def test_journal_line_tags_must_exist(conn, column):
     entry_id = make_entry(conn, [(100, 0)])
     assert rejects(conn, f"UPDATE journal_line SET {column} = 999999 WHERE entry_id = ?", (entry_id,))
@@ -445,26 +444,28 @@ def test_invoice_batch_must_exist(conn):
 
 def make_recon(conn):
     account_id = make_account(conn, f"BANK-{conn.execute('SELECT COUNT(*) FROM account').fetchone()[0]}")
+    bank = conn.execute("INSERT INTO bank_account (account_id) VALUES (?) RETURNING bank_account_id",
+                        (account_id,)).fetchone()[0]
     return conn.execute(
-        "INSERT INTO bank_reconciliation (account_id, statement_date, statement_balance_cents) "
-        "VALUES (?, '2026-03-31', 0) RETURNING recon_id", (account_id,)
+        "INSERT INTO bank_reconciliation (bank_account_id, beginning_balance_cents, statement_date, "
+        "statement_balance_cents) VALUES (?, 0, '2026-03-31', 0) RETURNING recon_id", (bank,)
     ).fetchone()[0]
 
 
 def test_reconciling_posted_lines(conn):
+    """Area 12 (Q1 A): the cleared state is bank_line_clearing; a posted journal line has no editable column."""
     entry_id = posted_entry(conn)
     line_id = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? LIMIT 1", (entry_id,)).fetchone()[0]
     recon = make_recon(conn)
-    conn.execute("UPDATE journal_line SET recon_id = ? WHERE line_id = ?", (recon, line_id))   # allowed on posted line
-    assert rejects(conn, "UPDATE journal_line SET recon_id = ?, memo = 'x' WHERE line_id = ?", (recon, line_id))
-    conn.execute("UPDATE bank_reconciliation SET is_complete = 1 WHERE recon_id = ?", (recon,))
-    assert rejects(conn, "UPDATE journal_line SET recon_id = NULL WHERE line_id = ?", (line_id,))
-    assert rejects(conn, "UPDATE bank_reconciliation SET is_complete = 0 WHERE recon_id = ?", (recon,))
+    conn.execute("INSERT INTO bank_line_clearing (journal_line_id, state, cleared_date, cleared_via, recon_id, "
+                 "changed_by, changed_at) VALUES (?, 'Reconciled', '2026-03-31', 'Tick', ?, 1, "
+                 "'2026-03-31T09:00:00+00:00')", (line_id, recon))
+    assert rejects(conn, "UPDATE journal_line SET memo = 'x' WHERE line_id = ?", (line_id,))
+    conn.execute("UPDATE bank_reconciliation SET state = 'Finished', finished_by = 1, "
+                 "finished_at = '2026-03-31T10:00:00+00:00' WHERE recon_id = ?", (recon,))
+    assert rejects(conn, "UPDATE bank_line_clearing SET state = 'Cleared' WHERE journal_line_id = ?", (line_id,))
     assert rejects(conn, "UPDATE bank_reconciliation SET statement_balance_cents = 5 WHERE recon_id = ?", (recon,))
     assert rejects(conn, "DELETE FROM bank_reconciliation WHERE recon_id = ?", (recon,))
-    other_line = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? AND line_id != ?",
-                              (entry_id, line_id)).fetchone()[0]
-    assert rejects(conn, "UPDATE journal_line SET recon_id = ? WHERE line_id = ?", (recon, other_line))
 
 
 def make_dimension(conn):
@@ -592,9 +593,12 @@ def test_invoice_lock_covers_new_columns(conn):
 
 def test_journal_line_lock_compares_every_column(conn):
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'journal_line_lock_update_posted'").fetchone()[0]
+    assert "NEW.line_id" not in sql  # Area 12: no column is exempt, so the trigger compares nothing; every update is refused
+    entry_id = posted_entry(conn)
+    line_id = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? LIMIT 1", (entry_id,)).fetchone()[0]
     for column in conn.execute("PRAGMA table_info(journal_line)"):
-        if column["name"] != "recon_id":  # the one column reconciliation may change
-            assert f"NEW.{column['name']} IS OLD.{column['name']}" in sql, column["name"]
+        name = column["name"]
+        assert rejects(conn, f"UPDATE journal_line SET {name} = {name} WHERE line_id = ?", (line_id,)), name
 
 
 @pytest.mark.parametrize("status, entry", [("Sent", False), ("Paid", False), ("Void", False),

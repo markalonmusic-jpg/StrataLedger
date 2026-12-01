@@ -21,6 +21,7 @@ SENSITIVE = {
     "je.approve", "payment.approve", "asset.approve", "contract.approve",
     "addon.manage",                                                        # HA5
     "user.reset_password",                                                 # PW3: Admin and the Master only
+    "bank.unreconcile",                                                    # Area 12 (B10)
     "fields.manage",                                                       # STOP C: Admin and the Master only
 }
 

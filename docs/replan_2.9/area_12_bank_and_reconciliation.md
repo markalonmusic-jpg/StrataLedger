@@ -72,7 +72,7 @@ Master file: no change. Live feeds stay held (B11a, AG8): v1.0 ships the file pr
   is restorable, logged; Undo moves a posted line back to for review and reverses or unlinks what posting created
   (11-14 banking rules; 11-15 11:48 AM; C90).
 - Exact matches (amount, date ±2 days, reference) are **suggested only**; a person confirms (one click or "match
-  all suggested"); the assistant proposes, never confirms (11-14; AI guardrails).
+  all suggested"); the assistant proposes, never confirms (11-14; AI guardrails). **Amended 2026-12-01 (owner 01:05): "suggested only; a person confirms" holds unless the rules-based posting control is on (section 12).**
 - A bank line can match one or more records (combined deposit, a pay run's payments), with an optional adjustment
   line for a difference (11-15 11:48 AM; B3 "many receipts to one bank line").
 - Own-account transfers: one transfer matches the line in both accounts' feeds; transfers and card payments are
@@ -134,7 +134,7 @@ reuses `import_mapping` (`:92`).
 
 **Matching rules** ("Playbook rules", C90 Rules): `bank_rule` (name, `bank_account_id` or all, conditions as typed
 columns: description contains, amount range, direction; actions: payee, account, job, cost code; `is_active`,
-`sort_order`, `row_version`). A rule only fills a suggestion; a person posts. Rules land in this 2.9 pass (Q18 A); they work on file imports.
+`sort_order`, `row_version`). A rule only fills a suggestion; a person posts **unless the rules-based posting control is on (section 12, owner 2026-12-01 01:05)**. Rules land in this 2.9 pass (Q18 A); they work on file imports.
 
 ### 1.4 Services (new module `bank_feed.py`)
 
@@ -759,3 +759,29 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
 - **Amendment 2026-11-25 (pointer, Area 19 revised; owner A19-Q7b): "Card and spend import".** F11 and BF1: the generic uploader for Ramp, Divvy, Bill.com or any other card or spend system is called **Card and spend import**, its own area for v1.1 with the never-booked-twice (BF1) test; Ramp stays an `import_source` name. Replaces "Ramp provider step" in the pointer above.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): open payments limits.** The 30 and 180 day limits are `company_policy` keys `open_payments.min_days` and `open_payments.max_days` (Q16 A; Area 21 §4). `row_version` and the stale-save refusal are Area 21 §3 (`tx.update_versioned`, `StaleVersionError`, mapped to `conflict`; insert-only tables exempt).
+
+## 12. Amendments 2026-12-01 (owner 01:05; built in the 2.9 schema pass)
+
+- **Rules-based posting (new Company control, OFF by default; `company_settings.rules_based_posting`).** Bank and card lines
+  that match exactly, or that the company's own bank rules fully code, may post by themselves, only when: the control is
+  on; the bank or card account's own switch is on (`bank_account.rules_posting_enabled`, OFF by default); the amount is
+  within the account's limit (`bank_account.rules_posting_limit_cents`, default 50000 = $500.00); the period and area
+  are open (Area 13's guard triggers); and the approval matrix would not require approval (a **service** rule: the
+  service does not offer a post that needs approval). The entry's `origin` is `'Rule'` (new value), shown as "Posted by
+  rule" and listed in "Posted automatically", which is a query over `origin = 'Rule'`
+  (index `idx_journal_entry_rule_posted`). The assistant's suggestions never post; it proposes a rule and a person saves it.
+  Example: a $42.18 Home Depot card line matches "Home Depot -> 5100 Job materials" and posts by rule; a $612.00 line on
+  the same account waits for a person.
+- **Database guards (Q-X4: guard triggers only):** `journal_entry_post_rule_control_off`, `journal_entry_post_rule_account_off`
+  and `journal_entry_post_rule_over_limit` refuse the post of an `origin = 'Rule'` entry when the control is off, the
+  account's switch is off (or the entry touches no bank or card account), or a bank or card line is over the account's limit.
+- **Statement files.** A CSV, OFX or QFX statement dropped anywhere goes to the bank statement import, not the Capture inbox,
+  with no AI call; PDF statements are deferred (when added, accepted only if the beginning balance plus the lines equals the
+  ending balance to the penny). `import_batch` records the file: `bank_account_id`, `file_sha256`, `storage_key`,
+  `line_count`, `file_format` (CSV, OFX, QFX, QBO) and `file_origin` ('Import screen' or 'Dropped file'); a 'Bank
+  statement' batch requires the account, hash, format and origin.
+- **Built as drafted in section 3.3 and 5.3 with these notes:** `bank_account.kind` has the default 'Checking' so today's
+  callers keep working (the service sets the real kind); `bank_line_clearing`'s finished-reconciliation guard allows
+  only the unmatch transition (back to Not cleared) while the reconciliation is Finished, and any change once it has
+  left Finished (an undo or a period reopen moves the state first); `journal_line.recon_id` is dropped, so a posted
+  line has no editable column; `permissions.py` and the Controller template list the three bank codes.

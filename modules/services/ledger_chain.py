@@ -44,7 +44,7 @@ HASHED_LINE = (
     "cost_code_id", "deferral_id", "batch_id", "is_retainage_line", "external_ref", "is_control_override",
     "is_rounding_adjustment", "entity_id", "clearing_id",   # RP2/RP8: the entity and the clearing group are sealed
 )
-EXCLUDED_LINE = ("recon_id",)            # set and cleared by bank reconciliation (B10)
+EXCLUDED_LINE = ()                       # Area 12: the cleared state left journal_line (bank_line_clearing); no line column is excluded
 HASHED_DIMENSION = ("dimension_type_id", "dimension_value_id")
 EXCLUDED_DIMENSION = ("line_id",)        # the key that groups dimensions under their (hashed) line
 

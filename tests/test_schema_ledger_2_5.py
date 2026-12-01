@@ -183,8 +183,11 @@ def test_lock_trigger_names_the_new_columns(conn):
     line_lock = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'journal_line_lock_update_posted'").fetchone()[0]
     for column in ("auto_reverse_date", "reversal_note"):
         assert f"NEW.{column} IS OLD.{column}" in entry_lock
+    assert "NEW.is_control_override" not in line_lock  # Area 12: a posted line has no editable column at all
+    entry = posted_entry(conn)
+    line = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? LIMIT 1", (entry,)).fetchone()[0]
     for column in ("is_control_override", "is_rounding_adjustment"):
-        assert f"NEW.{column} IS OLD.{column}" in line_lock
+        assert rejects(conn, f"UPDATE journal_line SET {column} = {column} WHERE line_id = ?", (line,))
 
 
 # --- audit coverage -----------------------------------------------------------

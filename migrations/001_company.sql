@@ -543,7 +543,7 @@ CREATE TABLE "journal_entry" (
     period_id INTEGER NOT NULL REFERENCES fiscal_period(period_id),
     reference TEXT,
     description TEXT,
-    source TEXT CHECK (source IN ('Manual', 'Invoice', 'Bill', 'Payment', 'Adjustment', 'Payroll', 'Import', 'Deferral', 'Completion', 'Conversion')),
+    source TEXT CHECK (source IN ('Manual', 'Invoice', 'Bill', 'Payment', 'Adjustment', 'Payroll', 'Import', 'Deferral', 'Completion', 'Conversion', 'Deposit', 'Transfer', 'Reconciliation adjustment')),
     is_posted INTEGER NOT NULL DEFAULT 0 CHECK (is_posted IN (0, 1)),
     is_void INTEGER NOT NULL DEFAULT 0 CHECK (is_void IN (0, 1)),
     reverses_entry_id INTEGER REFERENCES journal_entry(entry_id),
@@ -555,7 +555,8 @@ CREATE TABLE "journal_entry" (
     posted_at DATETIME,
     approved_by INTEGER,
     approved_at DATETIME,
-    origin TEXT NOT NULL DEFAULT 'Human' CHECK (origin IN ('Human', 'Agent', 'Import', 'System')),
+    -- Area 12 (owner 2026-12-01 01:05): 'Rule' is an entry a bank rule posted by itself (rules-based posting).
+    origin TEXT NOT NULL DEFAULT 'Human' CHECK (origin IN ('Human', 'Agent', 'Import', 'System', 'Rule')),
     -- Area 13 (owner 2026-12-01 01:20): the area a period lock is checked against. Set by the service that
     -- makes the entry (a reversal copies its original's); a post with no area is refused.
     lock_area_code TEXT REFERENCES lock_area(area_code),
@@ -590,7 +591,6 @@ CREATE TABLE "journal_line" (
     credit_cents INTEGER DEFAULT 0 CHECK (credit_cents >= 0),
     memo TEXT,
     contact_id INTEGER REFERENCES contact(contact_id),
-    recon_id INTEGER REFERENCES bank_reconciliation(recon_id),
     project_id INTEGER REFERENCES project(project_id),
     cost_code_id INTEGER REFERENCES cost_code(cost_code_id),
     deferral_id INTEGER REFERENCES deferral(deferral_id),
@@ -820,14 +820,67 @@ CREATE TABLE "poc_snapshot" (
     CHECK (typeof(est_gross_profit_cents) = 'integer')
 );
 
+-- Area 12 section 3.3: a reconciliation has a state (the old is_complete is gone), a beginning balance and an
+-- append-only event history (bank_reconciliation_event). One open reconciliation per account.
 CREATE TABLE "bank_reconciliation" (
     recon_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER REFERENCES account(account_id),
+    bank_account_id INTEGER NOT NULL REFERENCES bank_account(bank_account_id),
+    beginning_balance_cents INTEGER NOT NULL CHECK (typeof(beginning_balance_cents) = 'integer'),
     statement_date TEXT NOT NULL CHECK (statement_date IS date(statement_date)),
-    statement_balance_cents INTEGER NOT NULL,
-    is_complete INTEGER DEFAULT 0 CHECK (is_complete IN (0, 1)),
-    CHECK (typeof(statement_balance_cents) = 'integer')
+    statement_balance_cents INTEGER NOT NULL CHECK (typeof(statement_balance_cents) = 'integer'),
+    state TEXT NOT NULL DEFAULT 'In progress'
+        CHECK (state IN ('In progress', 'Finished', 'Changed after finish', 'Reopened', 'Undone')),
+    finished_by INTEGER,
+    finished_at TEXT,
+    changed_difference_cents INTEGER CHECK (changed_difference_cents IS NULL OR typeof(changed_difference_cents) = 'integer'),
+    adjustment_entry_id INTEGER REFERENCES journal_entry(entry_id),
+    statement_storage_key TEXT,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((finished_by IS NULL) = (finished_at IS NULL)),
+    CHECK (state NOT IN ('Finished', 'Changed after finish') OR finished_at IS NOT NULL)
 );
+
+CREATE UNIQUE INDEX bank_reconciliation_one_open ON bank_reconciliation (bank_account_id) WHERE state = 'In progress';
+CREATE UNIQUE INDEX bank_reconciliation_account_date ON bank_reconciliation (bank_account_id, statement_date)
+    WHERE state <> 'Undone';
+
+-- Area 12 section 3.3: history for the report, History and "changes since". Insert-only.
+CREATE TABLE bank_reconciliation_event (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recon_id INTEGER NOT NULL REFERENCES bank_reconciliation(recon_id),
+    event TEXT NOT NULL CHECK (event IN ('Started', 'Finished', 'Changed', 'Reopened', 'Undone', 'Adjustment posted')),
+    difference_cents INTEGER CHECK (difference_cents IS NULL OR typeof(difference_cents) = 'integer'),
+    reason TEXT CHECK (reason IS NULL OR length(trim(reason)) BETWEEN 1 AND 1000),
+    user_id INTEGER NOT NULL,
+    acted_at TEXT NOT NULL,
+    period_status_history_id INTEGER REFERENCES period_status_history(history_id),
+    CHECK (event NOT IN ('Reopened', 'Undone') OR reason IS NOT NULL OR period_status_history_id IS NOT NULL)
+);
+
+CREATE TRIGGER bank_reconciliation_event_no_update
+BEFORE UPDATE ON bank_reconciliation_event
+BEGIN SELECT RAISE(ABORT, 'A reconciliation event is never changed'); END;
+CREATE TRIGGER bank_reconciliation_event_no_delete
+BEFORE DELETE ON bank_reconciliation_event
+BEGIN SELECT RAISE(ABORT, 'A reconciliation event is never deleted'); END;
+
+-- Area 12 section 3.3 (Q1 A): the bank's cleared state of a bank or card journal line, kept apart from
+-- journal_line.clearing_id (open AR/AP items). Posted-line check and the one-live-match rule are service rules.
+CREATE TABLE bank_line_clearing (
+    journal_line_id INTEGER PRIMARY KEY REFERENCES journal_line(line_id),
+    state TEXT NOT NULL CHECK (state IN ('Not cleared', 'Cleared', 'Reconciled')),
+    cleared_date TEXT CHECK (cleared_date IS date(cleared_date)),
+    cleared_via TEXT CHECK (cleared_via IS NULL OR cleared_via IN ('Feed match', 'Tick')),
+    recon_id INTEGER REFERENCES bank_reconciliation(recon_id),
+    changed_by INTEGER NOT NULL,
+    changed_at TEXT NOT NULL,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((state = 'Not cleared') = (cleared_date IS NULL)),
+    CHECK ((state = 'Reconciled') = (recon_id IS NOT NULL) OR state = 'Cleared')
+);
+
+CREATE INDEX idx_bank_line_clearing_recon_id ON bank_line_clearing (recon_id);
+CREATE INDEX idx_bank_line_clearing_state ON bank_line_clearing (state);
 
 CREATE TABLE "company_settings" (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -889,7 +942,12 @@ CREATE TABLE "company_settings" (
     tasks_wait_for_dependencies INTEGER NOT NULL DEFAULT 0 CHECK (tasks_wait_for_dependencies IN (0, 1)),
     -- Area 13: the business day the close should finish, and the work week (Monday first) the due dates use.
     close_target_bd INTEGER CHECK (close_target_bd IS NULL OR close_target_bd BETWEEN 1 AND 23),
-    work_week TEXT NOT NULL DEFAULT '1111100' CHECK (length(work_week) = 7 AND work_week NOT GLOB '*[^01]*'));
+    work_week TEXT NOT NULL DEFAULT '1111100' CHECK (length(work_week) = 7 AND work_week NOT GLOB '*[^01]*'),
+    -- Area 12 (control, OFF; owner 2026-12-01 01:05): bank and card lines that match exactly, or that the company's
+    -- own bank rules fully code, may post by themselves, per account, up to the account's limit.
+    rules_based_posting INTEGER NOT NULL DEFAULT 0 CHECK (rules_based_posting IN (0, 1)),
+    -- Area 12 (Q9 A): the optional suggested offset of a Reconciliation adjustment.
+    reconciliation_discrepancies_acct_id INTEGER REFERENCES account(account_id));
 
 CREATE TABLE "change_order" (
 	co_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1032,7 +1090,7 @@ CREATE TABLE "deferral" (
 CREATE TABLE "import_batch" (
     batch_id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id INTEGER REFERENCES import_source(source_id),
-    batch_type TEXT CHECK (batch_type IN ('Payroll run', 'Card transactions', 'Bills', 'Reimbursements', 'Labor Accrual')),
+    batch_type TEXT CHECK (batch_type IN ('Payroll run', 'Card transactions', 'Bills', 'Reimbursements', 'Labor Accrual', 'Bank statement')),
     batch_nature TEXT CHECK (batch_nature IN ('Actual', 'Accrual', 'Reversal')) DEFAULT 'Actual',
     reverses_batch_id INTEGER REFERENCES import_batch(batch_id),
     file_name TEXT,
@@ -1042,6 +1100,18 @@ CREATE TABLE "import_batch" (
     total_cents INTEGER,
     status TEXT CHECK (status IN ('Imported', 'In review', 'Approved', 'Posted', 'Voided')),
     entry_id INTEGER REFERENCES journal_entry(entry_id),
+    -- Area 12 section 1.3: a bank statement file kept through storage.py (H3), its hash (the same file twice adds
+    -- nothing twice) and its line count. bank_account_id is the account the file was imported into.
+    bank_account_id INTEGER REFERENCES bank_account(bank_account_id),
+    file_sha256 TEXT CHECK (file_sha256 IS NULL OR (length(file_sha256) = 64 AND file_sha256 NOT GLOB '*[^0-9a-f]*')),
+    storage_key TEXT,
+    line_count INTEGER CHECK (line_count IS NULL OR (typeof(line_count) = 'integer' AND line_count >= 0)),
+    -- Area 12 amendment (owner 2026-12-01 01:05): a CSV, OFX or QFX statement dropped anywhere goes to the statement
+    -- import, with no AI call; PDF statements are deferred. file_origin says where the file came from.
+    file_format TEXT CHECK (file_format IS NULL OR file_format IN ('CSV', 'OFX', 'QFX', 'QBO')),
+    file_origin TEXT CHECK (file_origin IS NULL OR file_origin IN ('Import screen', 'Dropped file')),
+    CHECK (batch_type IS NOT 'Bank statement' OR (bank_account_id IS NOT NULL AND file_sha256 IS NOT NULL
+        AND file_format IS NOT NULL AND file_origin IS NOT NULL)),
     CHECK (total_cents IS NULL OR typeof(total_cents) = 'integer')
     -- 004: ISO dates and 0/1 flags
     , CHECK (period_start IS date(period_start))
@@ -1291,6 +1361,9 @@ INSERT INTO permission (permission_code, module, description, is_sensitive) VALU
     ('period.reopen', 'Periods', 'Reopen a closed fiscal period (reason required)', 1),
     ('year.reopen', 'Periods', 'Reopen a period in a closed fiscal year (reason required)', 1),
     ('period.view', 'Periods', 'View fiscal periods', 0),
+    ('bank.feed', 'Banking', 'Import statements, match, categorize, exclude and unmatch bank lines', 0),
+    ('bank.reconcile', 'Banking', 'Reconcile a bank or card account', 0),
+    ('bank.unreconcile', 'Banking', 'Undo the latest bank reconciliation (reason required)', 1),
     ('je.create', 'Ledger', 'Create journal entries', 0),
     ('je.post', 'Ledger', 'Post journal entries', 0),
     ('je.approve', 'Ledger', 'Approve journal entries', 1),
@@ -1450,7 +1523,19 @@ CREATE TABLE bank_account (
     bank_name TEXT,
     routing_number TEXT,
     account_number TEXT,
-    account_last4 TEXT CHECK (account_last4 IS NULL OR (length(account_last4) <= 4 AND account_last4 NOT GLOB '*[^0-9]*'))
+    account_last4 TEXT CHECK (account_last4 IS NULL OR (length(account_last4) <= 4 AND account_last4 NOT GLOB '*[^0-9]*')),
+    -- Area 12 section 5.3. The default keeps today's callers working; the service sets the real kind (a Credit card
+    -- needs a Liability account, every other kind an Asset account).
+    kind TEXT NOT NULL DEFAULT 'Checking' CHECK (kind IN ('Checking', 'Savings', 'Money market', 'Cash', 'Credit card')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    feed_provider TEXT NOT NULL DEFAULT 'File' CHECK (feed_provider IN ('File')),
+    statement_format TEXT CHECK (statement_format IS NULL OR statement_format IN ('CSV', 'OFX', 'QFX', 'QBO')),
+    -- Area 12 amendment (owner 2026-12-01 01:05): rules-based posting for this account, OFF by default, with a
+    -- dollar limit per posting (integer cents, default $500.00). Only used while the company control is on.
+    rules_posting_enabled INTEGER NOT NULL DEFAULT 0 CHECK (rules_posting_enabled IN (0, 1)),
+    rules_posting_limit_cents INTEGER NOT NULL DEFAULT 50000
+        CHECK (typeof(rules_posting_limit_cents) = 'integer' AND rules_posting_limit_cents >= 0),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
 );
 
 
@@ -1920,6 +2005,39 @@ BEGIN
     SELECT RAISE(ABORT, 'Cannot post: a line uses an inactive account');
 END;
 
+-- Area 12 amendment (owner 2026-12-01 01:05): an entry the rules post by themselves (origin 'Rule') needs the
+-- company control on, the switch on for the bank or card account it moves, and an amount within that account's limit.
+-- Guards only. The open-period condition is Area 13's triggers; "never when the approval matrix would require
+-- approval" stays in the service, which does not offer a post that needs one.
+CREATE TRIGGER journal_entry_post_rule_control_off
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.origin = 'Rule'
+ AND COALESCE((SELECT rules_based_posting FROM company_settings WHERE id = 1), 0) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post by rule: rules-based posting is turned off for the company');
+END;
+
+CREATE TRIGGER journal_entry_post_rule_account_off
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.origin = 'Rule'
+ AND (NOT EXISTS (SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id
+                  WHERE l.entry_id = NEW.entry_id)
+      OR EXISTS (SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id
+                 WHERE l.entry_id = NEW.entry_id AND b.rules_posting_enabled = 0))
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post by rule: rules-based posting is not turned on for this bank or card account');
+END;
+
+CREATE TRIGGER journal_entry_post_rule_over_limit
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.origin = 'Rule'
+ AND EXISTS (SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id
+             WHERE l.entry_id = NEW.entry_id
+               AND l.debit_cents + l.credit_cents > b.rules_posting_limit_cents)
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post by rule: the amount is over this account''s limit');
+END;
+
 -- Area 13: a Special cutoff is linked to the fiscal period that contains its date.
 CREATE TRIGGER period_status_history_cutoff_in_period
 BEFORE INSERT ON period_status_history
@@ -1990,52 +2108,49 @@ BEGIN
     ) THEN RAISE(ABORT, 'Posted journal entries cannot be changed; void them by posting a Void reversal') END;
 END;
 
+-- Area 12 (Q1 A): the cleared state moved to bank_line_clearing, so a posted line has no editable column at all.
 CREATE TRIGGER journal_line_lock_update_posted
 BEFORE UPDATE ON journal_line
 WHEN EXISTS (SELECT 1 FROM journal_entry WHERE entry_id IN (OLD.entry_id, NEW.entry_id) AND is_posted = 1)
- AND NOT (
-        NEW.recon_id IS NOT OLD.recon_id
-        AND NEW.line_id IS OLD.line_id
-        AND NEW.entry_id IS OLD.entry_id
-        AND NEW.account_id IS OLD.account_id
-        AND NEW.debit_cents IS OLD.debit_cents
-        AND NEW.credit_cents IS OLD.credit_cents
-        AND NEW.memo IS OLD.memo
-        AND NEW.contact_id IS OLD.contact_id
-        AND NEW.project_id IS OLD.project_id
-        AND NEW.cost_code_id IS OLD.cost_code_id
-        AND NEW.deferral_id IS OLD.deferral_id
-        AND NEW.batch_id IS OLD.batch_id
-        AND NEW.is_retainage_line IS OLD.is_retainage_line
-        AND NEW.external_ref IS OLD.external_ref
-        AND NEW.is_control_override IS OLD.is_control_override
-        AND NEW.is_rounding_adjustment IS OLD.is_rounding_adjustment
-        AND NEW.entity_id IS OLD.entity_id
-        AND NEW.clearing_id IS OLD.clearing_id
- )
 BEGIN SELECT RAISE(ABORT, 'Posted journal entries cannot be changed'); END;
 
-CREATE TRIGGER journal_line_recon_lock
-BEFORE UPDATE OF recon_id ON journal_line
-WHEN NEW.recon_id IS NOT OLD.recon_id
- AND EXISTS (SELECT 1 FROM bank_reconciliation
-             WHERE recon_id IN (OLD.recon_id, NEW.recon_id) AND is_complete = 1)
-BEGIN
-    SELECT RAISE(ABORT, 'Lines of a completed bank reconciliation cannot change');
-END;
-
+-- Area 12 (Q8 A): once a reconciliation has been Finished, its account, beginning balance, statement date and
+-- statement balance never change. State moves are service rules (H4).
 CREATE TRIGGER bank_reconciliation_lock
 BEFORE UPDATE ON bank_reconciliation
-WHEN OLD.is_complete = 1
+WHEN OLD.finished_at IS NOT NULL
+ AND (NEW.bank_account_id IS NOT OLD.bank_account_id
+      OR NEW.beginning_balance_cents IS NOT OLD.beginning_balance_cents
+      OR NEW.statement_date IS NOT OLD.statement_date
+      OR NEW.statement_balance_cents IS NOT OLD.statement_balance_cents)
 BEGIN
-    SELECT RAISE(ABORT, 'A completed bank reconciliation cannot be changed');
+    SELECT RAISE(ABORT, 'A finished bank reconciliation cannot be changed');
 END;
 
 CREATE TRIGGER bank_reconciliation_lock_delete
 BEFORE DELETE ON bank_reconciliation
-WHEN OLD.is_complete = 1
+WHEN OLD.finished_at IS NOT NULL
 BEGIN
-    SELECT RAISE(ABORT, 'A completed bank reconciliation cannot be deleted');
+    SELECT RAISE(ABORT, 'A finished bank reconciliation cannot be deleted');
+END;
+
+-- Area 12 (Q8 A): the clearing rows of a Finished reconciliation change only by an unmatch (back to Not cleared,
+-- no reconciliation) or after the reconciliation has left Finished (an undo or a period reopen moves it first).
+CREATE TRIGGER bank_line_clearing_finished_lock
+BEFORE UPDATE ON bank_line_clearing
+WHEN OLD.recon_id IS NOT NULL
+ AND EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = OLD.recon_id AND state = 'Finished')
+ AND NOT (NEW.state = 'Not cleared' AND NEW.recon_id IS NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'Lines of a finished bank reconciliation cannot change');
+END;
+
+CREATE TRIGGER bank_line_clearing_finished_lock_delete
+BEFORE DELETE ON bank_line_clearing
+WHEN OLD.recon_id IS NOT NULL
+ AND EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = OLD.recon_id AND state = 'Finished')
+BEGIN
+    SELECT RAISE(ABORT, 'Lines of a finished bank reconciliation cannot be deleted');
 END;
 
 CREATE TRIGGER journal_line_dimension_lock_insert
@@ -2364,7 +2479,6 @@ BEGIN
                     'credit_cents', l.credit_cents,
                     'memo', l.memo,
                     'contact_id', l.contact_id,
-                    'recon_id', l.recon_id,
                     'project_id', l.project_id,
                     'cost_code_id', l.cost_code_id,
                     'deferral_id', l.deferral_id,
@@ -3161,65 +3275,6 @@ BEGIN
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
-CREATE TRIGGER audit_bank_reconciliation_insert
-AFTER INSERT ON bank_reconciliation
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_reconciliation', NEW.recon_id,
-        'Insert',
-        NULL,
-        json_object(
-            'recon_id', NEW.recon_id,
-            'account_id', NEW.account_id,
-            'statement_date', NEW.statement_date,
-            'statement_balance_cents', NEW.statement_balance_cents,
-            'is_complete', NEW.is_complete),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_reconciliation_update
-AFTER UPDATE ON bank_reconciliation
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_reconciliation', NEW.recon_id,
-        'Update',
-        json_object(
-            'recon_id', OLD.recon_id,
-            'account_id', OLD.account_id,
-            'statement_date', OLD.statement_date,
-            'statement_balance_cents', OLD.statement_balance_cents,
-            'is_complete', OLD.is_complete),
-        json_object(
-            'recon_id', NEW.recon_id,
-            'account_id', NEW.account_id,
-            'statement_date', NEW.statement_date,
-            'statement_balance_cents', NEW.statement_balance_cents,
-            'is_complete', NEW.is_complete),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_reconciliation_delete
-AFTER DELETE ON bank_reconciliation
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_reconciliation', OLD.recon_id,
-        'Delete',
-        json_object(
-            'recon_id', OLD.recon_id,
-            'account_id', OLD.account_id,
-            'statement_date', OLD.statement_date,
-            'statement_balance_cents', OLD.statement_balance_cents,
-            'is_complete', OLD.is_complete),
-        NULL,
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
 CREATE TRIGGER access_event_no_update
 BEFORE UPDATE ON access_event
 BEGIN
@@ -3767,7 +3822,9 @@ BEGIN
             'lock_documents_after_posting', NEW.lock_documents_after_posting,
             'tasks_wait_for_dependencies', NEW.tasks_wait_for_dependencies,
             'close_target_bd', NEW.close_target_bd,
-            'work_week', NEW.work_week),
+            'work_week', NEW.work_week,
+            'rules_based_posting', NEW.rules_based_posting,
+            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3832,7 +3889,9 @@ BEGIN
             'lock_documents_after_posting', OLD.lock_documents_after_posting,
             'tasks_wait_for_dependencies', OLD.tasks_wait_for_dependencies,
             'close_target_bd', OLD.close_target_bd,
-            'work_week', OLD.work_week),
+            'work_week', OLD.work_week,
+            'rules_based_posting', OLD.rules_based_posting,
+            'reconciliation_discrepancies_acct_id', OLD.reconciliation_discrepancies_acct_id),
         json_object(
             'id', NEW.id,
             'company_name', NEW.company_name,
@@ -3886,7 +3945,9 @@ BEGIN
             'lock_documents_after_posting', NEW.lock_documents_after_posting,
             'tasks_wait_for_dependencies', NEW.tasks_wait_for_dependencies,
             'close_target_bd', NEW.close_target_bd,
-            'work_week', NEW.work_week),
+            'work_week', NEW.work_week,
+            'rules_based_posting', NEW.rules_based_posting,
+            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3931,7 +3992,7 @@ BEGIN
     SELECT ctx.user_id, 'bank_account', NEW.bank_account_id,
         'Insert',
         NULL,
-        json_object('account_id', NEW.account_id, 'bank_name', NEW.bank_name, 'account_last4', NEW.account_last4),
+        json_object('account_id', NEW.account_id, 'bank_name', NEW.bank_name, 'account_last4', NEW.account_last4, 'kind', NEW.kind, 'is_active', NEW.is_active, 'feed_provider', NEW.feed_provider, 'statement_format', NEW.statement_format, 'rules_posting_enabled', NEW.rules_posting_enabled, 'rules_posting_limit_cents', NEW.rules_posting_limit_cents, 'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3943,8 +4004,8 @@ BEGIN
                            software_version_tag, terminal_id)
     SELECT ctx.user_id, 'bank_account', NEW.bank_account_id,
         'Update',
-        json_object('account_id', OLD.account_id, 'bank_name', OLD.bank_name, 'account_last4', OLD.account_last4),
-        json_object('account_id', NEW.account_id, 'bank_name', NEW.bank_name, 'account_last4', NEW.account_last4),
+        json_object('account_id', OLD.account_id, 'bank_name', OLD.bank_name, 'account_last4', OLD.account_last4, 'kind', OLD.kind, 'is_active', OLD.is_active, 'feed_provider', OLD.feed_provider, 'statement_format', OLD.statement_format, 'rules_posting_enabled', OLD.rules_posting_enabled, 'rules_posting_limit_cents', OLD.rules_posting_limit_cents, 'row_version', OLD.row_version),
+        json_object('account_id', NEW.account_id, 'bank_name', NEW.bank_name, 'account_last4', NEW.account_last4, 'kind', NEW.kind, 'is_active', NEW.is_active, 'feed_provider', NEW.feed_provider, 'statement_format', NEW.statement_format, 'rules_posting_enabled', NEW.rules_posting_enabled, 'rules_posting_limit_cents', NEW.rules_posting_limit_cents, 'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3956,7 +4017,7 @@ BEGIN
                            software_version_tag, terminal_id)
     SELECT ctx.user_id, 'bank_account', OLD.bank_account_id,
         'Delete',
-        json_object('account_id', OLD.account_id, 'bank_name', OLD.bank_name, 'account_last4', OLD.account_last4),
+        json_object('account_id', OLD.account_id, 'bank_name', OLD.bank_name, 'account_last4', OLD.account_last4, 'kind', OLD.kind, 'is_active', OLD.is_active, 'feed_provider', OLD.feed_provider, 'statement_format', OLD.statement_format, 'rules_posting_enabled', OLD.rules_posting_enabled, 'rules_posting_limit_cents', OLD.rules_posting_limit_cents, 'row_version', OLD.row_version),
         NULL,
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
@@ -4251,10 +4312,29 @@ CREATE TABLE bank_statement_line (
     posted_date TEXT NOT NULL CHECK (posted_date IS date(posted_date)),
     description TEXT,
     amount_cents INTEGER NOT NULL CHECK (typeof(amount_cents) = 'integer'),
-    status TEXT NOT NULL DEFAULT 'Unmatched' CHECK (status IN ('Unmatched', 'Matched', 'Excluded')),
+    -- Area 12 section 1.3: For review / Posted / Excluded. Posted means at least one live match row (a service rule).
+    status TEXT NOT NULL DEFAULT 'For review' CHECK (status IN ('For review', 'Posted', 'Excluded')),
     recon_id INTEGER REFERENCES bank_reconciliation(recon_id),
-    created_at TEXT
+    created_at TEXT,
+    check_number TEXT,
+    payee_text TEXT,
+    -- A service-computed hash of account, date, amount and the normalized description or check number. A repeat
+    -- warns in the preview and is never refused, so the index is not unique.
+    fingerprint TEXT NOT NULL CHECK (length(fingerprint) > 0),
+    excluded_by INTEGER,
+    excluded_at TEXT,
+    exclude_reason TEXT CHECK (exclude_reason IS NULL OR length(trim(exclude_reason)) BETWEEN 1 AND 1000),
+    posted_by INTEGER,
+    posted_at TEXT,
+    origin TEXT NOT NULL DEFAULT 'Import' CHECK (origin IN ('Import', 'Feed', 'Manual')),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((excluded_by IS NULL) = (excluded_at IS NULL) AND (excluded_at IS NULL) = (exclude_reason IS NULL)),
+    CHECK ((status = 'Excluded') = (exclude_reason IS NOT NULL)),
+    CHECK ((posted_by IS NULL) = (posted_at IS NULL)),
+    CHECK ((status = 'Posted') = (posted_at IS NOT NULL))
 );
+
+CREATE INDEX idx_bank_statement_line_fingerprint ON bank_statement_line (bank_account_id, fingerprint);
 
 CREATE UNIQUE INDEX bank_statement_line_external_unique
     ON bank_statement_line (bank_account_id, external_id) WHERE external_id IS NOT NULL;
@@ -4262,29 +4342,110 @@ CREATE UNIQUE INDEX bank_statement_line_external_unique
 CREATE TRIGGER bank_statement_line_recon_lock
 BEFORE UPDATE ON bank_statement_line
 WHEN EXISTS (SELECT 1 FROM bank_reconciliation
-             WHERE recon_id IN (OLD.recon_id, NEW.recon_id) AND is_complete = 1)
-BEGIN SELECT RAISE(ABORT, 'Lines of a completed bank reconciliation cannot change'); END;
+             WHERE recon_id IN (OLD.recon_id, NEW.recon_id) AND state = 'Finished')
+BEGIN SELECT RAISE(ABORT, 'Lines of a finished bank reconciliation cannot change'); END;
 
 CREATE TRIGGER bank_statement_line_recon_lock_delete
 BEFORE DELETE ON bank_statement_line
-WHEN EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = OLD.recon_id AND is_complete = 1)
-BEGIN SELECT RAISE(ABORT, 'Lines of a completed bank reconciliation cannot change'); END;
+WHEN EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = OLD.recon_id AND state = 'Finished')
+BEGIN SELECT RAISE(ABORT, 'Lines of a finished bank reconciliation cannot change'); END;
+
+-- Area 12 section 1.3 ("Playbook rules"): a rule fills a suggestion; with the rules-based posting control on, a rule
+-- that fully codes a line may post it (see the journal_entry_post_rule_* triggers).
+CREATE TABLE bank_rule (
+    rule_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 200),
+    bank_account_id INTEGER REFERENCES bank_account(bank_account_id),
+    description_contains TEXT CHECK (description_contains IS NULL OR length(trim(description_contains)) > 0),
+    amount_min_cents INTEGER CHECK (amount_min_cents IS NULL OR (typeof(amount_min_cents) = 'integer' AND amount_min_cents >= 0)),
+    amount_max_cents INTEGER CHECK (amount_max_cents IS NULL OR (typeof(amount_max_cents) = 'integer' AND amount_max_cents >= 0)),
+    direction TEXT CHECK (direction IS NULL OR direction IN ('In', 'Out')),
+    payee_text TEXT,
+    account_id INTEGER REFERENCES account(account_id),
+    project_id INTEGER REFERENCES project(project_id),
+    cost_code_id INTEGER REFERENCES cost_code(cost_code_id),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK (amount_min_cents IS NULL OR amount_max_cents IS NULL OR amount_min_cents <= amount_max_cents)
+);
+
+-- Area 12 section 4.3: deposit numbers (DEP-) come from a counter row, as voucher_sequence does (derived, exempt).
+CREATE TABLE deposit_sequence (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last_number INTEGER NOT NULL DEFAULT 1000 CHECK (typeof(last_number) = 'integer' AND last_number >= 1000)
+);
+
+INSERT INTO deposit_sequence (id, last_number) VALUES (1, 1000);
+
+-- Dr bank / Cr undeposited funds; a deposit goes into a bank account that is not a Credit card (service rule).
+CREATE TABLE deposit (
+    deposit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deposit_number TEXT NOT NULL UNIQUE,
+    bank_account_id INTEGER NOT NULL REFERENCES bank_account(bank_account_id),
+    deposit_date TEXT NOT NULL CHECK (deposit_date IS date(deposit_date)),
+    entry_id INTEGER UNIQUE REFERENCES journal_entry(entry_id),
+    total_cents INTEGER NOT NULL CHECK (typeof(total_cents) = 'integer' AND total_cents > 0),
+    memo TEXT,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    voided_by INTEGER,
+    voided_at TEXT,
+    void_reason TEXT CHECK (void_reason IS NULL OR length(trim(void_reason)) BETWEEN 1 AND 1000),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((voided_by IS NULL) = (voided_at IS NULL) AND (voided_at IS NULL) = (void_reason IS NULL))
+);
+
+-- A payment is in at most one live deposit: a service rule (Q11 A).
+CREATE TABLE deposit_line (
+    deposit_id INTEGER NOT NULL REFERENCES deposit(deposit_id),
+    payment_id INTEGER NOT NULL REFERENCES payment(payment_id),
+    amount_cents INTEGER NOT NULL CHECK (typeof(amount_cents) = 'integer' AND amount_cents > 0),
+    PRIMARY KEY (deposit_id, payment_id)
+);
+
+-- Between two different own accounts (bank or card), one entry with source Transfer: Cr from, Dr to.
+CREATE TABLE bank_transfer (
+    transfer_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_bank_account_id INTEGER NOT NULL REFERENCES bank_account(bank_account_id),
+    to_bank_account_id INTEGER NOT NULL REFERENCES bank_account(bank_account_id),
+    transfer_date TEXT NOT NULL CHECK (transfer_date IS date(transfer_date)),
+    amount_cents INTEGER NOT NULL CHECK (typeof(amount_cents) = 'integer' AND amount_cents > 0),
+    entry_id INTEGER UNIQUE REFERENCES journal_entry(entry_id),
+    memo TEXT,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    voided_by INTEGER,
+    voided_at TEXT,
+    void_reason TEXT CHECK (void_reason IS NULL OR length(trim(void_reason)) BETWEEN 1 AND 1000),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK (from_bank_account_id <> to_bank_account_id),
+    CHECK ((voided_by IS NULL) = (voided_at IS NULL) AND (voided_at IS NULL) = (void_reason IS NULL))
+);
 
 -- A match is released once, never deleted, so the history shows what was matched and undone.
 CREATE TABLE bank_statement_match (
     match_id INTEGER PRIMARY KEY AUTOINCREMENT,
     statement_line_id INTEGER NOT NULL REFERENCES bank_statement_line(statement_line_id),
-    payment_id INTEGER REFERENCES payment(payment_id),
-    journal_line_id INTEGER REFERENCES journal_line(line_id),
+    -- Area 12 (Q2 A): always the bank or card journal line of the matched record, plus the record it names (R38).
+    journal_line_id INTEGER NOT NULL REFERENCES journal_line(line_id),
+    record_type TEXT NOT NULL CHECK (record_type IN ('Payment received', 'Bill payment', 'Deposit', 'Transfer',
+        'Customer refund', 'Vendor refund', 'Loan payment', 'Card payment', 'Journal entry', 'Feed adjustment')),
+    record_id INTEGER NOT NULL,
+    match_kind TEXT NOT NULL CHECK (match_kind IN ('Match', 'Categorize')),
     amount_cents INTEGER NOT NULL CHECK (typeof(amount_cents) = 'integer'),
     matched_by INTEGER,
     matched_at TEXT,
     released_at TEXT,
     released_by INTEGER,
     release_reason TEXT,
-    CHECK ((payment_id IS NULL) <> (journal_line_id IS NULL)),
     CHECK ((released_at IS NULL) = (released_by IS NULL) AND (released_at IS NULL) = (release_reason IS NULL))
 );
+
+-- A bank or card line clears against one live match; the R38 badge looks the record up.
+CREATE UNIQUE INDEX bank_statement_match_one_live ON bank_statement_match (journal_line_id) WHERE released_at IS NULL;
+CREATE INDEX bank_statement_match_live_line ON bank_statement_match (statement_line_id) WHERE released_at IS NULL;
+CREATE INDEX idx_bank_statement_match_record ON bank_statement_match (record_type, record_id);
 
 CREATE TRIGGER bank_statement_match_release_only
 BEFORE UPDATE ON bank_statement_match
@@ -4292,8 +4453,10 @@ WHEN NOT (
         OLD.released_at IS NULL AND NEW.released_at IS NOT NULL
         AND NEW.match_id IS OLD.match_id
         AND NEW.statement_line_id IS OLD.statement_line_id
-        AND NEW.payment_id IS OLD.payment_id
         AND NEW.journal_line_id IS OLD.journal_line_id
+        AND NEW.record_type IS OLD.record_type
+        AND NEW.record_id IS OLD.record_id
+        AND NEW.match_kind IS OLD.match_kind
         AND NEW.amount_cents IS OLD.amount_cents
         AND NEW.matched_by IS OLD.matched_by
         AND NEW.matched_at IS OLD.matched_at
@@ -4414,6 +4577,21 @@ CREATE UNIQUE INDEX ledger_period_balance_key ON ledger_period_balance
      COALESCE(dimension_set_id, 0));
 CREATE INDEX idx_journal_entry_lock_area_code ON journal_entry (lock_area_code);
 CREATE INDEX idx_journal_entry_period_posted ON journal_entry (period_id, is_posted);
+-- Area 12: the "Posted automatically" review list is a query over origin = 'Rule'.
+CREATE INDEX idx_journal_entry_rule_posted ON journal_entry (posted_at) WHERE origin = 'Rule';
+
+-- Area 12: foreign-key indexes (the schema test refuses an unindexed foreign key).
+CREATE INDEX idx_import_batch_bank_account_id ON import_batch (bank_account_id);
+CREATE INDEX idx_bank_reconciliation_bank_account_id ON bank_reconciliation (bank_account_id);
+CREATE INDEX idx_bank_rule_bank_account_id ON bank_rule (bank_account_id);
+CREATE INDEX idx_bank_rule_account_id ON bank_rule (account_id);
+CREATE INDEX idx_bank_rule_project_id ON bank_rule (project_id);
+CREATE INDEX idx_bank_rule_cost_code_id ON bank_rule (cost_code_id);
+CREATE INDEX idx_deposit_bank_account_id ON deposit (bank_account_id);
+CREATE INDEX idx_deposit_line_payment_id ON deposit_line (payment_id);
+CREATE INDEX idx_bank_transfer_from ON bank_transfer (from_bank_account_id);
+CREATE INDEX idx_bank_transfer_to ON bank_transfer (to_bank_account_id);
+CREATE INDEX idx_company_settings_reconciliation_discrepancies ON company_settings (reconciliation_discrepancies_acct_id);
 
 -- Area 13: foreign-key indexes (the schema test refuses an unindexed foreign key).
 CREATE INDEX idx_period_lock_period_id ON period_lock (period_id);
@@ -5488,6 +5666,723 @@ BEGIN
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
+CREATE TRIGGER audit_bank_statement_line_insert
+AFTER INSERT ON bank_statement_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_statement_line', NEW.statement_line_id,
+        'Insert',
+        NULL,
+        json_object(
+            'statement_line_id', NEW.statement_line_id,
+            'bank_account_id', NEW.bank_account_id,
+            'source', NEW.source,
+            'import_batch_id', NEW.import_batch_id,
+            'external_id', NEW.external_id,
+            'posted_date', NEW.posted_date,
+            'description', NEW.description,
+            'amount_cents', NEW.amount_cents,
+            'status', NEW.status,
+            'recon_id', NEW.recon_id,
+            'created_at', NEW.created_at,
+            'check_number', NEW.check_number,
+            'payee_text', NEW.payee_text,
+            'fingerprint', NEW.fingerprint,
+            'excluded_by', NEW.excluded_by,
+            'excluded_at', NEW.excluded_at,
+            'exclude_reason', NEW.exclude_reason,
+            'posted_by', NEW.posted_by,
+            'posted_at', NEW.posted_at,
+            'origin', NEW.origin,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_statement_line_update
+AFTER UPDATE ON bank_statement_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_statement_line', NEW.statement_line_id,
+        'Update',
+        json_object(
+            'statement_line_id', OLD.statement_line_id,
+            'bank_account_id', OLD.bank_account_id,
+            'source', OLD.source,
+            'import_batch_id', OLD.import_batch_id,
+            'external_id', OLD.external_id,
+            'posted_date', OLD.posted_date,
+            'description', OLD.description,
+            'amount_cents', OLD.amount_cents,
+            'status', OLD.status,
+            'recon_id', OLD.recon_id,
+            'created_at', OLD.created_at,
+            'check_number', OLD.check_number,
+            'payee_text', OLD.payee_text,
+            'fingerprint', OLD.fingerprint,
+            'excluded_by', OLD.excluded_by,
+            'excluded_at', OLD.excluded_at,
+            'exclude_reason', OLD.exclude_reason,
+            'posted_by', OLD.posted_by,
+            'posted_at', OLD.posted_at,
+            'origin', OLD.origin,
+            'row_version', OLD.row_version),
+        json_object(
+            'statement_line_id', NEW.statement_line_id,
+            'bank_account_id', NEW.bank_account_id,
+            'source', NEW.source,
+            'import_batch_id', NEW.import_batch_id,
+            'external_id', NEW.external_id,
+            'posted_date', NEW.posted_date,
+            'description', NEW.description,
+            'amount_cents', NEW.amount_cents,
+            'status', NEW.status,
+            'recon_id', NEW.recon_id,
+            'created_at', NEW.created_at,
+            'check_number', NEW.check_number,
+            'payee_text', NEW.payee_text,
+            'fingerprint', NEW.fingerprint,
+            'excluded_by', NEW.excluded_by,
+            'excluded_at', NEW.excluded_at,
+            'exclude_reason', NEW.exclude_reason,
+            'posted_by', NEW.posted_by,
+            'posted_at', NEW.posted_at,
+            'origin', NEW.origin,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_statement_line_delete
+AFTER DELETE ON bank_statement_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_statement_line', OLD.statement_line_id,
+        'Delete',
+        json_object(
+            'statement_line_id', OLD.statement_line_id,
+            'bank_account_id', OLD.bank_account_id,
+            'source', OLD.source,
+            'import_batch_id', OLD.import_batch_id,
+            'external_id', OLD.external_id,
+            'posted_date', OLD.posted_date,
+            'description', OLD.description,
+            'amount_cents', OLD.amount_cents,
+            'status', OLD.status,
+            'recon_id', OLD.recon_id,
+            'created_at', OLD.created_at,
+            'check_number', OLD.check_number,
+            'payee_text', OLD.payee_text,
+            'fingerprint', OLD.fingerprint,
+            'excluded_by', OLD.excluded_by,
+            'excluded_at', OLD.excluded_at,
+            'exclude_reason', OLD.exclude_reason,
+            'posted_by', OLD.posted_by,
+            'posted_at', OLD.posted_at,
+            'origin', OLD.origin,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_statement_match_insert
+AFTER INSERT ON bank_statement_match
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_statement_match', NEW.match_id,
+        'Insert',
+        NULL,
+        json_object(
+            'match_id', NEW.match_id,
+            'statement_line_id', NEW.statement_line_id,
+            'journal_line_id', NEW.journal_line_id,
+            'record_type', NEW.record_type,
+            'record_id', NEW.record_id,
+            'match_kind', NEW.match_kind,
+            'amount_cents', NEW.amount_cents,
+            'matched_by', NEW.matched_by,
+            'matched_at', NEW.matched_at,
+            'released_at', NEW.released_at,
+            'released_by', NEW.released_by,
+            'release_reason', NEW.release_reason),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_statement_match_update
+AFTER UPDATE ON bank_statement_match
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_statement_match', NEW.match_id,
+        'Update',
+        json_object(
+            'match_id', OLD.match_id,
+            'statement_line_id', OLD.statement_line_id,
+            'journal_line_id', OLD.journal_line_id,
+            'record_type', OLD.record_type,
+            'record_id', OLD.record_id,
+            'match_kind', OLD.match_kind,
+            'amount_cents', OLD.amount_cents,
+            'matched_by', OLD.matched_by,
+            'matched_at', OLD.matched_at,
+            'released_at', OLD.released_at,
+            'released_by', OLD.released_by,
+            'release_reason', OLD.release_reason),
+        json_object(
+            'match_id', NEW.match_id,
+            'statement_line_id', NEW.statement_line_id,
+            'journal_line_id', NEW.journal_line_id,
+            'record_type', NEW.record_type,
+            'record_id', NEW.record_id,
+            'match_kind', NEW.match_kind,
+            'amount_cents', NEW.amount_cents,
+            'matched_by', NEW.matched_by,
+            'matched_at', NEW.matched_at,
+            'released_at', NEW.released_at,
+            'released_by', NEW.released_by,
+            'release_reason', NEW.release_reason),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_statement_match_delete
+AFTER DELETE ON bank_statement_match
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_statement_match', OLD.match_id,
+        'Delete',
+        json_object(
+            'match_id', OLD.match_id,
+            'statement_line_id', OLD.statement_line_id,
+            'journal_line_id', OLD.journal_line_id,
+            'record_type', OLD.record_type,
+            'record_id', OLD.record_id,
+            'match_kind', OLD.match_kind,
+            'amount_cents', OLD.amount_cents,
+            'matched_by', OLD.matched_by,
+            'matched_at', OLD.matched_at,
+            'released_at', OLD.released_at,
+            'released_by', OLD.released_by,
+            'release_reason', OLD.release_reason),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_reconciliation_insert
+AFTER INSERT ON bank_reconciliation
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_reconciliation', NEW.recon_id,
+        'Insert',
+        NULL,
+        json_object(
+            'recon_id', NEW.recon_id,
+            'bank_account_id', NEW.bank_account_id,
+            'beginning_balance_cents', NEW.beginning_balance_cents,
+            'statement_date', NEW.statement_date,
+            'statement_balance_cents', NEW.statement_balance_cents,
+            'state', NEW.state,
+            'finished_by', NEW.finished_by,
+            'finished_at', NEW.finished_at,
+            'changed_difference_cents', NEW.changed_difference_cents,
+            'adjustment_entry_id', NEW.adjustment_entry_id,
+            'statement_storage_key', NEW.statement_storage_key,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_reconciliation_update
+AFTER UPDATE ON bank_reconciliation
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_reconciliation', NEW.recon_id,
+        'Update',
+        json_object(
+            'recon_id', OLD.recon_id,
+            'bank_account_id', OLD.bank_account_id,
+            'beginning_balance_cents', OLD.beginning_balance_cents,
+            'statement_date', OLD.statement_date,
+            'statement_balance_cents', OLD.statement_balance_cents,
+            'state', OLD.state,
+            'finished_by', OLD.finished_by,
+            'finished_at', OLD.finished_at,
+            'changed_difference_cents', OLD.changed_difference_cents,
+            'adjustment_entry_id', OLD.adjustment_entry_id,
+            'statement_storage_key', OLD.statement_storage_key,
+            'row_version', OLD.row_version),
+        json_object(
+            'recon_id', NEW.recon_id,
+            'bank_account_id', NEW.bank_account_id,
+            'beginning_balance_cents', NEW.beginning_balance_cents,
+            'statement_date', NEW.statement_date,
+            'statement_balance_cents', NEW.statement_balance_cents,
+            'state', NEW.state,
+            'finished_by', NEW.finished_by,
+            'finished_at', NEW.finished_at,
+            'changed_difference_cents', NEW.changed_difference_cents,
+            'adjustment_entry_id', NEW.adjustment_entry_id,
+            'statement_storage_key', NEW.statement_storage_key,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_reconciliation_delete
+AFTER DELETE ON bank_reconciliation
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_reconciliation', OLD.recon_id,
+        'Delete',
+        json_object(
+            'recon_id', OLD.recon_id,
+            'bank_account_id', OLD.bank_account_id,
+            'beginning_balance_cents', OLD.beginning_balance_cents,
+            'statement_date', OLD.statement_date,
+            'statement_balance_cents', OLD.statement_balance_cents,
+            'state', OLD.state,
+            'finished_by', OLD.finished_by,
+            'finished_at', OLD.finished_at,
+            'changed_difference_cents', OLD.changed_difference_cents,
+            'adjustment_entry_id', OLD.adjustment_entry_id,
+            'statement_storage_key', OLD.statement_storage_key,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_reconciliation_event_insert
+AFTER INSERT ON bank_reconciliation_event
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_reconciliation_event', NEW.event_id,
+        'Insert',
+        NULL,
+        json_object(
+            'event_id', NEW.event_id,
+            'recon_id', NEW.recon_id,
+            'event', NEW.event,
+            'difference_cents', NEW.difference_cents,
+            'reason', NEW.reason,
+            'user_id', NEW.user_id,
+            'acted_at', NEW.acted_at,
+            'period_status_history_id', NEW.period_status_history_id),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_line_clearing_insert
+AFTER INSERT ON bank_line_clearing
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_line_clearing', NEW.journal_line_id,
+        'Insert',
+        NULL,
+        json_object(
+            'journal_line_id', NEW.journal_line_id,
+            'state', NEW.state,
+            'cleared_date', NEW.cleared_date,
+            'cleared_via', NEW.cleared_via,
+            'recon_id', NEW.recon_id,
+            'changed_by', NEW.changed_by,
+            'changed_at', NEW.changed_at,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_line_clearing_update
+AFTER UPDATE ON bank_line_clearing
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_line_clearing', NEW.journal_line_id,
+        'Update',
+        json_object(
+            'journal_line_id', OLD.journal_line_id,
+            'state', OLD.state,
+            'cleared_date', OLD.cleared_date,
+            'cleared_via', OLD.cleared_via,
+            'recon_id', OLD.recon_id,
+            'changed_by', OLD.changed_by,
+            'changed_at', OLD.changed_at,
+            'row_version', OLD.row_version),
+        json_object(
+            'journal_line_id', NEW.journal_line_id,
+            'state', NEW.state,
+            'cleared_date', NEW.cleared_date,
+            'cleared_via', NEW.cleared_via,
+            'recon_id', NEW.recon_id,
+            'changed_by', NEW.changed_by,
+            'changed_at', NEW.changed_at,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_line_clearing_delete
+AFTER DELETE ON bank_line_clearing
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_line_clearing', OLD.journal_line_id,
+        'Delete',
+        json_object(
+            'journal_line_id', OLD.journal_line_id,
+            'state', OLD.state,
+            'cleared_date', OLD.cleared_date,
+            'cleared_via', OLD.cleared_via,
+            'recon_id', OLD.recon_id,
+            'changed_by', OLD.changed_by,
+            'changed_at', OLD.changed_at,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_rule_insert
+AFTER INSERT ON bank_rule
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_rule', NEW.rule_id,
+        'Insert',
+        NULL,
+        json_object(
+            'rule_id', NEW.rule_id,
+            'name', NEW.name,
+            'bank_account_id', NEW.bank_account_id,
+            'description_contains', NEW.description_contains,
+            'amount_min_cents', NEW.amount_min_cents,
+            'amount_max_cents', NEW.amount_max_cents,
+            'direction', NEW.direction,
+            'payee_text', NEW.payee_text,
+            'account_id', NEW.account_id,
+            'project_id', NEW.project_id,
+            'cost_code_id', NEW.cost_code_id,
+            'is_active', NEW.is_active,
+            'sort_order', NEW.sort_order,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_rule_update
+AFTER UPDATE ON bank_rule
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_rule', NEW.rule_id,
+        'Update',
+        json_object(
+            'rule_id', OLD.rule_id,
+            'name', OLD.name,
+            'bank_account_id', OLD.bank_account_id,
+            'description_contains', OLD.description_contains,
+            'amount_min_cents', OLD.amount_min_cents,
+            'amount_max_cents', OLD.amount_max_cents,
+            'direction', OLD.direction,
+            'payee_text', OLD.payee_text,
+            'account_id', OLD.account_id,
+            'project_id', OLD.project_id,
+            'cost_code_id', OLD.cost_code_id,
+            'is_active', OLD.is_active,
+            'sort_order', OLD.sort_order,
+            'row_version', OLD.row_version),
+        json_object(
+            'rule_id', NEW.rule_id,
+            'name', NEW.name,
+            'bank_account_id', NEW.bank_account_id,
+            'description_contains', NEW.description_contains,
+            'amount_min_cents', NEW.amount_min_cents,
+            'amount_max_cents', NEW.amount_max_cents,
+            'direction', NEW.direction,
+            'payee_text', NEW.payee_text,
+            'account_id', NEW.account_id,
+            'project_id', NEW.project_id,
+            'cost_code_id', NEW.cost_code_id,
+            'is_active', NEW.is_active,
+            'sort_order', NEW.sort_order,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_rule_delete
+AFTER DELETE ON bank_rule
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_rule', OLD.rule_id,
+        'Delete',
+        json_object(
+            'rule_id', OLD.rule_id,
+            'name', OLD.name,
+            'bank_account_id', OLD.bank_account_id,
+            'description_contains', OLD.description_contains,
+            'amount_min_cents', OLD.amount_min_cents,
+            'amount_max_cents', OLD.amount_max_cents,
+            'direction', OLD.direction,
+            'payee_text', OLD.payee_text,
+            'account_id', OLD.account_id,
+            'project_id', OLD.project_id,
+            'cost_code_id', OLD.cost_code_id,
+            'is_active', OLD.is_active,
+            'sort_order', OLD.sort_order,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_deposit_insert
+AFTER INSERT ON deposit
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'deposit', NEW.deposit_id,
+        'Insert',
+        NULL,
+        json_object(
+            'deposit_id', NEW.deposit_id,
+            'deposit_number', NEW.deposit_number,
+            'bank_account_id', NEW.bank_account_id,
+            'deposit_date', NEW.deposit_date,
+            'entry_id', NEW.entry_id,
+            'total_cents', NEW.total_cents,
+            'memo', NEW.memo,
+            'created_by', NEW.created_by,
+            'created_at', NEW.created_at,
+            'voided_by', NEW.voided_by,
+            'voided_at', NEW.voided_at,
+            'void_reason', NEW.void_reason,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_deposit_update
+AFTER UPDATE ON deposit
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'deposit', NEW.deposit_id,
+        'Update',
+        json_object(
+            'deposit_id', OLD.deposit_id,
+            'deposit_number', OLD.deposit_number,
+            'bank_account_id', OLD.bank_account_id,
+            'deposit_date', OLD.deposit_date,
+            'entry_id', OLD.entry_id,
+            'total_cents', OLD.total_cents,
+            'memo', OLD.memo,
+            'created_by', OLD.created_by,
+            'created_at', OLD.created_at,
+            'voided_by', OLD.voided_by,
+            'voided_at', OLD.voided_at,
+            'void_reason', OLD.void_reason,
+            'row_version', OLD.row_version),
+        json_object(
+            'deposit_id', NEW.deposit_id,
+            'deposit_number', NEW.deposit_number,
+            'bank_account_id', NEW.bank_account_id,
+            'deposit_date', NEW.deposit_date,
+            'entry_id', NEW.entry_id,
+            'total_cents', NEW.total_cents,
+            'memo', NEW.memo,
+            'created_by', NEW.created_by,
+            'created_at', NEW.created_at,
+            'voided_by', NEW.voided_by,
+            'voided_at', NEW.voided_at,
+            'void_reason', NEW.void_reason,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_deposit_delete
+AFTER DELETE ON deposit
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'deposit', OLD.deposit_id,
+        'Delete',
+        json_object(
+            'deposit_id', OLD.deposit_id,
+            'deposit_number', OLD.deposit_number,
+            'bank_account_id', OLD.bank_account_id,
+            'deposit_date', OLD.deposit_date,
+            'entry_id', OLD.entry_id,
+            'total_cents', OLD.total_cents,
+            'memo', OLD.memo,
+            'created_by', OLD.created_by,
+            'created_at', OLD.created_at,
+            'voided_by', OLD.voided_by,
+            'voided_at', OLD.voided_at,
+            'void_reason', OLD.void_reason,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_deposit_line_insert
+AFTER INSERT ON deposit_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'deposit_line', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'deposit_id', NEW.deposit_id,
+            'payment_id', NEW.payment_id,
+            'amount_cents', NEW.amount_cents),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_deposit_line_update
+AFTER UPDATE ON deposit_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'deposit_line', NEW.rowid,
+        'Update',
+        json_object(
+            'deposit_id', OLD.deposit_id,
+            'payment_id', OLD.payment_id,
+            'amount_cents', OLD.amount_cents),
+        json_object(
+            'deposit_id', NEW.deposit_id,
+            'payment_id', NEW.payment_id,
+            'amount_cents', NEW.amount_cents),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_deposit_line_delete
+AFTER DELETE ON deposit_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'deposit_line', OLD.rowid,
+        'Delete',
+        json_object(
+            'deposit_id', OLD.deposit_id,
+            'payment_id', OLD.payment_id,
+            'amount_cents', OLD.amount_cents),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_transfer_insert
+AFTER INSERT ON bank_transfer
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_transfer', NEW.transfer_id,
+        'Insert',
+        NULL,
+        json_object(
+            'transfer_id', NEW.transfer_id,
+            'from_bank_account_id', NEW.from_bank_account_id,
+            'to_bank_account_id', NEW.to_bank_account_id,
+            'transfer_date', NEW.transfer_date,
+            'amount_cents', NEW.amount_cents,
+            'entry_id', NEW.entry_id,
+            'memo', NEW.memo,
+            'created_by', NEW.created_by,
+            'created_at', NEW.created_at,
+            'voided_by', NEW.voided_by,
+            'voided_at', NEW.voided_at,
+            'void_reason', NEW.void_reason,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_transfer_update
+AFTER UPDATE ON bank_transfer
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_transfer', NEW.transfer_id,
+        'Update',
+        json_object(
+            'transfer_id', OLD.transfer_id,
+            'from_bank_account_id', OLD.from_bank_account_id,
+            'to_bank_account_id', OLD.to_bank_account_id,
+            'transfer_date', OLD.transfer_date,
+            'amount_cents', OLD.amount_cents,
+            'entry_id', OLD.entry_id,
+            'memo', OLD.memo,
+            'created_by', OLD.created_by,
+            'created_at', OLD.created_at,
+            'voided_by', OLD.voided_by,
+            'voided_at', OLD.voided_at,
+            'void_reason', OLD.void_reason,
+            'row_version', OLD.row_version),
+        json_object(
+            'transfer_id', NEW.transfer_id,
+            'from_bank_account_id', NEW.from_bank_account_id,
+            'to_bank_account_id', NEW.to_bank_account_id,
+            'transfer_date', NEW.transfer_date,
+            'amount_cents', NEW.amount_cents,
+            'entry_id', NEW.entry_id,
+            'memo', NEW.memo,
+            'created_by', NEW.created_by,
+            'created_at', NEW.created_at,
+            'voided_by', NEW.voided_by,
+            'voided_at', NEW.voided_at,
+            'void_reason', NEW.void_reason,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_bank_transfer_delete
+AFTER DELETE ON bank_transfer
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'bank_transfer', OLD.transfer_id,
+        'Delete',
+        json_object(
+            'transfer_id', OLD.transfer_id,
+            'from_bank_account_id', OLD.from_bank_account_id,
+            'to_bank_account_id', OLD.to_bank_account_id,
+            'transfer_date', OLD.transfer_date,
+            'amount_cents', OLD.amount_cents,
+            'entry_id', OLD.entry_id,
+            'memo', OLD.memo,
+            'created_by', OLD.created_by,
+            'created_at', OLD.created_at,
+            'voided_by', OLD.voided_by,
+            'voided_at', OLD.voided_at,
+            'void_reason', OLD.void_reason,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
 CREATE TRIGGER audit_cost_code_insert
 AFTER INSERT ON cost_code
 BEGIN
@@ -5935,145 +6830,6 @@ BEGIN
             'completed_by', OLD.completed_by,
             'completed_at', OLD.completed_at),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_statement_line_insert
-AFTER INSERT ON bank_statement_line
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_statement_line', NEW.statement_line_id,
-        'Insert',
-        NULL,
-        json_object(
-            'statement_line_id', NEW.statement_line_id,
-            'bank_account_id', NEW.bank_account_id,
-            'source', NEW.source,
-            'import_batch_id', NEW.import_batch_id,
-            'external_id', NEW.external_id,
-            'posted_date', NEW.posted_date,
-            'description', NEW.description,
-            'amount_cents', NEW.amount_cents,
-            'status', NEW.status,
-            'recon_id', NEW.recon_id,
-            'created_at', NEW.created_at),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_statement_line_update
-AFTER UPDATE ON bank_statement_line
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_statement_line', NEW.statement_line_id,
-        'Update',
-        json_object(
-            'statement_line_id', OLD.statement_line_id,
-            'bank_account_id', OLD.bank_account_id,
-            'source', OLD.source,
-            'import_batch_id', OLD.import_batch_id,
-            'external_id', OLD.external_id,
-            'posted_date', OLD.posted_date,
-            'description', OLD.description,
-            'amount_cents', OLD.amount_cents,
-            'status', OLD.status,
-            'recon_id', OLD.recon_id,
-            'created_at', OLD.created_at),
-        json_object(
-            'statement_line_id', NEW.statement_line_id,
-            'bank_account_id', NEW.bank_account_id,
-            'source', NEW.source,
-            'import_batch_id', NEW.import_batch_id,
-            'external_id', NEW.external_id,
-            'posted_date', NEW.posted_date,
-            'description', NEW.description,
-            'amount_cents', NEW.amount_cents,
-            'status', NEW.status,
-            'recon_id', NEW.recon_id,
-            'created_at', NEW.created_at),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_statement_line_delete
-AFTER DELETE ON bank_statement_line
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_statement_line', OLD.statement_line_id,
-        'Delete',
-        json_object(
-            'statement_line_id', OLD.statement_line_id,
-            'bank_account_id', OLD.bank_account_id,
-            'source', OLD.source,
-            'import_batch_id', OLD.import_batch_id,
-            'external_id', OLD.external_id,
-            'posted_date', OLD.posted_date,
-            'description', OLD.description,
-            'amount_cents', OLD.amount_cents,
-            'status', OLD.status,
-            'recon_id', OLD.recon_id,
-            'created_at', OLD.created_at),
-        NULL,
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_statement_match_insert
-AFTER INSERT ON bank_statement_match
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_statement_match', NEW.match_id,
-        'Insert',
-        NULL,
-        json_object(
-            'match_id', NEW.match_id,
-            'statement_line_id', NEW.statement_line_id,
-            'payment_id', NEW.payment_id,
-            'journal_line_id', NEW.journal_line_id,
-            'amount_cents', NEW.amount_cents,
-            'matched_by', NEW.matched_by,
-            'matched_at', NEW.matched_at,
-            'released_at', NEW.released_at,
-            'released_by', NEW.released_by,
-            'release_reason', NEW.release_reason),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_bank_statement_match_update
-AFTER UPDATE ON bank_statement_match
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'bank_statement_match', NEW.match_id,
-        'Update',
-        json_object(
-            'match_id', OLD.match_id,
-            'statement_line_id', OLD.statement_line_id,
-            'payment_id', OLD.payment_id,
-            'journal_line_id', OLD.journal_line_id,
-            'amount_cents', OLD.amount_cents,
-            'matched_by', OLD.matched_by,
-            'matched_at', OLD.matched_at,
-            'released_at', OLD.released_at,
-            'released_by', OLD.released_by,
-            'release_reason', OLD.release_reason),
-        json_object(
-            'match_id', NEW.match_id,
-            'statement_line_id', NEW.statement_line_id,
-            'payment_id', NEW.payment_id,
-            'journal_line_id', NEW.journal_line_id,
-            'amount_cents', NEW.amount_cents,
-            'matched_by', NEW.matched_by,
-            'matched_at', NEW.matched_at,
-            'released_at', NEW.released_at,
-            'released_by', NEW.released_by,
-            'release_reason', NEW.release_reason),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -6561,11 +7317,12 @@ CREATE INDEX idx_account_type_id ON account (type_id);
 CREATE INDEX idx_approval_request_project_id ON approval_request (project_id);
 CREATE INDEX idx_approval_request_policy_id ON approval_request (policy_id);
 CREATE INDEX idx_approval_step_role_code ON approval_step (role_code);
-CREATE INDEX idx_bank_reconciliation_account_id ON bank_reconciliation (account_id);
+CREATE INDEX idx_bank_reconciliation_adjustment_entry_id ON bank_reconciliation (adjustment_entry_id);
+CREATE INDEX idx_bank_reconciliation_event_recon_id ON bank_reconciliation_event (recon_id);
+CREATE INDEX idx_bank_reconciliation_event_history_id ON bank_reconciliation_event (period_status_history_id);
 CREATE INDEX idx_bank_statement_line_recon_id ON bank_statement_line (recon_id);
 CREATE INDEX idx_bank_statement_line_import_batch_id ON bank_statement_line (import_batch_id);
 CREATE INDEX idx_bank_statement_match_journal_line_id ON bank_statement_match (journal_line_id);
-CREATE INDEX idx_bank_statement_match_payment_id ON bank_statement_match (payment_id);
 CREATE INDEX idx_bank_statement_match_statement_line_id ON bank_statement_match (statement_line_id);
 CREATE INDEX idx_change_order_contract_id ON change_order (contract_id);
 CREATE INDEX idx_change_order_project_id ON change_order (project_id);
@@ -6643,7 +7400,6 @@ CREATE INDEX idx_journal_line_batch_id ON journal_line (batch_id);
 CREATE INDEX idx_journal_line_deferral_id ON journal_line (deferral_id);
 CREATE INDEX idx_journal_line_cost_code_id ON journal_line (cost_code_id);
 CREATE INDEX idx_journal_line_project_id ON journal_line (project_id);
-CREATE INDEX idx_journal_line_recon_id ON journal_line (recon_id);
 CREATE INDEX idx_journal_line_contact_id ON journal_line (contact_id);
 CREATE INDEX idx_journal_line_entry_id ON journal_line (entry_id);
 CREATE INDEX idx_journal_line_dimension_dimension_value_id ON journal_line_dimension (dimension_value_id);

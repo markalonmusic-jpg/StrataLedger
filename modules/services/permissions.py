@@ -25,6 +25,10 @@ PERMISSIONS = {
     "period.reopen": Permission("Periods", "Reopen a closed fiscal period (reason required)", True),
     "year.reopen": Permission("Periods", "Reopen a period in a closed fiscal year (reason required)", True),
     "period.view": Permission("Periods", "View fiscal periods", False),
+    # Banking (Area 12)
+    "bank.feed": Permission("Banking", "Import statements, match, categorize, exclude and unmatch bank lines", False),
+    "bank.reconcile": Permission("Banking", "Reconcile a bank or card account", False),
+    "bank.unreconcile": Permission("Banking", "Undo the latest bank reconciliation (reason required)", True),
     # Ledger
     "je.create": Permission("Ledger", "Create journal entries", False),
     "je.post": Permission("Ledger", "Post journal entries", False),

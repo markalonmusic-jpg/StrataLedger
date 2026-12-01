@@ -7,7 +7,7 @@ gets the parent's roles instead (S7). The code is `modules/services/role_templat
 
 Sensitive codes (marked `*` in the registry) are never part of None / View / Standard / Full. They are listed
 separately in section 3. Approval limits (`approval_limit`) are not set by any template: the Controls page asks
-for them when a company turns approvals on. Admin is fixed and holds all 78 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only.
+for them when a company turns approvals on. Admin is fixed and holds all 81 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only.
 
 ## 1. What each level means, by module
 
@@ -65,6 +65,7 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `period.reopen` | Yes | | | | | | | | | | |
 | `year.reopen` | Yes | | | | | | | | | | |
+| `bank.unreconcile` | Yes | | | | | | | | | | |
 | `company.restore` | | | | | | | | | | | |
 | `addon.manage` | | | | | | | | | | | |
 | `fields.manage` | | | | | | | | | | | |

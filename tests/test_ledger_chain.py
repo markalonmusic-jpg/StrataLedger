@@ -253,7 +253,6 @@ def test_adding_or_removing_a_line_changes_the_hash():
     ("header", "is_posted", 0),
     ("header", "chain_hash", "f" * 64),
     ("header", "chain_prev_hash", "e" * 64),
-    ("line", "recon_id", 77),
 ])
 def test_excluded_fields_do_not_change_the_hash(where, field, value):
     vector = copy.deepcopy(E1)
