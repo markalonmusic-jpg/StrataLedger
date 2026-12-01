@@ -4582,9 +4582,10 @@ CREATE INDEX idx_journal_entry_rule_posted ON journal_entry (posted_at) WHERE or
 
 -- Area 12: foreign-key indexes (the schema test refuses an unindexed foreign key).
 CREATE INDEX idx_import_batch_bank_account_id ON import_batch (bank_account_id);
--- Area 12 (owner 2026-12-01 08:45): the same statement file is imported once per bank or card account.
+-- Area 12 (owner 2026-12-01 08:45, 09:05): the same statement file is imported once per bank or card account. Undo
+-- import sets the batch to Voided, which frees the file. COALESCE: a batch with no status yet is active.
 CREATE UNIQUE INDEX import_batch_statement_file_unique ON import_batch (bank_account_id, file_sha256)
-    WHERE batch_type = 'Bank statement';
+    WHERE batch_type = 'Bank statement' AND COALESCE(status, '') <> 'Voided';
 CREATE INDEX idx_bank_reconciliation_bank_account_id ON bank_reconciliation (bank_account_id);
 CREATE INDEX idx_bank_rule_bank_account_id ON bank_rule (bank_account_id);
 CREATE INDEX idx_bank_rule_account_id ON bank_rule (account_id);

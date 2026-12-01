@@ -792,3 +792,7 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   `import_batch_statement_file_unique` on `(bank_account_id, file_sha256)` for 'Bank statement' batches. Example:
   march_checking.csv dropped Monday and again Tuesday: the second import is refused; the same file for another account
   is allowed. (4) Deposit numbers start at 1000.
+- **Amended 2026-12-01 (owner 09:05):** Undo import sets the batch to Voided. The row stays as history and
+  `import_batch_statement_file_unique` ignores Voided batches, so the same file can be imported again for that account.
+  Example: march_checking.csv is imported, undone, then dropped again: accepted. A Voided batch cannot be made active
+  again while another import of the same file for that account is active.

@@ -342,6 +342,29 @@ def test_the_same_statement_file_for_a_different_account_is_allowed(conn):
     assert conn.execute("SELECT COUNT(*) FROM import_batch WHERE file_sha256 = ?", ("a" * 64,)).fetchone()[0] == 2
 
 
+@pytest.mark.parametrize("status", [None, "Imported", "In review", "Approved", "Posted"])
+def test_an_active_statement_import_blocks_its_file_and_a_voided_one_frees_it(conn, status):
+    bank_id, _ = bank(conn)
+    first = conn.execute(*batch(bank_id, status=status)).lastrowid
+    assert rejects(conn, *batch(bank_id, status="Imported"))  # refused while the first is active, no status included
+    conn.execute("UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (first,))  # what Undo import does
+    second = conn.execute(*batch(bank_id, status="Imported")).lastrowid
+    # the Voided batch keeps its row and its file details
+    rows = conn.execute("SELECT batch_id, status, file_name, bank_account_id, file_sha256 FROM import_batch "
+                        "ORDER BY batch_id").fetchall()
+    assert [tuple(r) for r in rows] == [(first, "Voided", "march.csv", bank_id, "a" * 64),
+                                        (second, "Imported", "march.csv", bank_id, "a" * 64)]
+    assert rejects(conn, *batch(bank_id, status="Imported"))  # the new import is active, so the file is blocked again
+    assert rejects(conn, "UPDATE import_batch SET status = 'Imported' WHERE batch_id = ?", (first,))  # no un-voiding
+
+
+def test_a_statement_file_can_be_voided_and_imported_more_than_once(conn):
+    bank_id, _ = bank(conn)
+    for _ in range(3):
+        assert not rejects(conn, *batch(bank_id, status="Voided"))
+    assert not rejects(conn, *batch(bank_id, status="Imported"))
+
+
 def test_the_duplicate_file_index_leaves_other_batch_types_alone(conn):
     for bank_id in (None, bank(conn)[0]):
         for _ in range(2):
