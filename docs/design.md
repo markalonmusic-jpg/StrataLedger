@@ -195,7 +195,7 @@ not use the new columns yet; STOP 2 (Step 7) and later steps do.
 | Entities in one file | `company_entity`; `journal_line.entity_id` (NULL = the file's own company) |
 | Clearing and open items (RP2) | `journal_line.clearing_id`, frozen after posting and sealed; `account.track_clearing_id` |
 | Editable posted documents | `invoice.revision_no`, `supersedes_id`; `company_settings.lock_documents_after_posting` (0) |
-| Period and area locks | `fiscal_period_lock` (period, area) |
+| Period and area locks | `period_lock` (period, area or account; areas from `lock_area`) |
 | Bank staging and matching | `bank_statement_line`, `bank_statement_match` (released, never deleted) |
 | Pay Run (section 6, RP1) | `pay_run`, `pay_run_line`; `invoice.status` 'In pay run'; `contact.bank_payee_id`, `bank_details_on_file` |
 | Service types (RP4) | `service_type`, `service_stage`, `stage_trigger`, `stage_trigger_run`; `project.service_type_id`, `service_stage_id` |

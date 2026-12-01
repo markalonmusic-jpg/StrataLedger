@@ -110,8 +110,9 @@ behind its link.
 Moved word for word from docs/security/security_findings_2026-11-28.md section e (finding AI-02), 2026-11-28.
 
 **INV-PL1.** Every service that writes accounting rows (journal, payments, payroll, inventory, banking) checks the period and its area lock inside its
-write transaction, through the one shared check (`period_locks.check_open`), for its own area: Sales, Purchases, Banking, Payroll, Inventory or
-Journal (the areas allowed by `fiscal_period_lock.area`). A locked period or area refuses the write with a one-sentence reason and writes nothing.
+write transaction, through the one shared check (`period_locks.check_open`), for its own area (the eleven areas seeded in `lock_area`: Billing, Invoices and credit memos, Payments received, Bills and vendor
+credits, Bill payments, Payroll, Inventory and receipts, Fixed assets and depreciation, Loans, Journal entries, Bank and card; locks are
+rows of `period_lock`, updated 2026-12-01). A locked period or area refuses the write with a one-sentence reason and writes nothing.
 No write path, legacy view included, may skip it. A stored lock that no entry point enforces is a defect.
 
 **Test (to add, tests first):** `tests/test_area_locks_all_entry_points.py` proves, for every write entry point, that a Journal-area lock refuses a manual

@@ -17,7 +17,7 @@ column to the field's type). Owner answers 2026-11-18 (docs/next_step.md, STOP C
   Bill bill.create, Project project.manage (project scope). The Agent never sets values.
 * A posted invoice or bill may have its values changed (they are in no ledger seal or chain); refused while
   Lock documents after posting is on, or when its entry's period is closed. The audit triggers keep the old
-  and new values. Area locks (fiscal_period_lock) wait for the rule 8 editable-documents work.
+  and new values. Area locks (period_lock) wait for the rule 8 editable-documents work.
 * Estimate: refused until an estimate service exists (the baseline has no estimate read code; listed for 2.9).
 """
 import json

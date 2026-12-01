@@ -94,7 +94,7 @@ writes the row's columns as JSON, `old_value` for the old row and `new_value` fo
 | contact | 4200, 4242, 4313 | `tax_id_last4` only (`:4219`, `:4260`); `exemption_cert_no` left out; includes `bank_payee_id` and `memo` |
 | contact_site | 4355, 4380, 4417 | |
 | company_entity | 4442, 4462, 4489 | |
-| fiscal_period_lock | 4509, 4529, 4556 | |
+| period_lock (was fiscal_period_lock) | 4509, 4529, 4556 | |
 | cost_code | 4576, 4597, 4626 | |
 | service_type | 4647, 4665, 4688 | |
 | service_stage | 4706, 4728, 4759 | |
@@ -181,7 +181,7 @@ this change.", R27 style), and the trigger copies the reason. A CHECK cannot do 
 | Void an invoice, bill, credit memo or payment | persona audit 7 | `invoice.void_reason` (`:626`); payment: area 1 |
 | Reject an approval | R16 | `approval_action.reason` (`:1154`) |
 | Release an allocation | step 7 | `payment_allocation.release_reason` (`:330`) |
-| Set or remove a period lock | area 13 | `fiscal_period_lock.reason` (`:3918`) |
+| Set or remove a period lock | area 13 | `period_lock.lock_reason` and `unlock_reason` (was `fiscal_period_lock.reason`) |
 | Restore a company (K5 Master override) | AX2, 2.8 | `backup_run.reason` (section 4) |
 | Edit a posted document by reverse-and-repost (rule 8) | rule 8 | the document's version history (area 5) |
 
@@ -1022,7 +1022,7 @@ reason required.
 - `company_settings` is one row (`001_company.sql:734-787`) holding controls and preferences. Its update trigger
   (`:3587`) writes the whole old and new row as JSON on every change, so before and after exist; a reason does not.
   `document_approval_setting` (`:3718`), `approval_policy` and `approval_step` (`:3402-3506`) and
-  `fiscal_period_lock` (`:4509-4556`) are audited the same way. `company_settings.update_setting`
+  `period_lock` (was `fiscal_period_lock`, `:4509-4556`) are audited the same way. `company_settings.update_setting`
   (`modules/services/company_settings.py:121`) takes no reason.
 - Backups: `database.backup_database(db_path, reason=...)` (`modules/database.py:179`) writes
   `Backups/<stem>_<timestamp>_<reason>.db` and `<backup>.sha256`, and returns `{path, sha256}`. `prune_backups`
@@ -1033,7 +1033,7 @@ reason required.
 ### 4.2 Decided and proposed detail
 
 **Settings history: read from `audit_log`, no second table (Q16 A).** A service read over the settings tables
-(`company_settings`, `document_approval_setting`, `approval_policy`, `approval_step`, `fiscal_period_lock`, area
+(`company_settings`, `document_approval_setting`, `approval_policy`, `approval_step`, `period_lock`, area
 21's policy tables, and the access tables of section 2) diffs `old_value` and `new_value` in Python (H5). It returns
 one line per changed setting: setting, before, after, who, when, reason. Labels come from the service registry the
 Controls page uses. **A reason is required for controls and optional for preferences (Q15 A).**
