@@ -206,13 +206,30 @@ def test_the_thinking_level_is_an_option_off_by_default():
         adapter(thinking_level="none")
 
 
-def test_no_system_instruction_field_is_sent():
-    """Google's pages show systemInstruction only for the Live API's token config, not for generateContent's
-    request body, so the instruction text stays in the user's turn (ai_build_plan_step2.md section 6)."""
-    transport = Recorder((200, (FIXTURES / "generate_content_reply.json").read_bytes()))
-    adapter(transport).read_document(F.reply_schema(), PDF, "application/pdf", None)
+def test_the_instruction_goes_in_the_system_instruction_and_the_user_turn_holds_only_hint_and_file():
+    """Build prompt 4, section 0 item 1: generateContent's request body lists a top-level `systemInstruction`
+    (Content, "Developer set system instruction(s). Currently, text only.")."""
+    transport = Recorder((200, (FIXTURES / "generate_content_reply.json").read_bytes()),
+                         (200, (FIXTURES / "generate_content_reply.json").read_bytes()))
+    adapter(transport).read_document(F.reply_schema("vendor_bill"), PDF, "application/pdf", "vendor_bill")
     body = json.loads(transport.requests[0]["body"])
-    assert set(body) == {"contents", "generationConfig"} and "systemInstruction" not in body["generationConfig"]
+    assert body["systemInstruction"] == {"parts": [{"text": G.READER_INSTRUCTIONS}]}
+    parts = body["contents"][0]["parts"]
+    assert len(parts) == 2 and "vendor bill" in parts[0]["text"] and "inlineData" in parts[1]
+    assert G.READER_INSTRUCTIONS not in json.dumps(body["contents"])
+    adapter(transport).read_document(F.reply_schema(), PDF, "application/pdf", None)
+    assert [list(p) for p in json.loads(transport.requests[1]["body"])["contents"][0]["parts"]] == [["inlineData"]]
+
+
+def test_every_request_turns_off_provider_logging():
+    """Build prompt 4, section 0 item 2: `store` (boolean), "Configures the logging behavior for a given request.
+    If set, it takes precedence over the project-level logging config." Sent false on every reader request."""
+    for style in G.SCHEMA_STYLES:
+        transport = Recorder((200, (FIXTURES / "generate_content_reply.json").read_bytes()))
+        adapter(transport, schema_style=style).read_document(F.reply_schema(), PDF, "image/png", None)
+        body = json.loads(transport.requests[0]["body"])
+        assert body["store"] is False
+        assert set(body) == {"systemInstruction", "contents", "generationConfig", "store"}
 
 
 # --- 7. Smoke tool ---------------------------------------------------------------------------------------------

@@ -58,11 +58,12 @@ def test_the_request_is_one_generate_content_call_with_the_file_inline_and_a_jso
     assert request["headers"] == {"x-goog-api-key": KEY, "Content-Type": "application/json"}
     assert request["timeout"] == 60
     body = json.loads(request["body"])
-    assert set(body) == {"contents", "generationConfig"}            # no tools, no cachedContent, no search
+    assert set(body) == {"systemInstruction", "contents", "generationConfig", "store"}   # no tools, cache, search
     (content,) = body["contents"]
     assert content["role"] == "user"
     texts = [p["text"] for p in content["parts"] if "text" in p]
-    assert texts[0] == READER_INSTRUCTIONS and "vendor bill" in texts[1]
+    assert body["systemInstruction"] == {"parts": [{"text": READER_INSTRUCTIONS}]} and texts == [texts[0]]
+    assert "vendor bill" in texts[0]
     inline = content["parts"][-1]["inlineData"]
     assert inline["mimeType"] == "application/pdf" and base64.b64decode(inline["data"]) == PDF
     config = body["generationConfig"]
@@ -79,7 +80,7 @@ def test_the_other_documented_schema_layout():
     text_format = body["generationConfig"]["responseFormat"]["text"]
     assert text_format["mimeType"] == "APPLICATION_JSON"
     assert text_format["schema"]["properties"]["document"] == F.reply_schema()
-    assert len(body["contents"][0]["parts"]) == 2                     # no type-hint text without a hint
+    assert len(body["contents"][0]["parts"]) == 1                     # only the file without a hint
 
 
 def test_the_key_is_only_in_the_header_never_the_url_or_body():

@@ -8,8 +8,14 @@ Hardening (build prompt 3): HTTPS only; redirects are never followed (urllib wou
 new address), a 3xx is a refused request; model ids are letters, digits, dot, dash and underscore; a timeout wrapped
 in a URLError still reads "did not answer in time"; the output limit `maxOutputTokens` is always set and a reply cut
 at it (finishReason MAX_TOKENS) is "too long to read in one go", never retried; `thinkingConfig.thinkingLevel` is an
-option, off by default. No system-instruction field is sent: Google's pages show one only for the Live API's token
-settings, not for this request (Strata_Teams/ai_design/ai_build_plan_step2.md section 6).
+option, off by default.
+
+Build prompt 4, section 0 (generateContent request body, re-read 2026-12-01): the reader's fixed instruction text goes
+in the top-level `systemInstruction` ("Developer set system instruction(s). Currently, text only."), so the user's
+turn holds only the type hint and the file; and every request sends `store: false` ("Configures the logging
+behavior for a given request. If set, it takes precedence over the project-level logging config."), so a logging
+setting on the customer's Google project cannot keep the file. The page states no default for `store` and does not
+describe its two values; the owner's smoke run confirms the live API accepts it.
 
 Request layout (Google's pages read 2026-12-01; Strata_Teams/ai_design/ai_build_plan_step2.md section 5):
     POST {BASE}/models/{model}:generateContent        header x-goog-api-key (never in the URL)
@@ -135,7 +141,7 @@ class GeminiReader(ReaderProvider):
             raise ProviderError(REFUSED)
         if len(file_bytes) > MAX_FILE_BYTES:
             raise ProviderError(TOO_BIG)
-        parts = [{"text": READER_INSTRUCTIONS}]
+        parts = []
         if type_hint is not None:
             parts.append({"text": TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())})
         parts.append({"inlineData": {"mimeType": mime_type, "data": base64.b64encode(file_bytes).decode("ascii")}})
@@ -148,7 +154,8 @@ class GeminiReader(ReaderProvider):
         config["maxOutputTokens"] = self._max_output_tokens
         if self._thinking_level is not None:
             config["thinkingConfig"] = {"thinkingLevel": self._thinking_level}
-        body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
+        body = {"systemInstruction": {"parts": [{"text": READER_INSTRUCTIONS}]},
+                "contents": [{"role": "user", "parts": parts}], "generationConfig": config, "store": False}
         return f"{self._base_url}/models/{self._model}:generateContent", body
 
     def read_document(self, schema, file_bytes, mime_type, type_hint):
