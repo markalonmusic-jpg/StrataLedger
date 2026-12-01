@@ -25,7 +25,7 @@ from modules.services.tx import read_connection, write_transaction
 # R56: the receive and pay permissions cover applying payments and credits on their side.
 SIDE_PERMISSION = {"Sales": "payment.receive", "Purchase": "payment.make"}
 CONTROL_TYPE = {"Sales": "AR", "Purchase": "AP"}
-LOCK_AREA = {"Sales": "Sales", "Purchase": "Purchases"}
+LOCK_AREA = {"Sales": "payments_received", "Purchase": "bill_payments"}
 TARGET_TYPE = {"Sales": "Invoice", "Purchase": "Bill"}
 OPEN_WORD = {"Sales": "receivable", "Purchase": "payable"}
 ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d")
@@ -126,10 +126,12 @@ def _check_period(conn, applied_date, side):
     period = conn.execute("SELECT name, is_closed FROM fiscal_period WHERE period_id = ?", (period_id,)).fetchone()
     if period["is_closed"]:
         raise PeriodClosedError(f"{period['name']} is closed; choose an applied date in an open period")
-    area = LOCK_AREA[side]
-    if conn.execute("SELECT 1 FROM fiscal_period_lock WHERE period_id = ? AND area = ? AND is_locked = 1",
-                    (period_id, area)).fetchone():
-        raise ValidationError(f"{area} is locked for {period['name']}; choose a later applied date or ask an "
+    area = conn.execute(
+        "SELECT a.label FROM period_lock AS l JOIN lock_area AS a ON a.area_code = l.area_code "
+        "WHERE l.period_id = ? AND l.kind = 'Area' AND l.area_code = ? AND l.unlocked_at IS NULL",
+        (period_id, LOCK_AREA[side])).fetchone()
+    if area:
+        raise ValidationError(f"{area['label']} is locked for {period['name']}; choose a later applied date or ask an "
                               "Admin to unlock it")
 
 

@@ -258,13 +258,14 @@ def test_the_applied_date_must_be_in_an_open_period(pay):
             "closed", PeriodClosedError)
 
 
-@pytest.mark.parametrize("area, kind", [("Sales", "invoice"), ("Purchases", "bill")])
+@pytest.mark.parametrize("area, kind", [("payments_received", "invoice"), ("bill_payments", "bill")])
 def test_a_locked_area_refuses_the_applied_date(pay, area, kind):
     target = document(pay, kind)
     source = payment(pay, "Received" if kind == "invoice" else "Made", posted=False)
     with pay._company("PARENT") as c:
         period = lh.ensure_period(c, "2026-03-06")
-        c.execute("INSERT INTO fiscal_period_lock (period_id, area, locked_by, reason) VALUES (?, ?, 1, 'done')",
+        c.execute("INSERT INTO period_lock (period_id, kind, area_code, locked_by, locked_at, lock_reason) "
+                  "VALUES (?, 'Area', ?, 1, '2026-04-01T09:00:00+00:00', 'Month reviewed and signed off')",
                   (period, area))
     refused(lambda: allocate(pay, ("payment", source), ("invoice", target), 100), "locked")
 
@@ -574,8 +575,9 @@ def test_the_release_date_respects_the_area_lock(pay):
     void_document_entry(pay, entry_of(pay, "payment", "payment_id", source))
     with pay._company("PARENT") as c:
         period = lh.ensure_period(c, "2026-03-20")
-        c.execute("INSERT INTO fiscal_period_lock (period_id, area, locked_by, reason) VALUES (?, 'Sales', 1, 'x')",
-                  (period,))
+        c.execute("INSERT INTO period_lock (period_id, kind, area_code, locked_by, locked_at, lock_reason) "
+                  "VALUES (?, 'Area', 'payments_received', 1, '2026-04-01T09:00:00+00:00', "
+                  "'Month reviewed and signed off')", (period,))
     refused(lambda: release(pay, ("payment", source)), "locked")
 
 

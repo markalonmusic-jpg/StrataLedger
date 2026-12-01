@@ -403,6 +403,8 @@ CREATE TABLE "fiscal_period" (
     fiscal_year_id INTEGER REFERENCES fiscal_year(year_id),
     period_number INTEGER CHECK (period_number IS NULL OR period_number BETWEEN 1 AND 14),
     is_adjustment_period INTEGER NOT NULL DEFAULT 0 CHECK (is_adjustment_period IN (0, 1)),
+    -- Area 13 (rule g4): the close and reopen buttons send the version they saw.
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
     CHECK (start_date <= end_date),
     CHECK ((is_adjustment_period = 1) = (COALESCE(period_number, 0) >= 13)),
     UNIQUE (fiscal_year_id, period_number)
@@ -418,6 +420,7 @@ CREATE TABLE fiscal_year (
     is_year_closed INTEGER NOT NULL DEFAULT 0 CHECK (is_year_closed IN (0, 1)),
     closed_at TEXT,
     closed_by INTEGER,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
     CHECK (start_date < end_date),
     CHECK (is_year_closed = 0 OR (closed_at IS NOT NULL AND closed_by IS NOT NULL))
 );
@@ -427,19 +430,111 @@ CREATE TABLE period_status_history (
     history_id INTEGER PRIMARY KEY AUTOINCREMENT,
     period_id INTEGER REFERENCES fiscal_period(period_id),
     year_id INTEGER REFERENCES fiscal_year(year_id),
-    action TEXT NOT NULL CHECK (action IN ('Close', 'Reopen', 'Year close', 'Year reopen')),
-    via TEXT NOT NULL CHECK (via IN ('Period close', 'Books closed through', 'Year close', 'Year reopen')),
+    action TEXT NOT NULL CHECK (action IN ('Close', 'Reopen', 'Year close', 'Year reopen', 'Special cutoff')),
+    via TEXT NOT NULL CHECK (via IN ('Period close', 'Books closed through', 'Year close', 'Year reopen', 'Special cutoff')),
     reason TEXT,
     user_id INTEGER NOT NULL,
     acted_at TEXT NOT NULL,
+    -- Area 13 (owner 2:05 AM, close audit): a Special cutoff closes through an exact date inside a month. The event
+    -- is linked to the period that contains the date. The reason id points at the Reasons list (kind
+    -- 'Special cutoff', area 18); its label is stored as it read at the time. The list's table is not in the
+    -- baseline yet, so cutoff_reason_id has no foreign key until area 18 lands.
+    cutoff_date TEXT CHECK (cutoff_date IS date(cutoff_date)),
+    cutoff_reason_id INTEGER,
+    cutoff_reason_label TEXT,
+    cutoff_note TEXT,
     CHECK (period_id IS NOT NULL OR year_id IS NOT NULL),
-    CHECK (action NOT IN ('Reopen', 'Year reopen') OR (reason IS NOT NULL AND length(trim(reason)) > 0))
+    CHECK (action NOT IN ('Reopen', 'Year reopen') OR (reason IS NOT NULL AND length(trim(reason)) > 0)),
+    CHECK ((action = 'Special cutoff') = (via = 'Special cutoff')),
+    CHECK (action <> 'Special cutoff' OR (period_id IS NOT NULL AND cutoff_date IS NOT NULL
+        AND cutoff_reason_id IS NOT NULL AND length(trim(COALESCE(cutoff_reason_label, ''))) > 0
+        AND length(trim(COALESCE(cutoff_note, ''))) > 0)),
+    CHECK (action = 'Special cutoff' OR (cutoff_date IS NULL AND cutoff_reason_id IS NULL
+        AND cutoff_reason_label IS NULL AND cutoff_note IS NULL))
 );
 
+-- Area 13 (section 1.3): the areas a period can be locked by, one seeded row each. A new area is a seed row, not a
+-- CHECK edit. Which document or action belongs to which area is a service registry (period_locks.py), not a column.
+CREATE TABLE lock_area (
+    area_code TEXT PRIMARY KEY CHECK (length(trim(area_code)) > 0),
+    label TEXT NOT NULL UNIQUE CHECK (length(trim(label)) > 0),
+    sort_order INTEGER NOT NULL
+);
+
+INSERT INTO lock_area (area_code, label, sort_order) VALUES
+    ('billing', 'Billing', 1),
+    ('invoices_credit_memos', 'Invoices and credit memos', 2),
+    ('payments_received', 'Payments received', 3),
+    ('bills_vendor_credits', 'Bills and vendor credits', 4),
+    ('bill_payments', 'Bill payments', 5),
+    ('payroll', 'Payroll', 6),
+    ('inventory_receipts', 'Inventory and receipts', 7),
+    ('fixed_assets_depreciation', 'Fixed assets and depreciation', 8),
+    ('loans', 'Loans', 9),
+    ('journal_entries', 'Journal entries', 10),
+    ('bank_and_card', 'Bank and card', 11);
+
+-- Area 13 (section 2.4): the steps of the close checklist. The six seeded steps are system steps.
+CREATE TABLE close_step (
+    step_code TEXT PRIMARY KEY CHECK (length(trim(step_code)) > 0),
+    name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+    sort_order INTEGER NOT NULL,
+    is_system INTEGER NOT NULL CHECK (is_system IN (0, 1)),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+INSERT INTO close_step (step_code, name, sort_order, is_system) VALUES
+    ('costs', 'Costs', 1, 1),
+    ('pm_estimates', 'PM estimates to complete', 2, 1),
+    ('wip', 'WIP', 3, 1),
+    ('reconciliations', 'Reconciliations', 4, 1),
+    ('review', 'Review', 5, 1),
+    ('close', 'Close', 6, 1);
+
 -- Period-close checks (L2): each is a warning by default and can be made a hard block in Controls.
+-- Area 13: the system-check registry. The code list grows only with built checks (clearing_open_items ships now;
+-- period_balance_tie_out ships with ledger_period_balance). Others are added with their service.
 CREATE TABLE period_close_check (
-    check_code TEXT PRIMARY KEY CHECK (check_code IN ('draft_entries', 'earlier_period_open', 'pending_approvals', 'control_overrides', 'ledger_integrity')),
-    mode TEXT NOT NULL DEFAULT 'warn' CHECK (mode IN ('warn', 'block'))
+    check_code TEXT PRIMARY KEY CHECK (check_code IN ('draft_entries', 'earlier_period_open', 'pending_approvals', 'control_overrides', 'ledger_integrity', 'clearing_open_items', 'period_balance_tie_out')),
+    mode TEXT NOT NULL DEFAULT 'warn' CHECK (mode IN ('warn', 'block')),
+    step_code TEXT NOT NULL REFERENCES close_step(step_code),
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+-- Area 13 (section 2.4): the company's checklist template, copied to each period at its start.
+CREATE TABLE close_task_template (
+    template_task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('System', 'Custom')),
+    check_code TEXT REFERENCES period_close_check(check_code),
+    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 200),
+    step_code TEXT NOT NULL REFERENCES close_step(step_code),
+    owner_user_id INTEGER,
+    owner_role_code TEXT REFERENCES role(role_code),
+    due_type TEXT CHECK (due_type IS NULL OR due_type IN ('business_day', 'fixed_day')),
+    due_n INTEGER,
+    how_to TEXT CHECK (how_to IS NULL OR length(how_to) <= 4000),
+    needs_attachment INTEGER NOT NULL DEFAULT 0 CHECK (needs_attachment IN (0, 1)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((kind = 'System') = (check_code IS NOT NULL)),
+    CHECK (owner_user_id IS NULL OR owner_role_code IS NULL),
+    CHECK ((due_type IS NULL) = (due_n IS NULL)),
+    CHECK (due_type IS NULL OR (due_type = 'business_day' AND due_n BETWEEN 1 AND 23)
+           OR (due_type = 'fixed_day' AND due_n BETWEEN 1 AND 31)),
+    CHECK (needs_attachment = 0 OR kind = 'Custom')
+);
+
+CREATE UNIQUE INDEX close_task_template_check_unique ON close_task_template (check_code) WHERE check_code IS NOT NULL;
+
+-- Edges of the template graph. Built-in edges cannot be removed and cycles are refused, both by the service (Q12 B).
+CREATE TABLE close_task_template_dependency (
+    task_id INTEGER NOT NULL REFERENCES close_task_template(template_task_id),
+    depends_on_task_id INTEGER NOT NULL REFERENCES close_task_template(template_task_id),
+    is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
+    PRIMARY KEY (task_id, depends_on_task_id),
+    CHECK (task_id <> depends_on_task_id)
 );
 
 CREATE TABLE "journal_entry" (
@@ -786,7 +881,12 @@ CREATE TABLE "company_settings" (
     interest_expense_acct_id INTEGER REFERENCES account(account_id),
     rounding_variance_acct_id INTEGER REFERENCES account(account_id),
     -- Control (docs/design.md section 9): OFF lets a posted document be edited by reverse-and-repost.
-    lock_documents_after_posting INTEGER NOT NULL DEFAULT 0 CHECK (lock_documents_after_posting IN (0, 1)));
+    lock_documents_after_posting INTEGER NOT NULL DEFAULT 0 CHECK (lock_documents_after_posting IN (0, 1)),
+    -- Area 13 (control, OFF): a close task waits for the tasks it depends on.
+    tasks_wait_for_dependencies INTEGER NOT NULL DEFAULT 0 CHECK (tasks_wait_for_dependencies IN (0, 1)),
+    -- Area 13: the business day the close should finish, and the work week (Monday first) the due dates use.
+    close_target_bd INTEGER CHECK (close_target_bd IS NULL OR close_target_bd BETWEEN 1 AND 23),
+    work_week TEXT NOT NULL DEFAULT '1111100' CHECK (length(work_week) = 7 AND work_week NOT GLOB '*[^01]*'));
 
 CREATE TABLE "change_order" (
 	co_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1287,8 +1387,19 @@ CREATE TABLE voucher_sequence (
 
 INSERT INTO voucher_sequence (id, last_number) VALUES (1, 1000);
 
-INSERT INTO period_close_check (check_code) VALUES ('draft_entries'), ('earlier_period_open'), ('pending_approvals'),
-    ('control_overrides'), ('ledger_integrity');
+INSERT INTO period_close_check (check_code, step_code, name) VALUES
+    ('draft_entries', 'review', 'Draft entries'),
+    ('earlier_period_open', 'close', 'Earlier period open'),
+    ('pending_approvals', 'review', 'Pending approvals'),
+    ('control_overrides', 'review', 'Control overrides'),
+    ('ledger_integrity', 'close', 'Ledger integrity'),
+    ('clearing_open_items', 'reconciliations', 'Open clearing items'),
+    ('period_balance_tie_out', 'close', 'Period balance tie-out');
+
+-- Area 13 (section 2.5): one System template task per built check. Owner and due are set by the company.
+INSERT INTO close_task_template (kind, check_code, name, step_code, sort_order)
+    SELECT 'System', c.check_code, c.name, c.step_code, ROW_NUMBER() OVER (ORDER BY s.sort_order, c.rowid) * 10
+    FROM period_close_check AS c JOIN close_step AS s ON s.step_code = c.step_code;
 
 -- 2.5 step 1b: a seal never repeats; one active chain key; keys and checkpoints are never removed.
 CREATE UNIQUE INDEX journal_entry_chain_hash_unique ON journal_entry (chain_hash) WHERE chain_hash IS NOT NULL;
@@ -1754,6 +1865,61 @@ BEGIN
             GROUP BY account_id, contact_id, project_id, cost_code_id, deferral_id
         )
     ) THEN RAISE(ABORT, 'A reversal must mirror the original entry exactly') END;
+END;
+
+-- Area 13 / owner 2026-12-01 00:20: the database itself also refuses a post into a locked area, a post dated on or
+-- before a Special cutoff, and a post to an inactive account. Guards only: no workflow, nothing is written (Q-X4).
+-- The area of an entry comes from its source (journal_entry has no area column); Payment follows the linked
+-- payment's direction, and a source with no area (Import, an unlinked Payment) is left to the service check.
+CREATE TRIGGER journal_entry_post_refuse_locked_area
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0
+ AND EXISTS (
+    SELECT 1 FROM period_lock AS pl
+    WHERE pl.period_id = NEW.period_id AND pl.kind = 'Area' AND pl.unlocked_at IS NULL
+      AND pl.area_code = CASE NEW.source
+            WHEN 'Manual' THEN 'journal_entries'
+            WHEN 'Adjustment' THEN 'journal_entries'
+            WHEN 'Deferral' THEN 'journal_entries'
+            WHEN 'Completion' THEN 'journal_entries'
+            WHEN 'Conversion' THEN 'journal_entries'
+            WHEN 'Invoice' THEN 'invoices_credit_memos'
+            WHEN 'Bill' THEN 'bills_vendor_credits'
+            WHEN 'Payroll' THEN 'payroll'
+            WHEN 'Payment' THEN (SELECT CASE p.direction WHEN 'Received' THEN 'payments_received'
+                                                         WHEN 'Made' THEN 'bill_payments' END
+                                 FROM payment AS p WHERE p.entry_id = NEW.entry_id)
+          END)
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post: this area is locked for the period');
+END;
+
+CREATE TRIGGER journal_entry_post_refuse_after_cutoff
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0
+ AND NEW.entry_date <= (SELECT books_closed_through FROM company_settings WHERE id = 1)
+ AND COALESCE((SELECT is_adjustment_period FROM fiscal_period WHERE period_id = NEW.period_id), 0) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post: the entry date is on or before the books-closed-through date');
+END;
+
+CREATE TRIGGER journal_entry_post_refuse_inactive_account
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0
+ AND EXISTS (SELECT 1 FROM journal_line AS l JOIN account AS a ON a.account_id = l.account_id
+             WHERE l.entry_id = NEW.entry_id AND a.is_active = 0)
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post: a line uses an inactive account');
+END;
+
+-- Area 13: a Special cutoff is linked to the fiscal period that contains its date.
+CREATE TRIGGER period_status_history_cutoff_in_period
+BEFORE INSERT ON period_status_history
+WHEN NEW.action = 'Special cutoff'
+ AND NOT EXISTS (SELECT 1 FROM fiscal_period WHERE period_id = NEW.period_id
+                 AND NEW.cutoff_date BETWEEN start_date AND end_date)
+BEGIN
+    SELECT RAISE(ABORT, 'A special cutoff date must fall inside its fiscal period');
 END;
 
 CREATE TRIGGER entry_number_sequence_step
@@ -2282,7 +2448,8 @@ BEGIN
             'closed_by', NEW.closed_by,
             'fiscal_year_id', NEW.fiscal_year_id,
             'period_number', NEW.period_number,
-            'is_adjustment_period', NEW.is_adjustment_period),
+            'is_adjustment_period', NEW.is_adjustment_period,
+            'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -2304,7 +2471,8 @@ BEGIN
             'closed_by', OLD.closed_by,
             'fiscal_year_id', OLD.fiscal_year_id,
             'period_number', OLD.period_number,
-            'is_adjustment_period', OLD.is_adjustment_period),
+            'is_adjustment_period', OLD.is_adjustment_period,
+            'row_version', OLD.row_version),
         json_object(
             'period_id', NEW.period_id,
             'name', NEW.name,
@@ -2315,7 +2483,8 @@ BEGIN
             'closed_by', NEW.closed_by,
             'fiscal_year_id', NEW.fiscal_year_id,
             'period_number', NEW.period_number,
-            'is_adjustment_period', NEW.is_adjustment_period),
+            'is_adjustment_period', NEW.is_adjustment_period,
+            'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -2337,7 +2506,8 @@ BEGIN
             'closed_by', OLD.closed_by,
             'fiscal_year_id', OLD.fiscal_year_id,
             'period_number', OLD.period_number,
-            'is_adjustment_period', OLD.is_adjustment_period),
+            'is_adjustment_period', OLD.is_adjustment_period,
+            'row_version', OLD.row_version),
         NULL,
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
@@ -3580,7 +3750,10 @@ BEGIN
             'gain_loss_disposal_acct_id', NEW.gain_loss_disposal_acct_id,
             'interest_expense_acct_id', NEW.interest_expense_acct_id,
             'rounding_variance_acct_id', NEW.rounding_variance_acct_id,
-            'lock_documents_after_posting', NEW.lock_documents_after_posting),
+            'lock_documents_after_posting', NEW.lock_documents_after_posting,
+            'tasks_wait_for_dependencies', NEW.tasks_wait_for_dependencies,
+            'close_target_bd', NEW.close_target_bd,
+            'work_week', NEW.work_week),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3642,7 +3815,10 @@ BEGIN
             'gain_loss_disposal_acct_id', OLD.gain_loss_disposal_acct_id,
             'interest_expense_acct_id', OLD.interest_expense_acct_id,
             'rounding_variance_acct_id', OLD.rounding_variance_acct_id,
-            'lock_documents_after_posting', OLD.lock_documents_after_posting),
+            'lock_documents_after_posting', OLD.lock_documents_after_posting,
+            'tasks_wait_for_dependencies', OLD.tasks_wait_for_dependencies,
+            'close_target_bd', OLD.close_target_bd,
+            'work_week', OLD.work_week),
         json_object(
             'id', NEW.id,
             'company_name', NEW.company_name,
@@ -3693,7 +3869,10 @@ BEGIN
             'gain_loss_disposal_acct_id', NEW.gain_loss_disposal_acct_id,
             'interest_expense_acct_id', NEW.interest_expense_acct_id,
             'rounding_variance_acct_id', NEW.rounding_variance_acct_id,
-            'lock_documents_after_posting', NEW.lock_documents_after_posting),
+            'lock_documents_after_posting', NEW.lock_documents_after_posting,
+            'tasks_wait_for_dependencies', NEW.tasks_wait_for_dependencies,
+            'close_target_bd', NEW.close_target_bd,
+            'work_week', NEW.work_week),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3785,7 +3964,7 @@ BEGIN
                            software_version_tag, terminal_id)
     SELECT ctx.user_id, 'fiscal_year', NEW.year_id, 'Insert', NULL,
         json_object('year_id', NEW.year_id, 'name', NEW.name, 'start_date', NEW.start_date,
-                    'end_date', NEW.end_date, 'is_year_closed', NEW.is_year_closed),
+                    'end_date', NEW.end_date, 'is_year_closed', NEW.is_year_closed, 'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3797,9 +3976,9 @@ BEGIN
                            software_version_tag, terminal_id)
     SELECT ctx.user_id, 'fiscal_year', NEW.year_id, 'Update',
         json_object('name', OLD.name, 'start_date', OLD.start_date, 'end_date', OLD.end_date,
-                    'is_year_closed', OLD.is_year_closed, 'closed_at', OLD.closed_at, 'closed_by', OLD.closed_by),
+                    'is_year_closed', OLD.is_year_closed, 'closed_at', OLD.closed_at, 'closed_by', OLD.closed_by, 'row_version', OLD.row_version),
         json_object('name', NEW.name, 'start_date', NEW.start_date, 'end_date', NEW.end_date,
-                    'is_year_closed', NEW.is_year_closed, 'closed_at', NEW.closed_at, 'closed_by', NEW.closed_by),
+                    'is_year_closed', NEW.is_year_closed, 'closed_at', NEW.closed_at, 'closed_by', NEW.closed_by, 'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3811,18 +3990,6 @@ BEGIN
                            software_version_tag, terminal_id)
     SELECT ctx.user_id, 'fiscal_year', OLD.year_id, 'Delete',
         json_object('name', OLD.name, 'start_date', OLD.start_date, 'end_date', OLD.end_date), NULL,
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_period_close_check_update
-AFTER UPDATE ON period_close_check
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'period_close_check', NEW.rowid, 'Update',
-        json_object('check_code', OLD.check_code, 'mode', OLD.mode),
-        json_object('check_code', NEW.check_code, 'mode', NEW.mode),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3908,17 +4075,48 @@ CREATE TABLE contact_site (
 
 CREATE UNIQUE INDEX invoice_voucher_number_unique ON invoice (voucher_number) WHERE voucher_number IS NOT NULL;
 
--- A period can be locked per area while the rest of the period stays open.
-CREATE TABLE fiscal_period_lock (
+-- Area 13 (section 1.3): a partial lock, one row per locked area or account. Append-only apart from one unlock. A
+-- relock inserts a new row, so this table is the lock history. A bank account lock is an Account lock on its GL
+-- account. Reasons follow the owner's OD-31 rule (at least 10 characters after trimming).
+CREATE TABLE period_lock (
     lock_id INTEGER PRIMARY KEY AUTOINCREMENT,
     period_id INTEGER NOT NULL REFERENCES fiscal_period(period_id),
-    area TEXT NOT NULL CHECK (area IN ('Sales', 'Purchases', 'Banking', 'Payroll', 'Inventory', 'Journal')),
-    is_locked INTEGER NOT NULL DEFAULT 1 CHECK (is_locked IN (0, 1)),
-    locked_by INTEGER,
-    locked_at TEXT,
-    reason TEXT,
-    UNIQUE (period_id, area)
+    kind TEXT NOT NULL CHECK (kind IN ('Area', 'Account')),
+    area_code TEXT REFERENCES lock_area(area_code),
+    account_id INTEGER REFERENCES account(account_id),
+    locked_by INTEGER NOT NULL,
+    locked_at TEXT NOT NULL,
+    lock_reason TEXT NOT NULL CHECK (length(trim(lock_reason)) BETWEEN 10 AND 1000),
+    unlocked_by INTEGER,
+    unlocked_at TEXT,
+    unlock_reason TEXT,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((kind = 'Area') = (area_code IS NOT NULL)),
+    CHECK ((kind = 'Account') = (account_id IS NOT NULL)),
+    CHECK ((unlocked_by IS NULL) = (unlocked_at IS NULL) AND (unlocked_at IS NULL) = (unlock_reason IS NULL)),
+    CHECK (unlock_reason IS NULL OR length(trim(unlock_reason)) BETWEEN 10 AND 1000)
 );
+
+CREATE UNIQUE INDEX period_lock_one_live_area ON period_lock (period_id, area_code)
+    WHERE kind = 'Area' AND unlocked_at IS NULL;
+CREATE UNIQUE INDEX period_lock_one_live_account ON period_lock (period_id, account_id)
+    WHERE kind = 'Account' AND unlocked_at IS NULL;
+CREATE INDEX period_lock_live ON period_lock (period_id) WHERE unlocked_at IS NULL;
+
+-- A lock is released once (the three unlock columns and the version), never edited or deleted.
+CREATE TRIGGER period_lock_no_delete
+BEFORE DELETE ON period_lock
+BEGIN SELECT RAISE(ABORT, 'A period lock is unlocked, never deleted'); END;
+
+CREATE TRIGGER period_lock_unlock_once
+BEFORE UPDATE ON period_lock
+WHEN NOT (
+    OLD.unlocked_at IS NULL AND NEW.unlocked_at IS NOT NULL
+    AND NEW.lock_id IS OLD.lock_id AND NEW.period_id IS OLD.period_id AND NEW.kind IS OLD.kind
+    AND NEW.area_code IS OLD.area_code AND NEW.account_id IS OLD.account_id
+    AND NEW.locked_by IS OLD.locked_by AND NEW.locked_at IS OLD.locked_at
+    AND NEW.lock_reason IS OLD.lock_reason AND NEW.row_version = OLD.row_version + 1)
+BEGIN SELECT RAISE(ABORT, 'A period lock can only be unlocked, once'); END;
 
 CREATE TRIGGER cost_code_parent_level_insert
 BEFORE INSERT ON cost_code
@@ -4092,27 +4290,132 @@ CREATE TRIGGER bank_statement_match_no_delete
 BEFORE DELETE ON bank_statement_match
 BEGIN SELECT RAISE(ABORT, 'A bank match is released, never deleted'); END;
 
--- Close checklist (a block only when the control is on; is_blocking defaults to 0).
+-- Close checklist (Area 13 section 2.4): the period's tasks, copied from the template at period start. A block only
+-- when the control `tasks_wait_for_dependencies` is on.
 CREATE TABLE close_task (
     task_id INTEGER PRIMARY KEY AUTOINCREMENT,
     period_id INTEGER NOT NULL REFERENCES fiscal_period(period_id),
-    title TEXT NOT NULL,
-    area TEXT CHECK (area IS NULL OR area IN ('Sales', 'Purchases', 'Banking', 'Payroll', 'Inventory', 'Journal')),
-    assignee_user_id INTEGER,
-    due_date TEXT CHECK (due_date IS date(due_date)),
+    template_task_id INTEGER REFERENCES close_task_template(template_task_id),
+    kind TEXT NOT NULL CHECK (kind IN ('System', 'Custom')),
+    check_code TEXT REFERENCES period_close_check(check_code),
+    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 200),
+    step_code TEXT NOT NULL REFERENCES close_step(step_code),
+    owner_user_id INTEGER,
+    owner_role_code TEXT REFERENCES role(role_code),
+    due_type TEXT CHECK (due_type IS NULL OR due_type IN ('business_day', 'fixed_day')),
+    due_n INTEGER,
+    how_to TEXT CHECK (how_to IS NULL OR length(how_to) <= 4000),
+    needs_attachment INTEGER NOT NULL DEFAULT 0 CHECK (needs_attachment IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    area_code TEXT REFERENCES lock_area(area_code),
     status TEXT NOT NULL DEFAULT 'Open' CHECK (status IN ('Open', 'Done', 'Skipped')),
-    is_blocking INTEGER NOT NULL DEFAULT 0 CHECK (is_blocking IN (0, 1)),
-    completed_by INTEGER,
-    completed_at TEXT,
-    sort_order INTEGER NOT NULL DEFAULT 0
+    done_by INTEGER,
+    done_at TEXT,
+    done_note TEXT CHECK (done_note IS NULL OR length(done_note) <= 1000),
+    skip_reason TEXT CHECK (skip_reason IS NULL OR length(trim(skip_reason)) BETWEEN 1 AND 1000),
+    skipped_by INTEGER,
+    skipped_at TEXT,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((kind = 'System') = (check_code IS NOT NULL)),
+    CHECK (owner_user_id IS NULL OR owner_role_code IS NULL),
+    CHECK ((due_type IS NULL) = (due_n IS NULL)),
+    CHECK (due_type IS NULL OR (due_type = 'business_day' AND due_n BETWEEN 1 AND 23)
+           OR (due_type = 'fixed_day' AND due_n BETWEEN 1 AND 31)),
+    CHECK (needs_attachment = 0 OR kind = 'Custom'),
+    CHECK ((done_by IS NULL) = (done_at IS NULL)),
+    CHECK ((status = 'Done') = (done_by IS NOT NULL)),
+    CHECK ((skip_reason IS NULL) = (skipped_by IS NULL) AND (skipped_by IS NULL) = (skipped_at IS NULL)),
+    CHECK ((status = 'Skipped') = (skip_reason IS NOT NULL)),
+    CHECK (kind = 'Custom' OR status <> 'Skipped')
 );
 
+CREATE UNIQUE INDEX close_task_period_template_unique ON close_task (period_id, template_task_id)
+    WHERE template_task_id IS NOT NULL;
+CREATE UNIQUE INDEX close_task_period_check_unique ON close_task (period_id, check_code)
+    WHERE check_code IS NOT NULL;
+CREATE INDEX close_task_period_step ON close_task (period_id, step_code, sort_order);
+
+-- Dependencies stay inside one period and built-in edges cannot be removed: both are service rules (Q12 B, H4).
 CREATE TABLE close_task_dependency (
     task_id INTEGER NOT NULL REFERENCES close_task(task_id),
     depends_on_task_id INTEGER NOT NULL REFERENCES close_task(task_id),
+    is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
     PRIMARY KEY (task_id, depends_on_task_id),
     CHECK (task_id <> depends_on_task_id)
 );
+
+-- Area 13 (section 3.3): holidays for the due-date rules; the work week is a company_settings column.
+CREATE TABLE company_holiday (
+    holiday_date TEXT PRIMARY KEY CHECK (holiday_date IS date(holiday_date)),
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+-- Area 13 (section 4.3): five figures per close event, insert-only. Equity includes unclosed current earnings (B1).
+CREATE TABLE period_close_snapshot (
+    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    period_id INTEGER NOT NULL REFERENCES fiscal_period(period_id),
+    close_event_id INTEGER NOT NULL UNIQUE REFERENCES period_status_history(history_id),
+    closed_at TEXT NOT NULL,
+    closed_by INTEGER NOT NULL,
+    as_of_date TEXT NOT NULL CHECK (as_of_date IS date(as_of_date)),
+    basis TEXT NOT NULL CHECK (basis IN ('pre_adjustment', 'gaap', 'tax')),
+    ending_cash_cents INTEGER NOT NULL CHECK (typeof(ending_cash_cents) = 'integer'),
+    net_income_cents INTEGER NOT NULL CHECK (typeof(net_income_cents) = 'integer'),
+    total_assets_cents INTEGER NOT NULL CHECK (typeof(total_assets_cents) = 'integer'),
+    total_liabilities_cents INTEGER NOT NULL CHECK (typeof(total_liabilities_cents) = 'integer'),
+    total_equity_cents INTEGER NOT NULL CHECK (typeof(total_equity_cents) = 'integer'),
+    through_entry_number INTEGER NOT NULL CHECK (typeof(through_entry_number) = 'integer' AND through_entry_number >= 0),
+    CHECK (total_assets_cents = total_liabilities_cents + total_equity_cents)
+);
+
+CREATE INDEX period_close_snapshot_period ON period_close_snapshot (period_id, closed_at);
+
+CREATE TRIGGER period_close_snapshot_no_update
+BEFORE UPDATE ON period_close_snapshot
+BEGIN SELECT RAISE(ABORT, 'A close snapshot is never changed; a new close saves a new one'); END;
+CREATE TRIGGER period_close_snapshot_no_delete
+BEFORE DELETE ON period_close_snapshot
+BEGIN SELECT RAISE(ABORT, 'A close snapshot is never deleted'); END;
+
+-- Area 13 (section 6): the period balance summary. Derived, written only by ledger.py when it posts (never by a
+-- trigger, H4), so it is on area 18's derived exempt list and has no audit triggers. Nullable keys are made unique
+-- with COALESCE(key, 0). dimension_set_id has no foreign key here: area 10 adds dimension_set and its link.
+CREATE TABLE ledger_period_balance (
+    period_id INTEGER NOT NULL REFERENCES fiscal_period(period_id),
+    account_id INTEGER NOT NULL REFERENCES account(account_id),
+    entity_id INTEGER REFERENCES company_entity(entity_id),
+    project_id INTEGER REFERENCES project(project_id),
+    cost_code_id INTEGER REFERENCES cost_code(cost_code_id),
+    dimension_set_id INTEGER,
+    debit_cents INTEGER NOT NULL DEFAULT 0 CHECK (typeof(debit_cents) = 'integer' AND debit_cents >= 0),
+    credit_cents INTEGER NOT NULL DEFAULT 0 CHECK (typeof(credit_cents) = 'integer' AND credit_cents >= 0),
+    line_count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(line_count) = 'integer' AND line_count >= 0)
+);
+
+CREATE UNIQUE INDEX ledger_period_balance_key ON ledger_period_balance
+    (period_id, account_id, COALESCE(entity_id, 0), COALESCE(project_id, 0), COALESCE(cost_code_id, 0),
+     COALESCE(dimension_set_id, 0));
+CREATE INDEX idx_journal_entry_period_posted ON journal_entry (period_id, is_posted);
+
+-- Area 13: foreign-key indexes (the schema test refuses an unindexed foreign key).
+CREATE INDEX idx_period_lock_period_id ON period_lock (period_id);
+CREATE INDEX idx_period_lock_area_code ON period_lock (area_code);
+CREATE INDEX idx_period_lock_account_id ON period_lock (account_id);
+CREATE INDEX idx_period_close_check_step_code ON period_close_check (step_code);
+CREATE INDEX idx_close_task_template_check_code ON close_task_template (check_code);
+CREATE INDEX idx_close_task_template_step_code ON close_task_template (step_code);
+CREATE INDEX idx_close_task_template_owner_role_code ON close_task_template (owner_role_code);
+CREATE INDEX idx_close_task_template_dependency_depends_on ON close_task_template_dependency (depends_on_task_id);
+CREATE INDEX idx_close_task_template_task_id ON close_task (template_task_id);
+CREATE INDEX idx_close_task_check_code ON close_task (check_code);
+CREATE INDEX idx_close_task_step_code ON close_task (step_code);
+CREATE INDEX idx_close_task_owner_role_code ON close_task (owner_role_code);
+CREATE INDEX idx_close_task_area_code ON close_task (area_code);
+CREATE INDEX idx_ledger_period_balance_account_id ON ledger_period_balance (account_id);
+CREATE INDEX idx_ledger_period_balance_entity_id ON ledger_period_balance (entity_id);
+CREATE INDEX idx_ledger_period_balance_project_id ON ledger_period_balance (project_id);
+CREATE INDEX idx_ledger_period_balance_cost_code_id ON ledger_period_balance (cost_code_id);
 
 -- Custom fields: one typed value per field and record; the column used matches the field's type.
 CREATE TABLE custom_field_def (
@@ -4507,69 +4810,663 @@ BEGIN
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
-CREATE TRIGGER audit_fiscal_period_lock_insert
-AFTER INSERT ON fiscal_period_lock
+CREATE TRIGGER audit_period_lock_insert
+AFTER INSERT ON period_lock
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
                            software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'fiscal_period_lock', NEW.lock_id,
+    SELECT ctx.user_id, 'period_lock', NEW.lock_id,
         'Insert',
         NULL,
         json_object(
             'lock_id', NEW.lock_id,
             'period_id', NEW.period_id,
-            'area', NEW.area,
-            'is_locked', NEW.is_locked,
+            'kind', NEW.kind,
+            'area_code', NEW.area_code,
+            'account_id', NEW.account_id,
             'locked_by', NEW.locked_by,
             'locked_at', NEW.locked_at,
-            'reason', NEW.reason),
+            'lock_reason', NEW.lock_reason,
+            'unlocked_by', NEW.unlocked_by,
+            'unlocked_at', NEW.unlocked_at,
+            'unlock_reason', NEW.unlock_reason,
+            'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
-CREATE TRIGGER audit_fiscal_period_lock_update
-AFTER UPDATE ON fiscal_period_lock
+CREATE TRIGGER audit_period_lock_update
+AFTER UPDATE ON period_lock
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
                            software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'fiscal_period_lock', NEW.lock_id,
+    SELECT ctx.user_id, 'period_lock', NEW.lock_id,
         'Update',
         json_object(
             'lock_id', OLD.lock_id,
             'period_id', OLD.period_id,
-            'area', OLD.area,
-            'is_locked', OLD.is_locked,
+            'kind', OLD.kind,
+            'area_code', OLD.area_code,
+            'account_id', OLD.account_id,
             'locked_by', OLD.locked_by,
             'locked_at', OLD.locked_at,
-            'reason', OLD.reason),
+            'lock_reason', OLD.lock_reason,
+            'unlocked_by', OLD.unlocked_by,
+            'unlocked_at', OLD.unlocked_at,
+            'unlock_reason', OLD.unlock_reason,
+            'row_version', OLD.row_version),
         json_object(
             'lock_id', NEW.lock_id,
             'period_id', NEW.period_id,
-            'area', NEW.area,
-            'is_locked', NEW.is_locked,
+            'kind', NEW.kind,
+            'area_code', NEW.area_code,
+            'account_id', NEW.account_id,
             'locked_by', NEW.locked_by,
             'locked_at', NEW.locked_at,
-            'reason', NEW.reason),
+            'lock_reason', NEW.lock_reason,
+            'unlocked_by', NEW.unlocked_by,
+            'unlocked_at', NEW.unlocked_at,
+            'unlock_reason', NEW.unlock_reason,
+            'row_version', NEW.row_version),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
-CREATE TRIGGER audit_fiscal_period_lock_delete
-AFTER DELETE ON fiscal_period_lock
+CREATE TRIGGER audit_period_lock_delete
+AFTER DELETE ON period_lock
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
                            software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'fiscal_period_lock', OLD.lock_id,
+    SELECT ctx.user_id, 'period_lock', OLD.lock_id,
         'Delete',
         json_object(
             'lock_id', OLD.lock_id,
             'period_id', OLD.period_id,
-            'area', OLD.area,
-            'is_locked', OLD.is_locked,
+            'kind', OLD.kind,
+            'area_code', OLD.area_code,
+            'account_id', OLD.account_id,
             'locked_by', OLD.locked_by,
             'locked_at', OLD.locked_at,
-            'reason', OLD.reason),
+            'lock_reason', OLD.lock_reason,
+            'unlocked_by', OLD.unlocked_by,
+            'unlocked_at', OLD.unlocked_at,
+            'unlock_reason', OLD.unlock_reason,
+            'row_version', OLD.row_version),
         NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_lock_area_insert
+AFTER INSERT ON lock_area
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'lock_area', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'area_code', NEW.area_code,
+            'label', NEW.label,
+            'sort_order', NEW.sort_order),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_lock_area_update
+AFTER UPDATE ON lock_area
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'lock_area', NEW.rowid,
+        'Update',
+        json_object(
+            'area_code', OLD.area_code,
+            'label', OLD.label,
+            'sort_order', OLD.sort_order),
+        json_object(
+            'area_code', NEW.area_code,
+            'label', NEW.label,
+            'sort_order', NEW.sort_order),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_lock_area_delete
+AFTER DELETE ON lock_area
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'lock_area', OLD.rowid,
+        'Delete',
+        json_object(
+            'area_code', OLD.area_code,
+            'label', OLD.label,
+            'sort_order', OLD.sort_order),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_step_insert
+AFTER INSERT ON close_step
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_step', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'step_code', NEW.step_code,
+            'name', NEW.name,
+            'sort_order', NEW.sort_order,
+            'is_system', NEW.is_system,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_step_update
+AFTER UPDATE ON close_step
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_step', NEW.rowid,
+        'Update',
+        json_object(
+            'step_code', OLD.step_code,
+            'name', OLD.name,
+            'sort_order', OLD.sort_order,
+            'is_system', OLD.is_system,
+            'row_version', OLD.row_version),
+        json_object(
+            'step_code', NEW.step_code,
+            'name', NEW.name,
+            'sort_order', NEW.sort_order,
+            'is_system', NEW.is_system,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_step_delete
+AFTER DELETE ON close_step
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_step', OLD.rowid,
+        'Delete',
+        json_object(
+            'step_code', OLD.step_code,
+            'name', OLD.name,
+            'sort_order', OLD.sort_order,
+            'is_system', OLD.is_system,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_period_close_check_insert
+AFTER INSERT ON period_close_check
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'period_close_check', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'check_code', NEW.check_code,
+            'mode', NEW.mode,
+            'step_code', NEW.step_code,
+            'name', NEW.name,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_period_close_check_update
+AFTER UPDATE ON period_close_check
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'period_close_check', NEW.rowid,
+        'Update',
+        json_object(
+            'check_code', OLD.check_code,
+            'mode', OLD.mode,
+            'step_code', OLD.step_code,
+            'name', OLD.name,
+            'row_version', OLD.row_version),
+        json_object(
+            'check_code', NEW.check_code,
+            'mode', NEW.mode,
+            'step_code', NEW.step_code,
+            'name', NEW.name,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_period_close_check_delete
+AFTER DELETE ON period_close_check
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'period_close_check', OLD.rowid,
+        'Delete',
+        json_object(
+            'check_code', OLD.check_code,
+            'mode', OLD.mode,
+            'step_code', OLD.step_code,
+            'name', OLD.name,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_template_insert
+AFTER INSERT ON close_task_template
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_template', NEW.template_task_id,
+        'Insert',
+        NULL,
+        json_object(
+            'template_task_id', NEW.template_task_id,
+            'kind', NEW.kind,
+            'check_code', NEW.check_code,
+            'name', NEW.name,
+            'step_code', NEW.step_code,
+            'owner_user_id', NEW.owner_user_id,
+            'owner_role_code', NEW.owner_role_code,
+            'due_type', NEW.due_type,
+            'due_n', NEW.due_n,
+            'how_to', NEW.how_to,
+            'needs_attachment', NEW.needs_attachment,
+            'is_active', NEW.is_active,
+            'sort_order', NEW.sort_order,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_template_update
+AFTER UPDATE ON close_task_template
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_template', NEW.template_task_id,
+        'Update',
+        json_object(
+            'template_task_id', OLD.template_task_id,
+            'kind', OLD.kind,
+            'check_code', OLD.check_code,
+            'name', OLD.name,
+            'step_code', OLD.step_code,
+            'owner_user_id', OLD.owner_user_id,
+            'owner_role_code', OLD.owner_role_code,
+            'due_type', OLD.due_type,
+            'due_n', OLD.due_n,
+            'how_to', OLD.how_to,
+            'needs_attachment', OLD.needs_attachment,
+            'is_active', OLD.is_active,
+            'sort_order', OLD.sort_order,
+            'row_version', OLD.row_version),
+        json_object(
+            'template_task_id', NEW.template_task_id,
+            'kind', NEW.kind,
+            'check_code', NEW.check_code,
+            'name', NEW.name,
+            'step_code', NEW.step_code,
+            'owner_user_id', NEW.owner_user_id,
+            'owner_role_code', NEW.owner_role_code,
+            'due_type', NEW.due_type,
+            'due_n', NEW.due_n,
+            'how_to', NEW.how_to,
+            'needs_attachment', NEW.needs_attachment,
+            'is_active', NEW.is_active,
+            'sort_order', NEW.sort_order,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_template_delete
+AFTER DELETE ON close_task_template
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_template', OLD.template_task_id,
+        'Delete',
+        json_object(
+            'template_task_id', OLD.template_task_id,
+            'kind', OLD.kind,
+            'check_code', OLD.check_code,
+            'name', OLD.name,
+            'step_code', OLD.step_code,
+            'owner_user_id', OLD.owner_user_id,
+            'owner_role_code', OLD.owner_role_code,
+            'due_type', OLD.due_type,
+            'due_n', OLD.due_n,
+            'how_to', OLD.how_to,
+            'needs_attachment', OLD.needs_attachment,
+            'is_active', OLD.is_active,
+            'sort_order', OLD.sort_order,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_template_dependency_insert
+AFTER INSERT ON close_task_template_dependency
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_template_dependency', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'task_id', NEW.task_id,
+            'depends_on_task_id', NEW.depends_on_task_id,
+            'is_builtin', NEW.is_builtin),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_template_dependency_update
+AFTER UPDATE ON close_task_template_dependency
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_template_dependency', NEW.rowid,
+        'Update',
+        json_object(
+            'task_id', OLD.task_id,
+            'depends_on_task_id', OLD.depends_on_task_id,
+            'is_builtin', OLD.is_builtin),
+        json_object(
+            'task_id', NEW.task_id,
+            'depends_on_task_id', NEW.depends_on_task_id,
+            'is_builtin', NEW.is_builtin),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_template_dependency_delete
+AFTER DELETE ON close_task_template_dependency
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_template_dependency', OLD.rowid,
+        'Delete',
+        json_object(
+            'task_id', OLD.task_id,
+            'depends_on_task_id', OLD.depends_on_task_id,
+            'is_builtin', OLD.is_builtin),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_insert
+AFTER INSERT ON close_task
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task', NEW.task_id,
+        'Insert',
+        NULL,
+        json_object(
+            'task_id', NEW.task_id,
+            'period_id', NEW.period_id,
+            'template_task_id', NEW.template_task_id,
+            'kind', NEW.kind,
+            'check_code', NEW.check_code,
+            'name', NEW.name,
+            'step_code', NEW.step_code,
+            'owner_user_id', NEW.owner_user_id,
+            'owner_role_code', NEW.owner_role_code,
+            'due_type', NEW.due_type,
+            'due_n', NEW.due_n,
+            'how_to', NEW.how_to,
+            'needs_attachment', NEW.needs_attachment,
+            'sort_order', NEW.sort_order,
+            'area_code', NEW.area_code,
+            'status', NEW.status,
+            'done_by', NEW.done_by,
+            'done_at', NEW.done_at,
+            'done_note', NEW.done_note,
+            'skip_reason', NEW.skip_reason,
+            'skipped_by', NEW.skipped_by,
+            'skipped_at', NEW.skipped_at,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_update
+AFTER UPDATE ON close_task
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task', NEW.task_id,
+        'Update',
+        json_object(
+            'task_id', OLD.task_id,
+            'period_id', OLD.period_id,
+            'template_task_id', OLD.template_task_id,
+            'kind', OLD.kind,
+            'check_code', OLD.check_code,
+            'name', OLD.name,
+            'step_code', OLD.step_code,
+            'owner_user_id', OLD.owner_user_id,
+            'owner_role_code', OLD.owner_role_code,
+            'due_type', OLD.due_type,
+            'due_n', OLD.due_n,
+            'how_to', OLD.how_to,
+            'needs_attachment', OLD.needs_attachment,
+            'sort_order', OLD.sort_order,
+            'area_code', OLD.area_code,
+            'status', OLD.status,
+            'done_by', OLD.done_by,
+            'done_at', OLD.done_at,
+            'done_note', OLD.done_note,
+            'skip_reason', OLD.skip_reason,
+            'skipped_by', OLD.skipped_by,
+            'skipped_at', OLD.skipped_at,
+            'row_version', OLD.row_version),
+        json_object(
+            'task_id', NEW.task_id,
+            'period_id', NEW.period_id,
+            'template_task_id', NEW.template_task_id,
+            'kind', NEW.kind,
+            'check_code', NEW.check_code,
+            'name', NEW.name,
+            'step_code', NEW.step_code,
+            'owner_user_id', NEW.owner_user_id,
+            'owner_role_code', NEW.owner_role_code,
+            'due_type', NEW.due_type,
+            'due_n', NEW.due_n,
+            'how_to', NEW.how_to,
+            'needs_attachment', NEW.needs_attachment,
+            'sort_order', NEW.sort_order,
+            'area_code', NEW.area_code,
+            'status', NEW.status,
+            'done_by', NEW.done_by,
+            'done_at', NEW.done_at,
+            'done_note', NEW.done_note,
+            'skip_reason', NEW.skip_reason,
+            'skipped_by', NEW.skipped_by,
+            'skipped_at', NEW.skipped_at,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_delete
+AFTER DELETE ON close_task
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task', OLD.task_id,
+        'Delete',
+        json_object(
+            'task_id', OLD.task_id,
+            'period_id', OLD.period_id,
+            'template_task_id', OLD.template_task_id,
+            'kind', OLD.kind,
+            'check_code', OLD.check_code,
+            'name', OLD.name,
+            'step_code', OLD.step_code,
+            'owner_user_id', OLD.owner_user_id,
+            'owner_role_code', OLD.owner_role_code,
+            'due_type', OLD.due_type,
+            'due_n', OLD.due_n,
+            'how_to', OLD.how_to,
+            'needs_attachment', OLD.needs_attachment,
+            'sort_order', OLD.sort_order,
+            'area_code', OLD.area_code,
+            'status', OLD.status,
+            'done_by', OLD.done_by,
+            'done_at', OLD.done_at,
+            'done_note', OLD.done_note,
+            'skip_reason', OLD.skip_reason,
+            'skipped_by', OLD.skipped_by,
+            'skipped_at', OLD.skipped_at,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_dependency_insert
+AFTER INSERT ON close_task_dependency
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_dependency', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'task_id', NEW.task_id,
+            'depends_on_task_id', NEW.depends_on_task_id,
+            'is_builtin', NEW.is_builtin),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_dependency_update
+AFTER UPDATE ON close_task_dependency
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_dependency', NEW.rowid,
+        'Update',
+        json_object(
+            'task_id', OLD.task_id,
+            'depends_on_task_id', OLD.depends_on_task_id,
+            'is_builtin', OLD.is_builtin),
+        json_object(
+            'task_id', NEW.task_id,
+            'depends_on_task_id', NEW.depends_on_task_id,
+            'is_builtin', NEW.is_builtin),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_close_task_dependency_delete
+AFTER DELETE ON close_task_dependency
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'close_task_dependency', OLD.rowid,
+        'Delete',
+        json_object(
+            'task_id', OLD.task_id,
+            'depends_on_task_id', OLD.depends_on_task_id,
+            'is_builtin', OLD.is_builtin),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_company_holiday_insert
+AFTER INSERT ON company_holiday
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'company_holiday', NEW.rowid,
+        'Insert',
+        NULL,
+        json_object(
+            'holiday_date', NEW.holiday_date,
+            'name', NEW.name,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_company_holiday_update
+AFTER UPDATE ON company_holiday
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'company_holiday', NEW.rowid,
+        'Update',
+        json_object(
+            'holiday_date', OLD.holiday_date,
+            'name', OLD.name,
+            'row_version', OLD.row_version),
+        json_object(
+            'holiday_date', NEW.holiday_date,
+            'name', NEW.name,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_company_holiday_delete
+AFTER DELETE ON company_holiday
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'company_holiday', OLD.rowid,
+        'Delete',
+        json_object(
+            'holiday_date', OLD.holiday_date,
+            'name', OLD.name,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_period_close_snapshot_insert
+AFTER INSERT ON period_close_snapshot
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'period_close_snapshot', NEW.snapshot_id,
+        'Insert',
+        NULL,
+        json_object(
+            'snapshot_id', NEW.snapshot_id,
+            'period_id', NEW.period_id,
+            'close_event_id', NEW.close_event_id,
+            'closed_at', NEW.closed_at,
+            'closed_by', NEW.closed_by,
+            'as_of_date', NEW.as_of_date,
+            'basis', NEW.basis,
+            'ending_cash_cents', NEW.ending_cash_cents,
+            'net_income_cents', NEW.net_income_cents,
+            'total_assets_cents', NEW.total_assets_cents,
+            'total_liabilities_cents', NEW.total_liabilities_cents,
+            'total_equity_cents', NEW.total_equity_cents,
+            'through_entry_number', NEW.through_entry_number),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -5160,136 +6057,6 @@ BEGIN
             'released_at', NEW.released_at,
             'released_by', NEW.released_by,
             'release_reason', NEW.release_reason),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_close_task_insert
-AFTER INSERT ON close_task
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'close_task', NEW.task_id,
-        'Insert',
-        NULL,
-        json_object(
-            'task_id', NEW.task_id,
-            'period_id', NEW.period_id,
-            'title', NEW.title,
-            'area', NEW.area,
-            'assignee_user_id', NEW.assignee_user_id,
-            'due_date', NEW.due_date,
-            'status', NEW.status,
-            'is_blocking', NEW.is_blocking,
-            'completed_by', NEW.completed_by,
-            'completed_at', NEW.completed_at,
-            'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_close_task_update
-AFTER UPDATE ON close_task
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'close_task', NEW.task_id,
-        'Update',
-        json_object(
-            'task_id', OLD.task_id,
-            'period_id', OLD.period_id,
-            'title', OLD.title,
-            'area', OLD.area,
-            'assignee_user_id', OLD.assignee_user_id,
-            'due_date', OLD.due_date,
-            'status', OLD.status,
-            'is_blocking', OLD.is_blocking,
-            'completed_by', OLD.completed_by,
-            'completed_at', OLD.completed_at,
-            'sort_order', OLD.sort_order),
-        json_object(
-            'task_id', NEW.task_id,
-            'period_id', NEW.period_id,
-            'title', NEW.title,
-            'area', NEW.area,
-            'assignee_user_id', NEW.assignee_user_id,
-            'due_date', NEW.due_date,
-            'status', NEW.status,
-            'is_blocking', NEW.is_blocking,
-            'completed_by', NEW.completed_by,
-            'completed_at', NEW.completed_at,
-            'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_close_task_delete
-AFTER DELETE ON close_task
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'close_task', OLD.task_id,
-        'Delete',
-        json_object(
-            'task_id', OLD.task_id,
-            'period_id', OLD.period_id,
-            'title', OLD.title,
-            'area', OLD.area,
-            'assignee_user_id', OLD.assignee_user_id,
-            'due_date', OLD.due_date,
-            'status', OLD.status,
-            'is_blocking', OLD.is_blocking,
-            'completed_by', OLD.completed_by,
-            'completed_at', OLD.completed_at,
-            'sort_order', OLD.sort_order),
-        NULL,
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_close_task_dependency_insert
-AFTER INSERT ON close_task_dependency
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'close_task_dependency', NEW.rowid,
-        'Insert',
-        NULL,
-        json_object(
-            'task_id', NEW.task_id,
-            'depends_on_task_id', NEW.depends_on_task_id),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_close_task_dependency_update
-AFTER UPDATE ON close_task_dependency
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'close_task_dependency', NEW.rowid,
-        'Update',
-        json_object(
-            'task_id', OLD.task_id,
-            'depends_on_task_id', OLD.depends_on_task_id),
-        json_object(
-            'task_id', NEW.task_id,
-            'depends_on_task_id', NEW.depends_on_task_id),
-        ctx.software_version_tag, ctx.terminal_id
-    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
-END;
-
-CREATE TRIGGER audit_close_task_dependency_delete
-AFTER DELETE ON close_task_dependency
-BEGIN
-    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
-    SELECT ctx.user_id, 'close_task_dependency', OLD.rowid,
-        'Delete',
-        json_object(
-            'task_id', OLD.task_id,
-            'depends_on_task_id', OLD.depends_on_task_id),
-        NULL,
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;

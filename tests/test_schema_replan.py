@@ -433,15 +433,10 @@ def test_a_bill_moves_into_and_out_of_a_pay_run(conn):
     assert rejects(conn, "UPDATE invoice SET status = 'In pay run' WHERE invoice_id = ?", (draft,))
 
 
-def test_fiscal_period_lock(conn):
-    period_id = ensure_period(conn, "2026-03-15")
-    insert(conn, "fiscal_period_lock", period_id=period_id, area="Sales", locked_by=1,
-           locked_at="2026-04-01T09:00:00+00:00", reason="March sales reviewed")
-    assert rejects(conn, *insert_sql("fiscal_period_lock", period_id=period_id, area="Sales"))
-    assert rejects(conn, *insert_sql("fiscal_period_lock", period_id=period_id, area="Everything"))
-    assert rejects(conn, *insert_sql("fiscal_period_lock", period_id=9999, area="Banking"))
-    for area in ("Purchases", "Banking", "Payroll", "Inventory", "Journal"):
-        assert not rejects(conn, *insert_sql("fiscal_period_lock", period_id=period_id, area=area))
+def test_period_lock_replaces_fiscal_period_lock(conn):
+    # Area 13 section 1.3: the old six-area table is gone; tests/test_schema_area13.py covers period_lock.
+    assert table_sql(conn, "fiscal_period_lock") is None
+    assert table_sql(conn, "period_lock") is not None
 
 
 def test_audit_log_has_a_reason(conn, master):
@@ -649,15 +644,17 @@ def test_statement_lines_of_a_completed_reconciliation_are_locked(conn, bank):
 
 
 def test_close_tasks_and_dependencies(conn):
+    # Area 13 section 2.4: the period checklist is rebuilt; its full tests are in tests/test_schema_area13.py.
     period_id = ensure_period(conn, "2026-03-15")
-    first = insert(conn, "close_task", period_id=period_id, title="Reconcile bank", area="Banking")
-    second = insert(conn, "close_task", period_id=period_id, title="Review AP", area="Purchases")
-    row = conn.execute("SELECT status, is_blocking FROM close_task WHERE task_id = ?", (first,)).fetchone()
-    assert tuple(row) == ("Open", 0)
+    first = insert(conn, "close_task", period_id=period_id, kind="Custom", name="Reconcile bank",
+                   step_code="reconciliations")
+    second = insert(conn, "close_task", period_id=period_id, kind="Custom", name="Review AP", step_code="review")
+    assert conn.execute("SELECT status FROM close_task WHERE task_id = ?", (first,)).fetchone()[0] == "Open"
     insert(conn, "close_task_dependency", task_id=second, depends_on_task_id=first)
     assert rejects(conn, *insert_sql("close_task_dependency", task_id=first, depends_on_task_id=first))
     assert rejects(conn, *insert_sql("close_task_dependency", task_id=second, depends_on_task_id=first))
-    assert rejects(conn, *insert_sql("close_task", period_id=period_id, title="x", status="Late"))
+    assert rejects(conn, *insert_sql("close_task", period_id=period_id, kind="Custom", name="x",
+                                     step_code="close", status="Late"))
 
 
 def test_payment_terms(conn):
@@ -730,7 +727,7 @@ def test_list_preferences_saved_views_and_dismissals(conn):
 
 ALL = ("insert", "update", "delete")
 AUDITED_TABLES_REPLAN = {
-    "contact": ALL, "contact_site": ALL, "company_entity": ALL, "fiscal_period_lock": ALL, "cost_code": ALL,
+    "contact": ALL, "contact_site": ALL, "company_entity": ALL, "period_lock": ALL, "cost_code": ALL,
     "service_type": ALL, "service_stage": ALL, "stage_trigger": ALL, "stage_trigger_run": ("insert",),
     "pay_run": ALL, "pay_run_line": ALL, "bank_statement_line": ALL, "bank_statement_match": ("insert", "update"),
     "close_task": ALL, "close_task_dependency": ALL, "payment_term": ALL, "custom_field_def": ALL,
