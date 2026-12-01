@@ -466,6 +466,16 @@ def test_reconciling_posted_lines(conn):
     assert rejects(conn, "UPDATE bank_line_clearing SET state = 'Cleared' WHERE journal_line_id = ?", (line_id,))
     assert rejects(conn, "UPDATE bank_reconciliation SET statement_balance_cents = 5 WHERE recon_id = ?", (recon,))
     assert rejects(conn, "DELETE FROM bank_reconciliation WHERE recon_id = ?", (recon,))
+    # no other line gets into the finished reconciliation, neither as a new clearing row nor by moving one
+    other_line = conn.execute("SELECT line_id FROM journal_line WHERE entry_id = ? AND line_id != ?",
+                              (entry_id, line_id)).fetchone()[0]
+    assert rejects(conn, "INSERT INTO bank_line_clearing (journal_line_id, state, cleared_date, cleared_via, recon_id, "
+                         "changed_by, changed_at) VALUES (?, 'Reconciled', '2026-03-31', 'Tick', ?, 1, "
+                         "'2026-03-31T09:00:00+00:00')", (other_line, recon))
+    conn.execute("INSERT INTO bank_line_clearing (journal_line_id, state, cleared_date, cleared_via, changed_by, "
+                 "changed_at) VALUES (?, 'Cleared', '2026-03-31', 'Tick', 1, '2026-03-31T09:00:00+00:00')", (other_line,))
+    assert rejects(conn, "UPDATE bank_line_clearing SET state = 'Reconciled', recon_id = ? WHERE journal_line_id = ?",
+                   (recon, other_line))
 
 
 def make_dimension(conn):

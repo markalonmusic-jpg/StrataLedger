@@ -285,7 +285,7 @@ Amendment 2026-11-21 (banking audit): Store bank clearing state and Date cleared
 
 **`bank_reconciliation_event`** (append-only history; feeds History, the report and "changes since"):
 `event_id`, `recon_id`, `event` CHECK IN ('Started', 'Finished', 'Changed', 'Reopened', 'Undone', 'Adjustment
-posted'), `difference_cents`, `reason` (required for Changed by unmatch, Reopened, Undone), `user_id`, `acted_at`,
+posted'), `difference_cents`, `reason` (required for Changed, Reopened, Undone; section 12, owner 13:50), `user_id`, `acted_at`,
 `period_status_history_id` (for Reopened by a period reopen). Triggers refuse UPDATE and DELETE (insert-only
 integrity backstop, as `period_status_history`).
 
@@ -773,7 +773,7 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   Example: a $42.18 Home Depot card line matches "Home Depot -> 5100 Job materials" and posts by rule; a $612.00 line on
   the same account waits for a person.
 - **Database guards (Q-X4: guard triggers only):** `journal_entry_post_rule_control_off`, `journal_entry_post_rule_account_off`
-  and `journal_entry_post_rule_over_limit` refuse the post of an `origin = 'Rule'` entry when the control is off, the
+  and `journal_entry_post_rule_over_limit` **(amended 13:50 below: per entry, and an inactive account is refused)** refuse the post of an `origin = 'Rule'` entry when the control is off, the
   account's switch is off (or the entry touches no bank or card account), or a bank or card line is over the account's limit.
 - **Statement files.** A CSV, OFX or QFX statement dropped anywhere goes to the bank statement import, not the Capture inbox,
   with no AI call; PDF statements are deferred (when added, accepted only if the beginning balance plus the lines equals the
@@ -791,8 +791,19 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   refuses a second import of the same statement file for the same account: unique index
   `import_batch_statement_file_unique` on `(bank_account_id, file_sha256)` for 'Bank statement' batches. Example:
   march_checking.csv dropped Monday and again Tuesday: the second import is refused; the same file for another account
-  is allowed. (4) Deposit numbers start at 1000.
+  is allowed. (4) The first deposit number is DEP-1001, like vouchers (owner 13:50).
 - **Amended 2026-12-01 (owner 09:05):** Undo import sets the batch to Voided. The row stays as history and
   `import_batch_statement_file_unique` ignores Voided batches, so the same file can be imported again for that account.
   Example: march_checking.csv is imported, undone, then dropped again: accepted. A Voided batch cannot be made active
   again while another import of the same file for that account is active.
+- **Amended 2026-12-01 (owner 13:50, after the fresh verify):**
+  - **Finished reconciliation:** no clearing row joins a Finished reconciliation, by insert
+    (`bank_line_clearing_finished_lock_insert`) or by update (`bank_line_clearing_finished_lock` checks the new row too).
+    Once set, `finished_at` and `finished_by` are never cleared; finishing again writes new values. The id never changes.
+  - **Rules limit, per entry:** the entry's lines on each bank or card account are added up, and each total is compared
+    with that account's own limit. Example: two $300.00 lines on one card in one entry total $600.00, over a $500.00
+    limit, so the entry waits for a person; $250.00 + $250.00 posts.
+  - **Inactive account:** a 'Rule' post to a bank or card account with `is_active = 0` is refused
+    (`journal_entry_post_rule_account_inactive`).
+  - **Event reasons:** a Changed, Reopened or Undone event needs a non-blank reason; a history link does not replace it.
+  - **Audit:** `import_batch` has audit triggers, so setting Voided is logged.

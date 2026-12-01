@@ -131,7 +131,7 @@ Token handling when the bridge is built:
 - Reconciliation is QBO-style: pick the account and statement ending balance and date, tick cleared items, and
   finish when `Difference = $0.00`. A match can be opened and edited in place (change the matched items,
   unmatch) without leaving the screen.
-- BUILT today: `bank_reconciliation` and `journal_line.recon_id`, with a completed reconciliation locked;
+- BUILT today: `bank_reconciliation` and `bank_line_clearing` (it replaces `journal_line.recon_id`), with a finished reconciliation locked;
   B10 allows undoing only the latest. The 2026-11-14 payments message adds `date_cleared` and reopen-with-reason
   for Phase 4 (docs/next_step.md).
 

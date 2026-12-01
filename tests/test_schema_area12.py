@@ -243,6 +243,128 @@ def test_clearing_rows_of_a_finished_reconciliation_change_only_by_unmatch(conn)
     assert not rejects(conn, "UPDATE bank_line_clearing SET state = 'Cleared' WHERE journal_line_id = ?", (other_line,))
 
 
+def refusal(conn, sql, params=()):
+    """The message the statement is refused with, or None when it is accepted."""
+    try:
+        conn.execute(sql, params)
+    except sqlite3.IntegrityError as error:
+        return str(error)
+    return None
+
+
+@pytest.mark.parametrize("state", ["Reconciled", "Cleared"])  # the table's CHECK lets a Cleared row name one too
+def test_a_new_clearing_row_never_joins_a_finished_reconciliation(conn, state):
+    bank_id, account = bank(conn)
+    first, second = posted_line(conn, account)[1], posted_line(conn, account)[1]
+    recon_id = recon(conn, bank_id)
+    assert not rejects(conn, *clearing(first, state=state, recon_id=recon_id))  # allowed while In progress
+    finish(conn, recon_id)
+    row = clearing(second, state=state, recon_id=recon_id)
+    assert refusal(conn, *row) == "Lines cannot be added to a finished bank reconciliation"
+    conn.execute("UPDATE bank_reconciliation SET state = 'Reopened' WHERE recon_id = ?", (recon_id,))
+    assert refusal(conn, *row) is None  # allowed once it has left Finished
+
+
+def test_a_new_clearing_row_outside_a_finished_reconciliation_is_allowed(conn):
+    bank_id, account = bank(conn)
+    other_bank, other_account = bank(conn, "1050")
+    finish(conn, recon(conn, bank_id))
+    open_recon = recon(conn, other_bank)
+    assert not rejects(conn, *clearing(posted_line(conn, account)[1]))
+    assert not rejects(conn, *clearing(posted_line(conn, account)[1], state="Not cleared", cleared_date=None))
+    assert not rejects(conn, *clearing(posted_line(conn, other_account)[1], state="Reconciled", recon_id=open_recon))
+
+
+@pytest.mark.parametrize("start", ["Not cleared", "Cleared", "Reconciled elsewhere"])
+@pytest.mark.parametrize("state", ["Reconciled", "Cleared"])
+def test_a_clearing_row_never_moves_into_a_finished_reconciliation(conn, start, state):
+    bank_id, account = bank(conn)
+    other_bank, _ = bank(conn, "1050")
+    _, line_id = posted_line(conn, account)
+    finished = recon(conn, bank_id)
+    finish(conn, finished)
+    values = {"Not cleared": dict(state="Not cleared", cleared_date=None), "Cleared": {},
+              "Reconciled elsewhere": dict(state="Reconciled", recon_id=recon(conn, other_bank))}[start]
+    conn.execute(*clearing(line_id, **values))
+    move = ("UPDATE bank_line_clearing SET state = ?, cleared_date = '2026-03-31', recon_id = ? "
+            "WHERE journal_line_id = ?", (state, finished, line_id))
+    assert refusal(conn, *move) == "Lines of a finished bank reconciliation cannot change"
+    conn.execute("UPDATE bank_reconciliation SET state = 'Changed after finish' WHERE recon_id = ?", (finished,))
+    assert refusal(conn, *move) is None
+
+
+@pytest.mark.parametrize("state, elsewhere", [("Cleared", False), ("Cleared", True), ("Reconciled", True),
+                                              ("Not cleared", True)])
+def test_a_clearing_row_leaves_a_finished_reconciliation_only_by_unmatch(conn, state, elsewhere):
+    bank_id, account = bank(conn)
+    _, line_id = posted_line(conn, account)
+    finished, target = recon(conn, bank_id), recon(conn, bank(conn, "1050")[0])
+    conn.execute(*clearing(line_id, state="Reconciled", recon_id=finished))
+    finish(conn, finished)
+    cleared_date = None if state == "Not cleared" else "2026-03-31"
+    move = ("UPDATE bank_line_clearing SET state = ?, cleared_date = ?, recon_id = ? WHERE journal_line_id = ?",
+            (state, cleared_date, target if elsewhere else None, line_id))
+    assert refusal(conn, *move) == "Lines of a finished bank reconciliation cannot change"
+    assert not rejects(conn, "UPDATE bank_line_clearing SET state = 'Not cleared', cleared_date = NULL, "
+                             "recon_id = NULL WHERE journal_line_id = ?", (line_id,))  # the unmatch
+
+
+@pytest.mark.parametrize("state", ["Finished", "Changed after finish", "Reopened", "Undone"])
+def test_a_finish_record_is_never_cleared(conn, state):
+    bank_id, _ = bank(conn)
+    recon_id = recon(conn, bank_id)
+    finish(conn, recon_id)
+    conn.execute("UPDATE bank_reconciliation SET state = ? WHERE recon_id = ?", (state, recon_id))
+    for change in ("finished_at = NULL, finished_by = NULL", "finished_at = NULL", "finished_by = NULL",
+                   "finished_at = ''", "finished_at = '  '",
+                   "state = 'In progress', finished_at = NULL, finished_by = NULL",
+                   "state = 'Reopened', finished_at = NULL, finished_by = NULL"):
+        message = refusal(conn, f"UPDATE bank_reconciliation SET {change} WHERE recon_id = ?", (recon_id,))
+        assert message == "A finished bank reconciliation cannot be changed", change
+    # so the balance stays frozen and the delete guard still holds
+    assert rejects(conn, "UPDATE bank_reconciliation SET statement_balance_cents = 9 WHERE recon_id = ?", (recon_id,))
+    assert rejects(conn, "DELETE FROM bank_reconciliation WHERE recon_id = ?", (recon_id,))
+    assert conn.execute("SELECT finished_by, finished_at, statement_balance_cents FROM bank_reconciliation "
+                        "WHERE recon_id = ?", (recon_id,)).fetchone()[:] == (1, AT, 0)
+
+
+def test_a_finished_reconciliation_keeps_its_id(conn):
+    bank_id, account = bank(conn)
+    _, line_id = posted_line(conn, account)
+    recon_id = recon(conn, bank_id)
+    assert not rejects(conn, "UPDATE bank_reconciliation SET recon_id = 50 WHERE recon_id = ?", (recon_id,))
+    finish(conn, 50)
+    conn.execute("PRAGMA defer_foreign_keys = ON")  # renumber, add a row under the old id, renumber back
+    assert refusal(conn, "UPDATE bank_reconciliation SET recon_id = 99 WHERE recon_id = 50") == \
+        "A finished bank reconciliation cannot be changed"
+    assert rejects(conn, *clearing(line_id, state="Reconciled", recon_id=50))
+
+
+def test_a_reconciliation_can_be_finished_again(conn):
+    bank_id, _ = bank(conn)
+    recon_id = recon(conn, bank_id)
+    finish(conn, recon_id)
+    conn.execute("UPDATE bank_reconciliation SET state = 'Reopened' WHERE recon_id = ?", (recon_id,))
+    assert not rejects(conn, "UPDATE bank_reconciliation SET state = 'Finished', finished_by = 2, "
+                             "finished_at = '2026-04-02T09:00:00+00:00' WHERE recon_id = ?", (recon_id,))
+
+
+@pytest.mark.parametrize("event, needs_reason", [("Started", False), ("Finished", False), ("Adjustment posted", False),
+                                                 ("Changed", True), ("Reopened", True), ("Undone", True)])
+def test_a_changed_reopened_or_undone_event_needs_a_reason(conn, event, needs_reason):
+    bank_id, _ = bank(conn)
+    recon_id = recon(conn, bank_id)
+    history = insert(conn, "period_status_history", period_id=ensure_period(conn, "2026-03-15"), action="Reopen",
+                     user_id=1, acted_at=AT, reason="Late bill", via="Period close")
+    base = dict(recon_id=recon_id, event=event, user_id=1, acted_at=AT)
+    for link in (None, history):  # a history link does not replace the reason
+        row = dict(base, period_status_history_id=link)
+        assert rejects(conn, *insert_sql("bank_reconciliation_event", **row)) is needs_reason
+        assert rejects(conn, *insert_sql("bank_reconciliation_event", **row, reason=""))
+        assert rejects(conn, *insert_sql("bank_reconciliation_event", **row, reason="   "))
+        assert not rejects(conn, *insert_sql("bank_reconciliation_event", **row, reason="Wrong line matched"))
+
+
 # --- bank_rule --------------------------------------------------------------------------------------------------
 
 def test_bank_rules(conn):
@@ -473,6 +595,68 @@ def test_a_rule_post_over_the_account_limit_is_refused(conn):
     assert post_error(conn, over) is None  # a higher limit lets it through
 
 
+def rule_lines(conn, *lines, origin="Rule"):
+    """A draft entry crediting each (account, amount), or debiting it when negative, against one other account."""
+    period = ensure_period(conn, "2026-03-15")
+    other = make_account(conn, f"5200-{conn.execute('SELECT COUNT(*) FROM account').fetchone()[0]}")
+    entry = insert(conn, "journal_entry", entry_date="2026-03-15", period_id=period, created_by=1, origin=origin,
+                   lock_area_code="bank_and_card")
+    add = "INSERT INTO journal_line (entry_id, account_id, debit_cents, credit_cents) VALUES (?, ?, ?, ?)"
+    for account, amount in lines:
+        conn.execute(add, (entry, account, max(-amount, 0), max(amount, 0)))
+        conn.execute(add, (entry, other, max(amount, 0), max(-amount, 0)))
+    return entry
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("amounts, accepted", [((30000, 30000), False), ((25000, 25000), True),
+                                               ((25000, 25001), False), ((20000, 20000, 20000), False)])
+def test_the_rule_limit_is_per_entry_and_account(conn, amounts, accepted, sign):
+    _, account = bank(conn, rules_posting_enabled=1)  # limit $500.00
+    settings(conn, 1)
+    error = post_error(conn, rule_lines(conn, *[(account, sign * amount) for amount in amounts]))
+    assert (error is None) if accepted else ("over this account's limit" in error)
+
+
+def test_each_account_in_a_rule_entry_has_its_own_limit(conn):
+    _, checking = bank(conn, rules_posting_enabled=1)  # $500.00
+    _, card = bank(conn, "2040", kind="Credit card", rules_posting_enabled=1, rules_posting_limit_cents=20000)
+    settings(conn, 1)
+    # $500.00 and $200.00: each exactly at its own limit, although together they are over both
+    fits = rule_lines(conn, (checking, 25000), (card, 10000), (checking, 25000), (card, 10000))
+    assert post_error(conn, fits) is None
+    for lines in ([(checking, 50000), (card, 20001)], [(checking, 50001), (card, 20000)],
+                  [(checking, 100), (card, 15000), (card, 15000)]):  # checking's room is not lent to the card
+        assert "over this account's limit" in post_error(conn, rule_lines(conn, *lines)), lines
+
+
+def test_debits_and_credits_on_one_account_do_not_cancel_out(conn):
+    _, account = bank(conn, rules_posting_enabled=1)  # limit $500.00
+    settings(conn, 1)
+    assert "over this account's limit" in post_error(conn, rule_lines(conn, (account, 30000), (account, -30000)))
+    assert post_error(conn, rule_lines(conn, (account, 25000), (account, -25000))) is None
+
+
+def test_two_rule_entries_are_not_added_together(conn):
+    _, account = bank(conn, rules_posting_enabled=1)
+    settings(conn, 1)
+    for _ in range(2):
+        assert post_error(conn, rule_lines(conn, (account, 30000))) is None
+
+
+def test_a_rule_post_to_an_inactive_bank_account_is_refused(conn):
+    bank_id, account = bank(conn, rules_posting_enabled=1, is_active=0)
+    _, active = bank(conn, "1050", rules_posting_enabled=1)
+    settings(conn, 1)
+    entry = rule_entry(conn, account)
+    assert "inactive bank or card account" in post_error(conn, entry)
+    assert "inactive bank or card account" in post_error(conn, rule_lines(conn, (active, 100), (account, 100)))
+    assert conn.execute("SELECT is_posted FROM journal_entry WHERE entry_id = ?", (entry,)).fetchone()[0] == 0
+    assert post_error(conn, rule_entry(conn, account, origin="Human")) is None  # only 'Rule' posts are refused here
+    conn.execute("UPDATE bank_account SET is_active = 1 WHERE bank_account_id = ?", (bank_id,))
+    assert post_error(conn, entry) is None  # allowed once the account is active
+
+
 def test_a_rule_post_that_passes_all_three_is_accepted(conn):
     _, account = bank(conn, rules_posting_enabled=1)
     settings(conn, 1)
@@ -501,7 +685,7 @@ def test_every_area12_table_is_audited(conn):
     audited = {"bank_account": ALL, "bank_statement_line": ALL, "bank_statement_match": ALL,
                "bank_reconciliation": ALL, "bank_reconciliation_event": ("insert",), "bank_line_clearing": ALL,
                "bank_rule": ALL, "deposit": ALL, "deposit_line": ALL, "bank_transfer": ALL, "journal_entry": ALL,
-               "import_batch": (), "company_settings": ("insert",)}
+               "import_batch": ALL, "company_settings": ("insert",)}
     missing = missing_audit(conn, audited)
     missing = [m for m in missing
                if not m.startswith(("audit_bank_account", "audit_company_settings_insert"))
@@ -510,3 +694,18 @@ def test_every_area12_table_is_audited(conn):
     # bank_account audits only the last four of the numbers, by design (C4); every other column must be named
     missing = [m for m in missing if not any(n in m for n in ("routing_number", "account_number", "bank_account_id"))]
     assert missing == []
+    assert missing_audit(conn, {"import_batch": ALL}) == []  # unfiltered: bank_account_id is an ordinary column here
+
+
+def test_voiding_a_statement_import_is_logged(conn):
+    conn.execute("UPDATE audit_context SET user_id = 7, terminal_id = 'desk' WHERE id = 1")
+    bank_id, _ = bank(conn)
+    batch_id = conn.execute(*batch(bank_id, status="Imported")).lastrowid
+    conn.execute("UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (batch_id,))
+    conn.execute("DELETE FROM import_batch WHERE batch_id = ?", (batch_id,))
+    rows = conn.execute("SELECT action, old_value, new_value, user_id, terminal_id FROM audit_log "
+                        "WHERE table_name = 'import_batch' AND record_id = ? ORDER BY log_id", (batch_id,)).fetchall()
+    seen = [(r[0], r[1] and json.loads(r[1])["status"], r[2] and json.loads(r[2])["status"], r[3], r[4]) for r in rows]
+    assert seen == [("Insert", None, "Imported", 7, "desk"), ("Update", "Imported", "Voided", 7, "desk"),
+                    ("Delete", "Voided", None, 7, "desk")]
+    assert json.loads(rows[1][2])["file_sha256"] == "a" * 64

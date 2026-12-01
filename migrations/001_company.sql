@@ -854,7 +854,8 @@ CREATE TABLE bank_reconciliation_event (
     user_id INTEGER NOT NULL,
     acted_at TEXT NOT NULL,
     period_status_history_id INTEGER REFERENCES period_status_history(history_id),
-    CHECK (event NOT IN ('Reopened', 'Undone') OR reason IS NOT NULL OR period_status_history_id IS NOT NULL)
+    -- A history link never replaces the reason (owner 2026-12-01 13:50).
+    CHECK (event NOT IN ('Changed', 'Reopened', 'Undone') OR reason IS NOT NULL)
 );
 
 CREATE TRIGGER bank_reconciliation_event_no_update
@@ -2006,7 +2007,8 @@ BEGIN
 END;
 
 -- Area 12 amendment (owner 2026-12-01 01:05): an entry the rules post by themselves (origin 'Rule') needs the
--- company control on, the switch on for the bank or card account it moves, and an amount within that account's limit.
+-- company control on, the switch on for each bank or card account it moves, every one of those accounts active
+-- (owner 2026-12-01 13:50), and an amount within each account's limit.
 -- Guards only. The open-period condition is Area 13's triggers; "never when the approval matrix would require
 -- approval" stays in the service, which does not offer a post that needs one.
 CREATE TRIGGER journal_entry_post_rule_control_off
@@ -2028,12 +2030,23 @@ BEGIN
     SELECT RAISE(ABORT, 'Cannot post by rule: rules-based posting is not turned on for this bank or card account');
 END;
 
-CREATE TRIGGER journal_entry_post_rule_over_limit
+CREATE TRIGGER journal_entry_post_rule_account_inactive
 BEFORE UPDATE OF is_posted ON journal_entry
 WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.origin = 'Rule'
  AND EXISTS (SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id
-             WHERE l.entry_id = NEW.entry_id
-               AND l.debit_cents + l.credit_cents > b.rules_posting_limit_cents)
+             WHERE l.entry_id = NEW.entry_id AND b.is_active = 0)
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post by rule: a line uses an inactive bank or card account');
+END;
+
+-- The limit is per entry (owner 2026-12-01 13:50): the entry's lines on each account are added up, debits and credits
+-- alike, and each total is compared with that account's own limit.
+CREATE TRIGGER journal_entry_post_rule_over_limit
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.origin = 'Rule'
+ AND EXISTS (SELECT 1 FROM bank_account AS b
+             WHERE (SELECT SUM(l.debit_cents + l.credit_cents) FROM journal_line AS l
+                    WHERE l.entry_id = NEW.entry_id AND l.account_id = b.account_id) > b.rules_posting_limit_cents)
 BEGIN
     SELECT RAISE(ABORT, 'Cannot post by rule: the amount is over this account''s limit');
 END;
@@ -2114,15 +2127,19 @@ BEFORE UPDATE ON journal_line
 WHEN EXISTS (SELECT 1 FROM journal_entry WHERE entry_id IN (OLD.entry_id, NEW.entry_id) AND is_posted = 1)
 BEGIN SELECT RAISE(ABORT, 'Posted journal entries cannot be changed'); END;
 
--- Area 12 (Q8 A): once a reconciliation has been Finished, its account, beginning balance, statement date and
--- statement balance never change. State moves are service rules (H4).
+-- Area 12 (Q8 A): once a reconciliation has been Finished, its id, account, beginning balance, statement date and
+-- statement balance never change, and its finish record (finished_at, finished_by) is never cleared; finishing again
+-- writes a new one (owner 2026-12-01 13:50). State moves are service rules (H4).
 CREATE TRIGGER bank_reconciliation_lock
 BEFORE UPDATE ON bank_reconciliation
 WHEN OLD.finished_at IS NOT NULL
  AND (NEW.bank_account_id IS NOT OLD.bank_account_id
       OR NEW.beginning_balance_cents IS NOT OLD.beginning_balance_cents
       OR NEW.statement_date IS NOT OLD.statement_date
-      OR NEW.statement_balance_cents IS NOT OLD.statement_balance_cents)
+      OR NEW.statement_balance_cents IS NOT OLD.statement_balance_cents
+      OR NEW.recon_id IS NOT OLD.recon_id
+      OR COALESCE(trim(NEW.finished_at), '') = ''
+      OR NEW.finished_by IS NULL)
 BEGIN
     SELECT RAISE(ABORT, 'A finished bank reconciliation cannot be changed');
 END;
@@ -2135,14 +2152,22 @@ BEGIN
 END;
 
 -- Area 12 (Q8 A): the clearing rows of a Finished reconciliation change only by an unmatch (back to Not cleared,
--- no reconciliation) or after the reconciliation has left Finished (an undo or a period reopen moves it first).
+-- no reconciliation) or after the reconciliation has left Finished (an undo or a period reopen moves it first). No
+-- row joins a Finished reconciliation, by insert or by update (owner 2026-12-01 13:50).
 CREATE TRIGGER bank_line_clearing_finished_lock
 BEFORE UPDATE ON bank_line_clearing
-WHEN OLD.recon_id IS NOT NULL
- AND EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = OLD.recon_id AND state = 'Finished')
- AND NOT (NEW.state = 'Not cleared' AND NEW.recon_id IS NULL)
+WHEN (EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = OLD.recon_id AND state = 'Finished')
+      AND NOT (NEW.state = 'Not cleared' AND NEW.recon_id IS NULL))
+  OR EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = NEW.recon_id AND state = 'Finished')
 BEGIN
     SELECT RAISE(ABORT, 'Lines of a finished bank reconciliation cannot change');
+END;
+
+CREATE TRIGGER bank_line_clearing_finished_lock_insert
+BEFORE INSERT ON bank_line_clearing
+WHEN EXISTS (SELECT 1 FROM bank_reconciliation WHERE recon_id = NEW.recon_id AND state = 'Finished')
+BEGIN
+    SELECT RAISE(ABORT, 'Lines cannot be added to a finished bank reconciliation');
 END;
 
 CREATE TRIGGER bank_line_clearing_finished_lock_delete
@@ -6291,6 +6316,118 @@ BEGIN
             'deposit_id', OLD.deposit_id,
             'payment_id', OLD.payment_id,
             'amount_cents', OLD.amount_cents),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+-- Area 12 (owner 2026-12-01 13:50): setting an import to Voided (Undo import) is logged like every other change.
+CREATE TRIGGER audit_import_batch_insert
+AFTER INSERT ON import_batch
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'import_batch', NEW.batch_id,
+        'Insert',
+        NULL,
+        json_object(
+            'batch_id', NEW.batch_id,
+            'source_id', NEW.source_id,
+            'batch_type', NEW.batch_type,
+            'batch_nature', NEW.batch_nature,
+            'reverses_batch_id', NEW.reverses_batch_id,
+            'file_name', NEW.file_name,
+            'period_start', NEW.period_start,
+            'period_end', NEW.period_end,
+            'imported_at', NEW.imported_at,
+            'total_cents', NEW.total_cents,
+            'status', NEW.status,
+            'entry_id', NEW.entry_id,
+            'bank_account_id', NEW.bank_account_id,
+            'file_sha256', NEW.file_sha256,
+            'storage_key', NEW.storage_key,
+            'line_count', NEW.line_count,
+            'file_format', NEW.file_format,
+            'file_origin', NEW.file_origin),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_import_batch_update
+AFTER UPDATE ON import_batch
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'import_batch', NEW.batch_id,
+        'Update',
+        json_object(
+            'batch_id', OLD.batch_id,
+            'source_id', OLD.source_id,
+            'batch_type', OLD.batch_type,
+            'batch_nature', OLD.batch_nature,
+            'reverses_batch_id', OLD.reverses_batch_id,
+            'file_name', OLD.file_name,
+            'period_start', OLD.period_start,
+            'period_end', OLD.period_end,
+            'imported_at', OLD.imported_at,
+            'total_cents', OLD.total_cents,
+            'status', OLD.status,
+            'entry_id', OLD.entry_id,
+            'bank_account_id', OLD.bank_account_id,
+            'file_sha256', OLD.file_sha256,
+            'storage_key', OLD.storage_key,
+            'line_count', OLD.line_count,
+            'file_format', OLD.file_format,
+            'file_origin', OLD.file_origin),
+        json_object(
+            'batch_id', NEW.batch_id,
+            'source_id', NEW.source_id,
+            'batch_type', NEW.batch_type,
+            'batch_nature', NEW.batch_nature,
+            'reverses_batch_id', NEW.reverses_batch_id,
+            'file_name', NEW.file_name,
+            'period_start', NEW.period_start,
+            'period_end', NEW.period_end,
+            'imported_at', NEW.imported_at,
+            'total_cents', NEW.total_cents,
+            'status', NEW.status,
+            'entry_id', NEW.entry_id,
+            'bank_account_id', NEW.bank_account_id,
+            'file_sha256', NEW.file_sha256,
+            'storage_key', NEW.storage_key,
+            'line_count', NEW.line_count,
+            'file_format', NEW.file_format,
+            'file_origin', NEW.file_origin),
+        ctx.software_version_tag, ctx.terminal_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_import_batch_delete
+AFTER DELETE ON import_batch
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id)
+    SELECT ctx.user_id, 'import_batch', OLD.batch_id,
+        'Delete',
+        json_object(
+            'batch_id', OLD.batch_id,
+            'source_id', OLD.source_id,
+            'batch_type', OLD.batch_type,
+            'batch_nature', OLD.batch_nature,
+            'reverses_batch_id', OLD.reverses_batch_id,
+            'file_name', OLD.file_name,
+            'period_start', OLD.period_start,
+            'period_end', OLD.period_end,
+            'imported_at', OLD.imported_at,
+            'total_cents', OLD.total_cents,
+            'status', OLD.status,
+            'entry_id', OLD.entry_id,
+            'bank_account_id', OLD.bank_account_id,
+            'file_sha256', OLD.file_sha256,
+            'storage_key', OLD.storage_key,
+            'line_count', OLD.line_count,
+            'file_format', OLD.file_format,
+            'file_origin', OLD.file_origin),
         NULL,
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
