@@ -112,7 +112,8 @@ def test_role_column_stays_but_check_is_gone(fresh):
 def test_column_set_is_the_old_set_plus_is_master(fresh):
     names = [r["name"] for r in fresh.execute("PRAGMA table_info(app_user)")]
     assert names == ["user_id", "username", "password_hash", "first_name", "last_name", "email", "role",
-                     "job_title", "is_active", "created_at", "is_master", "must_change_password"]
+                     "job_title", "is_active", "created_at", "is_master", "must_change_password",
+                     "temp_password_expires_at", "session_epoch"]
 
 
 # --- user_company_access --------------------------------------------------------------------

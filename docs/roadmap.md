@@ -100,8 +100,8 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
     Next (owner, 2026-11-15): **the consolidated pre-release baseline update** (below, "Target architecture
     and the consolidated baseline update"), then step 7. Step 1c landed before any screen can post; 2.5 is not
     done until step 7 is.
-    Accepted until step 2.8: the Master can change the password without the recovery code
-    (`auth.change_password`).
+    Accepted until step 2.8a: the Master can change the password without the recovery code
+    (`auth.change_password`). Closed in 2.8a: `change_password` refuses the Master; `change_master_password` needs the code.
   - **2.6 Customer and vendor codes (done):** `customer_number` and
     `vendor_number`, `contact.customer_code` / `vendor_code` (unique, CHECKed,
     immutable, coded contacts cannot be deleted), `modules/services/contacts.py`
@@ -116,9 +116,15 @@ posting; 5 AI features; 6 installer package; after the desktop app, the hosted e
   - **2.9 Schema replan (in progress):** 21 areas (docs/replan_2.9/, plan in docs/next_step.md); 18 owner-approved
     as of 2026-11-25 (18, 13, 12, 10, 17, 8, 15, 6, 7, 5, 4, 3, 2, 14, 9, 20, 1, 11); [Updated 2026-11-25: Area 19 approved 4:00 PM at 7b73ad2 and Area 21 approved 10:18 PM at 024efb3; all 21 areas approved.] [Update 2026-11-25: Area 21 (whole-app setup and conversion) drafted, awaiting owner answers Q1 to Q13; all 21 areas now drafted.] [Updated 2026-11-25: Area 21 revised for owner answers Q1 to Q13, Q2b, Q5b; awaiting owner approval.] [Update 2026-11-25 3:00 PM: Area 19 revised for the owner answers A19-Q1 to Q9, awaiting approval.] [Update 2026-11-25: Area 19 (payroll import) drafted, awaiting approval; area 21 to draft.] [Update 2026-11-25 1:18 PM: Area 16 (custom fields, 23a8b6b) approved by the owner; 19 of 21 areas approved; areas 19 and 21 to draft.] [Update 2026-11-25 2:49 AM: Areas 1 (61706a1) and 11 (c464cc1) approved by the owner; 18 of 21.] [Update 2026-11-25: Area 11 (fixed assets, depreciation, disposals, loans) drafted, awaiting approval; areas 16, 19 and 21 to draft.] [Update 2026-11-25 1:00 AM: Areas 9 (re-approved with serial tracking) and 20 approved by the owner, as committed in 43e824e; 16 of 21.] [Update 2026-11-25 12:31 AM: Area 9 approved by the owner.] [Update 2026-11-25: Area 20 (connections, email, capture inbox, notifications, Playbook) drafted, awaiting approval; areas 1 (drafted), 11, 16, 19, 21 to draft.] [Update 2026-11-24 11:55 PM: Area 9 (materials, POs, inventory) drafted, awaiting approval; areas 11, 16, 19, 20, 21 to draft.] [Update 2026-11-24: Area 1 drafted, awaiting approval.] [Update 2026-11-24 10:20 PM: Area 14 (approvals) drafted, awaiting approval; areas 9, 11, 16, 19, 20, 21 to draft.] [Update 2026-11-24 10:40 PM: Area 14 (approvals) approved after the final QA; Q8 answered (journal entries excluded from the self-approval fallback).] Area 14 includes the approval kind
     "Schedule baseline rebuilds" (Area 8 §12.20).
-  - **2.8 Password recovery, restore and backups (next after 2.9):** password recovery (PW1-PW11), restore, and
-    scheduled backups that include attachments (the backup step: backlog 16, with the portable company package and
-    key bundle). Gap: docs/roadmap.md "Baseline gaps", Step 2.8.
+  - **2.8 is split (owner, 2026-11-30 14:30).**
+    - **2.8a Password recovery (built on branch phase2.8a-password-recovery, 2026-11-30; not merged):** PW1-PW11
+      services and tests: generated 72-hour temporary password, `user.reset_password`, personal backup codes, the
+      Master recovery code on every change, the sign-in limits, the policy additions and `app_user.session_epoch`.
+      Schema: `app_user.temp_password_expires_at` and `session_epoch` (Area 18 wording), plus `user_backup_code`, six
+      `auth_event` types and the `user.reset_password` permission row that PW3 and PW5 need. Optional email, TOTP and
+      every screen stay out (screens are Phase 3).
+    - **2.8b Restore and backups (after 2.9):** restore, scheduled backups that include attachments (backlog 16,
+      with the portable company package and key bundle). Gap: docs/roadmap.md "Baseline gaps", Step 2.8.
 
   Scope of the phase (kept from the earlier plan):
   - hook registry, add-on registry and add-on migration runner;

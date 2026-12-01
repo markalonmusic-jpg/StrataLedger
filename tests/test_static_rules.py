@@ -176,6 +176,9 @@ DENY_CALLS = {"authorize", "deny", "_deny", "_deny_master"}
 #    authorizes ledger.verify first; checkpoint_on_close, system upkeep when a company is closed or the app
 #    exits (it signs the ledger head as the closing user; audit design 2.6); and record_close_checkpoint, which
 #    authorizes period.close (called only by the period and year closes, after they authorized it).
+#  * backup_codes.issue_own_set: self-service on the signed-in user's own backup codes (the first set or a
+#    reissue, proven by the current password), like change_password; recover_with_code is the "Forgot
+#    password" path, proven by the backup code itself (PW5). issue_set_for does authorize (authorize_reset).
 #  * users.update_own_profile: self-service on the signed-in user's own master row (name and email), like
 #    change_password; no company permission applies (owner, 2026-11-28, security Phase 1). It re-reads the user
 #    (active_user) before writing, and a non-Master gets the neutral message for another user's email.
@@ -183,6 +186,7 @@ RULE_10_EXCLUDED = {
     "tx.py:write_transaction", "authz.py:_write_access_event",
     "auth.py:create_first_master", "auth.py:change_password", "auth.py:recover_master", "auth.py:_auth_write",
     "users.py:update_own_profile",
+    "backup_codes.py:issue_own_set", "backup_codes.py:recover_with_code",
     "periods.py:ensure_upcoming_years", "ledger_verify.py:_record",
 }
 

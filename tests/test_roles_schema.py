@@ -20,6 +20,7 @@ SENSITIVE = {
     "company.restore", "audit.view", "ledger.verify",
     "je.approve", "payment.approve", "asset.approve", "contract.approve",
     "addon.manage",                                                        # HA5
+    "user.reset_password",                                                 # PW3: Admin and the Master only
     "fields.manage",                                                       # STOP C: Admin and the Master only
 }
 

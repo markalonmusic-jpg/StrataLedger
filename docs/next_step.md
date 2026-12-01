@@ -810,7 +810,9 @@ Area 7's amendment lines are already in areas 6, 8, 10, 13, 15, 17 and 18; these
   `database.backup_database`.
 - An add-on table cannot drop a column while its audit triggers name it (HA9). An add-on is trusted installation
   code (HA3, HA8).
-- Phase 2.8: the restore service on `database.restore_database` (`company.restore`, K5's Master override, the
+- Phase 2.8 is split (owner, 2026-11-30 14:30): **2.8a password recovery** (PW1-PW11 services; built on branch
+  phase2.8a-password-recovery, awaiting the owner's approval) and **2.8b restore and backups** (after 2.9). 2.8b:
+  the restore service on `database.restore_database` (`company.restore`, K5's Master override, the
   Audit-ready flag); scheduled backups with E7 retention (`pre-upgrade` and `pre-restore` never pruned, AX2); after
   a recovery-code reissue, list the older master backups and offer to remove them, the choice audit-logged
   (secrets audit M1, owner 2026-11-18). PW1-PW11.

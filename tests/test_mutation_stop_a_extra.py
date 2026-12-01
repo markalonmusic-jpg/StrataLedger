@@ -119,7 +119,7 @@ def test_an_admin_behind_a_lower_sorted_role_is_protected(world, org):
     with pytest.raises(PermissionDeniedError):
         users.deny_access(org["s"]("admin"), org["admin2"], org["cid"]("PARENT"))
     with pytest.raises(PermissionDeniedError):
-        users.reset_password(org["s"]("mgr"), org["admin2"], NEW)
+        users.reset_password(org["s"]("mgr"), org["admin2"])
 
 
 def test_an_admin_behind_a_lower_sorted_role_counts_as_the_admin_of_the_company(world, org):

@@ -357,15 +357,15 @@ def test_only_the_master_changes_an_admin(world, org):
 
 def test_password_reset_refusals(world, org):
     with pytest.raises(PermissionDeniedError) as error:
-        users.reset_password(org["s"]("mgr"), org["admin"], "a brand new passphrase")
+        users.reset_password(org["s"]("mgr"), org["admin"])
     assert str(error.value) == ("Only the Master can reset the password of the Master or an Admin; "
                                 "ask the Master.")
     with pytest.raises(PermissionDeniedError) as error:
-        users.reset_password(org["s"]("admin"), org["client"], "a brand new passphrase")
+        users.reset_password(org["s"]("admin"), org["client"])
     assert str(error.value) == ("You can reset passwords only for users in a company where you manage users; "
                                 "ask an Admin.")
     assert {r["permission_code"] for r in world.master_rows(
-        "SELECT permission_code FROM auth_event WHERE event_type = 'Denied'")} == {"company.users.manage"}
+        "SELECT permission_code FROM auth_event WHERE event_type = 'Denied'")} == {"user.reset_password"}
 
 
 def test_errors_module_is_scanned():

@@ -18,6 +18,11 @@ CLAUDE.md rule 13 and docs/roles_permissions_design.md section 9.
   username"; the typed name itself is never written (R32).
 * A session whose password was reset (must_change_password) may only call
   change_password; every other service raises PasswordChangeRequiredError.
+* Every password change, reset, backup-code recovery and Master recovery adds 1 to app_user.session_epoch
+  (apply_new_password, the one writer). A Session carries the epoch it signed in under; active_user raises
+  SessionEndedError when it is older, so every other window is signed out at its next call (PW, Q17 A).
+* Recovery attempts (a backup code, the Master code) are throttled per account and, across the installation,
+  paused for 15 minutes after 20 failures in 15 minutes (PW8; counted from auth_event, no extra column).
 
 Login and the first Master cannot be permission-checked (there is no user yet,
 or the user is proving who they are); they are excluded from the rule-10 static
@@ -31,7 +36,7 @@ import os
 import re
 import sqlite3
 from collections import namedtuple
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 import modules.database as database
@@ -39,7 +44,7 @@ from modules.services import authz, key_store, passwords
 from modules.services.keys import SecretKey
 from modules.services.errors import (
     AuthenticationError, KeyStoreLockedError, LoginThrottledError, PasswordChangeRequiredError,
-    PermissionDeniedError, ValidationError,
+    PermissionDeniedError, RecoveryPausedError, SessionEndedError, ValidationError,
 )
 from modules.services.tx import read_connection, write_transaction
 
@@ -53,6 +58,13 @@ THROTTLE_RETENTION_SECONDS = 86_400
 RECOVERY_KEY = "#recovery"  # '#' is not allowed in usernames, so this key never collides with one
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{3,64}$")
 INVALID_LOGIN = "Invalid username or password"
+TEMP_PASSWORD_EXPIRED = "This temporary password has expired. Ask your administrator for a new one."
+TEMP_PASSWORD_HOURS = 72                  # PW1
+BACKUP_THROTTLE_PREFIX = "#backup:"       # '#' is not allowed in usernames
+RECOVERY_FAILURES = ("Backup code failed", "Recovery failed")
+PAUSE_AFTER_FAILURES = 20                 # PW8: this many recovery failures ...
+PAUSE_WINDOW_SECONDS = 900                # ... within 15 minutes pause "Forgot password" for 15 minutes
+MASTER_USES_THE_CODE = "The Master changes the password with the recovery code; use Change Master password."
 
 _logger = logging.getLogger("strataledger")
 _dummy_hash = None
@@ -68,6 +80,8 @@ class Session:
     legacy_role: str  # app_user.role, read only by the sidebar until Phase 3
     must_change_password: bool
     master_db_path: str
+    session_epoch: int = 0            # app_user.session_epoch when this session started
+    backup_codes_prompt: bool = False  # PW11: the current backup-code set was made by someone else
 
 
 class _HoldsACode:
@@ -80,6 +94,7 @@ class _HoldsACode:
     __slots__ = ()
     _FIELDS = ()
     _DEFAULTS = {}
+    _SECRET_FIELDS = ("recovery_code",)
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -108,7 +123,7 @@ class _HoldsACode:
         raise AttributeError(f"A {type(self).__name__} cannot be changed")
 
     def __repr__(self):
-        shown = ", ".join(f"{name}=<redacted>" if name == "recovery_code" else f"{name}={getattr(self, name)!r}"
+        shown = ", ".join(f"{name}=<redacted>" if name in self._SECRET_FIELDS else f"{name}={getattr(self, name)!r}"
                           for name in self._FIELDS)
         return f"{type(self).__name__}({shown})"
 
@@ -141,8 +156,9 @@ class CodeIssued(_HoldsACode):
     """A new Master recovery code (recover_master, change_master_password, issue_recovery_code).
     `ledger_key_restored` is False when the installation key could not be re-wrapped for this computer; `message`
     then says why."""
-    _FIELDS = ("recovery_code", "ledger_key_restored", "message")
-    __slots__ = ("_recovery_code", "_ledger_key_restored", "_message")
+    _FIELDS = ("recovery_code", "ledger_key_restored", "message", "session")
+    _DEFAULTS = {"session": None}   # change_master_password: the Master's Session under the new epoch
+    __slots__ = ("_recovery_code", "_ledger_key_restored", "_message", "_session")
 
 LEDGER_KEY_NOT_RESTORED = ("The new recovery code is saved, but the ledger key could not be restored: neither its "
                            "recovery copy nor this computer's copy opens. Nothing can be posted on this "
@@ -225,7 +241,7 @@ def create_first_master(master_db_path, username, password, first_name, last_nam
     the OS). Without a machine copy the Master is still created and `ledger_key_locked` is True.
     """
     check_username(username)
-    passwords.check_password_policy(password)
+    passwords.check_password_policy(password, username)
     check_person(first_name, last_name, email)
     database.ensure_master_database(master_db_path)
     password_hash = passwords.hash_password(password)
@@ -257,7 +273,7 @@ def recover_master(master_db_path, code, new_password, *, machine_wrap=None):
     computer, which restores a key that is locked here (KS5). If the code is valid but its copy does not open, the
     password is still reset and the result says the ledger key could not be restored.
     """
-    passwords.check_password_policy(new_password)
+    check_recovery_not_paused(master_db_path)
     _check_throttle(master_db_path, recovery=True)
     conn = read_connection(master_db_path)
     try:
@@ -265,14 +281,14 @@ def recover_master(master_db_path, code, new_password, *, machine_wrap=None):
         master = conn.execute("SELECT user_id, username FROM app_user WHERE is_master = 1").fetchone()
     finally:
         conn.close()
+    passwords.check_password_policy(new_password, master["username"] if master else None)
     valid = passwords.verify_recovery_code(code, stored["code_hash"] if stored else _dummy())
     if not (valid and stored and master):
         _record_failure(master_db_path, "Recovery failed", recovery=True)
         raise AuthenticationError("The recovery code is not valid")
     new_code = passwords.generate_recovery_code()
     with write_transaction(master_db_path, _Actor(master["user_id"])) as conn:
-        conn.execute("UPDATE app_user SET password_hash = ?, must_change_password = 0 WHERE user_id = ?",
-                     (passwords.hash_password(new_password), master["user_id"]))
+        apply_new_password(conn, master["user_id"], passwords.hash_password(new_password))
         opened, here = _replace_code(conn, master["user_id"], code, new_code, machine_wrap)
         conn.execute("DELETE FROM login_throttle WHERE throttle_key = ?", (RECOVERY_KEY,))
         clear_throttle(conn, master["username"])
@@ -291,21 +307,22 @@ def change_master_password(session, current_password, code, new_password, *, mac
     and re-wraps the installation key's recovery copy with it, in the same transaction (opened with the old code,
     or with this computer's DPAPI copy through `machine_wrap` if the code's copy is damaged). Returns CodeIssued."""
     require_master(session, "master.change_password")
-    passwords.check_password_policy(new_password)
+    passwords.check_password_policy(new_password, session.username)
     row = _verify_own_password(session, current_password)
     if current_password == new_password:
         raise ValidationError("Choose a password different from the current one")
     _verify_master_code(session.master_db_path, code)
     new_code = passwords.generate_recovery_code()
     with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
-        conn.execute("UPDATE app_user SET password_hash = ?, must_change_password = 0 WHERE user_id = ?",
-                     (passwords.hash_password(new_password), session.user_id))
+        epoch = apply_new_password(conn, session.user_id, passwords.hash_password(new_password))
         opened, _here = _replace_code(conn, session.user_id, code, new_code, machine_wrap)
         _insert_event(conn, "Recovery code issued", username=row["username"], user_id=session.user_id,
                       actor_user_id=session.user_id)
-        _insert_event(conn, "Password changed", username=row["username"], user_id=session.user_id,
+        _insert_event(conn, "Master password changed", username=row["username"], user_id=session.user_id,
                       actor_user_id=session.user_id)
-    return CodeIssued(new_code, True, None) if opened else CodeIssued(new_code, False, LEDGER_KEY_NOT_RESTORED)
+    carried = replace(session, must_change_password=False, session_epoch=epoch)
+    return (CodeIssued(new_code, True, None, carried) if opened
+            else CodeIssued(new_code, False, LEDGER_KEY_NOT_RESTORED, carried))
 
 
 def issue_recovery_code(session, password, *, machine_wrap=None):
@@ -392,15 +409,21 @@ def login(master_db_path, username, password):
     conn = read_connection(master_db_path)
     try:
         row = conn.execute(
-            "SELECT user_id, username, first_name, is_master, role, is_active, must_change_password, password_hash "
-            "FROM app_user WHERE username = ?", (username,),
+            "SELECT user_id, username, first_name, is_master, role, is_active, must_change_password, password_hash, "
+            "temp_password_expires_at, session_epoch FROM app_user WHERE username = ?", (username,),
         ).fetchone()
+        prompt = row is not None and row["is_master"] != 1 and _admin_made_set_in_use(conn, row["user_id"])
     finally:
         conn.close()
-    verified = passwords.verify_password(password, row["password_hash"] if row else _dummy())
+    verified = _verify_typed(password, row)
     if row is None or not verified or row["is_active"] != 1:
         _record_failure(master_db_path, "Login failed", name=username, user_id=row["user_id"] if row else None)
         raise AuthenticationError(INVALID_LOGIN)
+    if row["must_change_password"] == 1 and row["temp_password_expires_at"] \
+            and _now() >= datetime.fromisoformat(row["temp_password_expires_at"]):
+        # Only someone who typed the right temporary password gets here, so this reveals nothing to a guesser.
+        _logger.warning("an expired temporary password was used: user=%s", row["user_id"])
+        raise AuthenticationError(TEMP_PASSWORD_EXPIRED)
     rehash = passwords.needs_rehash(row["password_hash"])
 
     def succeed(conn):
@@ -413,30 +436,41 @@ def login(master_db_path, username, password):
     _auth_write(master_db_path, succeed, actor_user_id=row["user_id"])
     return Session(user_id=row["user_id"], username=row["username"], first_name=row["first_name"],
                    is_master=row["is_master"] == 1, legacy_role=row["role"],
-                   must_change_password=row["must_change_password"] == 1, master_db_path=str(master_db_path))
+                   must_change_password=row["must_change_password"] == 1, master_db_path=str(master_db_path),
+                   session_epoch=row["session_epoch"], backup_codes_prompt=bool(prompt))
 
 
 def change_password(session, old_password, new_password):
-    """Change one's own password (the old one must verify). Clears must_change_password."""
-    passwords.check_password_policy(new_password)
+    """Change one's own password (the old one must verify). Clears must_change_password and ends every other
+    session of the user. Returns the caller's Session under the new epoch; the old object is signed out.
+
+    The Master cannot use this: every Master change needs the recovery code (PW9, change_master_password)."""
+    passwords.check_password_policy(new_password, session.username)
     _check_throttle(session.master_db_path, session.username)
     conn = read_connection(session.master_db_path)
     try:
-        row = conn.execute("SELECT username, is_active, password_hash FROM app_user WHERE user_id = ?",
+        row = conn.execute("SELECT username, is_active, is_master, password_hash, session_epoch, "
+                           "must_change_password, temp_password_expires_at FROM app_user WHERE user_id = ?",
                            (session.user_id,)).fetchone()
     finally:
         conn.close()
-    verified = passwords.verify_password(old_password, row["password_hash"] if row else _dummy())
+    if row is not None and row["session_epoch"] != session.session_epoch:
+        raise SessionEndedError()
+    if row is not None and row["must_change_password"] == 1 and row["temp_password_expires_at"]             and _now() >= datetime.fromisoformat(row["temp_password_expires_at"]):
+        raise AuthenticationError(TEMP_PASSWORD_EXPIRED)
+    if row is not None and row["is_master"] == 1:
+        _deny_master_change(session)
+    verified = _verify_typed(old_password, row)
     if row is None or row["is_active"] != 1 or not verified:
         _record_failure(session.master_db_path, "Login failed", name=session.username, user_id=session.user_id)
         raise AuthenticationError("The current password is not correct")
     if old_password == new_password:
         raise ValidationError("Choose a password different from the current one")
     with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
-        conn.execute("UPDATE app_user SET password_hash = ?, must_change_password = 0 WHERE user_id = ?",
-                     (passwords.hash_password(new_password), session.user_id))
+        epoch = apply_new_password(conn, session.user_id, passwords.hash_password(new_password))
         _insert_event(conn, "Password changed", username=row["username"], user_id=session.user_id,
                       actor_user_id=session.user_id)
+    return replace(session, must_change_password=False, session_epoch=epoch)
 
 
 # --- Helpers for the other services -----------------------------------------------------------------
@@ -445,12 +479,14 @@ def active_user(session):
     """Re-read the session's user. Inactive or missing: PermissionDeniedError; reset: PasswordChangeRequiredError."""
     conn = read_connection(session.master_db_path)
     try:
-        row = conn.execute("SELECT user_id, username, is_active, is_master, must_change_password FROM app_user "
-                           "WHERE user_id = ?", (session.user_id,)).fetchone()
+        row = conn.execute("SELECT user_id, username, is_active, is_master, must_change_password, session_epoch "
+                           "FROM app_user WHERE user_id = ?", (session.user_id,)).fetchone()
     finally:
         conn.close()
     if row is None or row["is_active"] != 1:
         raise PermissionDeniedError(authz.USER_INACTIVE_MESSAGE)
+    if row["session_epoch"] != session.session_epoch:
+        raise SessionEndedError()
     if row["must_change_password"] == 1:
         raise PasswordChangeRequiredError("Change your password before continuing")
     return row
@@ -467,6 +503,51 @@ def require_master(session, permission_code="master"):
 MASTER_ONLY = "Only the Master can do this; ask the Master to sign in and do it."
 
 
+def _deny_master_change(session):
+    """The Master asked change_password to skip the recovery code (PW9): logged as a denial, then refused."""
+    _deny_master(session, "master.change_password", MASTER_USES_THE_CODE)
+
+
+def apply_new_password(conn, user_id, password_hash, *, must_change=False, temp_expires_at=None):
+    """The one writer of a new password (rule 13), inside the caller's master transaction: stores the hash, sets or
+    clears the forced change and the temporary expiry, and adds 1 to session_epoch so every other session of the
+    user ends. Returns the new epoch."""
+    return conn.execute(
+        "UPDATE app_user SET password_hash = ?, must_change_password = ?, temp_password_expires_at = ?, "
+        "session_epoch = session_epoch + 1 WHERE user_id = ? RETURNING session_epoch",
+        (password_hash, int(must_change), temp_expires_at, user_id)).fetchone()[0]
+
+
+def backup_code_summary(conn, user_id):
+    """(has_ever_had_a_set, codes_left, issued_by) for the user's current backup-code set; codes_left is 0 and
+    issued_by None when every set was superseded or none was ever made."""
+    ever = conn.execute("SELECT 1 FROM user_backup_code WHERE user_id = ? LIMIT 1", (user_id,)).fetchone() is not None
+    current = conn.execute("SELECT MAX(set_id) FROM user_backup_code WHERE user_id = ? AND superseded_at IS NULL",
+                           (user_id,)).fetchone()[0]
+    if current is None:
+        return ever, 0, None
+    row = conn.execute("SELECT COUNT(*) - COUNT(used_at) AS remaining, MIN(issued_by) AS maker FROM user_backup_code "
+                       "WHERE user_id = ? AND set_id = ?", (user_id, current)).fetchone()
+    return True, row["remaining"], row["maker"]
+
+
+def _admin_made_set_in_use(conn, user_id):
+    _ever, _left, maker = backup_code_summary(conn, user_id)
+    return maker is not None and maker != user_id
+
+
+def check_recovery_not_paused(master_db_path):
+    """RecoveryPausedError while the installation-wide pause (PW8) runs: a 'Recovery paused' event less than
+    PAUSE_WINDOW_SECONDS old."""
+    conn = read_connection(master_db_path)
+    try:
+        row = conn.execute("SELECT MAX(occurred_at) FROM auth_event WHERE event_type = 'Recovery paused'").fetchone()
+    finally:
+        conn.close()
+    if row[0] and (_now() - datetime.fromisoformat(row[0])).total_seconds() < PAUSE_WINDOW_SECONDS:
+        raise RecoveryPausedError()
+
+
 def _deny_master(session, permission_code, message=MASTER_ONLY):
     """Log an installation-level denial (no company file applies) and raise.
 
@@ -479,6 +560,17 @@ def _deny_master(session, permission_code, message=MASTER_ONLY):
 
 
 # --- internals -----------------------------------------------------------------------------------
+
+def _verify_typed(password, row):
+    """Check a typed password against the user's row (or a dummy for no row). While a temporary password is
+    pending it is stored without dashes, so it is also tried with dashes and spaces ignored (L9)."""
+    if row is None:
+        return passwords.verify_password(password, _dummy())
+    pending = row["must_change_password"] == 1 and row["temp_password_expires_at"]
+    if pending and passwords.verify_password(passwords.normalize_temporary_password(password), row["password_hash"]):
+        return True
+    return passwords.verify_password(password, row["password_hash"])
+
 
 def _dummy():
     global _dummy_hash
@@ -571,6 +663,21 @@ def _lock_seconds(failures):
     return min(BASE_LOCK_SECONDS * 2 ** (failures - LOCK_AFTER), MAX_LOCK_SECONDS)
 
 
+def _pause_if_spraying(conn, now):
+    """PW8: after PAUSE_AFTER_FAILURES recovery failures inside the window (counting only those since the last
+    pause began), write 'Recovery paused'; check_recovery_not_paused then refuses every recovery for 15 minutes."""
+    since = _iso(now - timedelta(seconds=PAUSE_WINDOW_SECONDS))
+    last_pause = conn.execute("SELECT MAX(occurred_at) FROM auth_event WHERE event_type = 'Recovery paused'").fetchone()[0]
+    if last_pause and last_pause > since:
+        since = last_pause
+    marks = ", ".join("?" * len(RECOVERY_FAILURES))
+    failures = conn.execute(f"SELECT COUNT(*) FROM auth_event WHERE event_type IN ({marks}) AND occurred_at >= ?",
+                            (*RECOVERY_FAILURES, since)).fetchone()[0]
+    if failures >= PAUSE_AFTER_FAILURES:
+        _insert_event(conn, "Recovery paused")
+        _logger.warning("password recovery paused for everyone after %d failed attempts", failures)
+
+
 def _record_failure(master_db_path, event_type, *, name=None, recovery=False, user_id=None):
     """Count a failure under the name's key. auth_event and the log name the user id, never the typed name (R32)."""
     if recovery:
@@ -595,5 +702,7 @@ def _record_failure(master_db_path, event_type, *, name=None, recovery=False, us
         _insert_event(conn, event_type, user_id=user_id)
         if seconds:
             _insert_event(conn, "Locked", user_id=user_id)
+        if event_type in RECOVERY_FAILURES:
+            _pause_if_spraying(conn, now)
         _logger.warning("%s: %s failures=%d lock_seconds=%d", event_type, who, failures, seconds)
     _auth_write(master_db_path, work)

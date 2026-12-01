@@ -1177,6 +1177,7 @@ INSERT INTO entry_number_sequence (id, last_number) VALUES (1, 0);
 INSERT INTO permission (permission_code, module, description, is_sensitive) VALUES
     ('company.settings', 'Company', 'Change company settings', 0),
     ('company.users.manage', 'Company', 'Create users and assign roles and access', 0),
+    ('user.reset_password', 'Company', 'Reset a user''s password and make their backup codes', 1),
     ('company.roles.manage', 'Company', 'Create and edit roles and approval limits', 0),
     ('company.backup', 'Company', 'Back up and export the company', 0),
     ('company.restore', 'Company', 'Restore the company from a backup', 1),

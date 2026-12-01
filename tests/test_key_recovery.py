@@ -176,7 +176,7 @@ def test_a_master_password_change_needs_the_password_and_the_code_and_issues_a_n
     created = _first(master_path)
     session = _master_session(master_path)
     result = auth.change_master_password(session, PASSWORD, created.recovery_code, NEW)
-    assert _events(master_path)[-3:] == ["Installation key rewrapped", "Recovery code issued", "Password changed"]
+    assert _events(master_path)[-3:] == ["Installation key rewrapped", "Recovery code issued", "Master password changed"]
     assert result.ledger_key_restored and result.message is None
     assert _opens_with(master_path, result.recovery_code) and not _opens_with(master_path, created.recovery_code)
     assert _master_session(master_path, NEW).is_master
@@ -346,7 +346,7 @@ def test_the_other_fields_keep_their_names_and_defaults():
     assert (first.user_id, first.ledger_key_locked) == (7, False)
     issued = auth.CodeIssued("ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567", False, "why")
     assert (issued.ledger_key_restored, issued.message) == (False, "why")
-    for bad in (lambda: auth.CodeIssued("X", True), lambda: auth.CodeIssued("X", True, None, 4),
+    for bad in (lambda: auth.CodeIssued("X", True), lambda: auth.CodeIssued("X", True, None, None, 4),
                 lambda: auth.CodeIssued("X", True, None, colour="red"),
                 lambda: auth.CodeIssued("X", True, recovery_code="Y")):
         with pytest.raises(TypeError):

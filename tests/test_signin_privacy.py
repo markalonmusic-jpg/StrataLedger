@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from modules.services import auth, logging_setup, users
+from modules.services import auth, logging_setup, passwords, users
 from modules.services.keys import SecretKey
 from modules.services.errors import AuthenticationError, LoginThrottledError
 from tests.authz_world import PASSWORD, world  # noqa: F401  (fixture)
@@ -132,9 +132,9 @@ def test_success_and_reset_clear_the_hashed_key(world, clock):
     auth.login(world.master, "ann", PASSWORD)
     assert world.master_rows("SELECT * FROM login_throttle") == []
     fail(world, "ann", times=5)
-    users.reset_password(world.session(boss), ann, "a temporary passphrase")
+    result = users.reset_password(world.session(boss), ann)
     assert world.master_rows("SELECT * FROM login_throttle") == []
-    auth.login(world.master, "ann", "a temporary passphrase")
+    auth.login(world.master, "ann", result.temporary_password)
 
 
 def test_recovery_throttle_key_stays_literal(world, clock):
@@ -186,17 +186,18 @@ def test_a_lock_still_counts_until_it_is_idle_for_a_day(world, clock):
     assert error.value.retry_after == auth.MAX_LOCK_SECONDS          # the count was not reset by the purge
 
 
-def test_a_temporary_password_never_reaches_the_log_when_the_save_fails(world, log_file):
+def test_a_temporary_password_never_reaches_the_log_when_the_save_fails(world, log_file, monkeypatch):
     import sqlite3
     from modules.services.errors import SaveFailedError
     boss, ann = world.user("boss", master=True), world.user("ann")
-    temporary = "Temp-Pa55-MARKER-reset"
+    temporary = "QQQQ-WWWW-EEEE-RRRR"
+    monkeypatch.setattr(passwords, "generate_temporary_password", lambda: temporary)
     conn = sqlite3.connect(world.master)
     conn.execute("CREATE TRIGGER boom BEFORE UPDATE OF password_hash ON app_user BEGIN SELECT RAISE(ABORT, 'x'); END")
     conn.commit()
     conn.close()
     with pytest.raises(SaveFailedError):
-        users.reset_password(world.session(boss), ann, temporary)
+        users.reset_password(world.session(boss), ann)
     text = log_file.read_text(encoding="utf-8")
     assert "a database error stopped a save" in text
     for form in (temporary, temporary.lower(), temporary.upper(), "scrypt$"):

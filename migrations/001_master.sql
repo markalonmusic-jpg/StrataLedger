@@ -79,7 +79,12 @@ CREATE TABLE "app_user" (
     is_active INTEGER DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     is_master INTEGER NOT NULL DEFAULT 0 CHECK (is_master IN (0, 1)),
-    must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1))
+    must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
+    -- PW1: a generated temporary password stops working this long after it was issued (72 hours). NULL: no expiry.
+    temp_password_expires_at TEXT,
+    -- Q17 A: every reset, password change, backup-code use and Master recovery adds 1; a Session started under an
+    -- older value is signed out at its next service call.
+    session_epoch INTEGER NOT NULL DEFAULT 0
 );
 
 -- Who is writing. One row; the service layer sets it inside each write
@@ -118,7 +123,9 @@ CREATE TABLE auth_event (
     event_type TEXT NOT NULL CHECK (event_type IN ('Login', 'Login failed', 'Locked', 'Password changed',
         'Password reset', 'First Master created', 'Master recovered', 'Recovery failed', 'Denied', 'Company exported',
         'Installation key created', 'Installation key rewrapped', 'Recovery code issued', 'Ledger key created',
-        'Ledger key rotated', 'Ledger key lost', 'Installation key replaced')),
+        'Ledger key rotated', 'Ledger key lost', 'Installation key replaced', 'Temporary password issued',
+        'Backup codes issued', 'Backup codes not issued', 'Backup code used', 'Backup code failed', 'Master password changed',
+        'Recovery paused')),
     username TEXT,
     user_id INTEGER,
     actor_user_id INTEGER,
@@ -134,12 +141,29 @@ CREATE TABLE master_recovery (
     created_at TEXT NOT NULL
 );
 
+-- PW5: personal backup codes. Ten rows per set, each code stored only as a scrypt hash with its own salt. A
+-- reissue adds a new set and marks the old one superseded. Append-only except used_at and superseded_at, each
+-- set once. Not audited, so a hash never reaches audit_log; auth_event records who issued and used codes.
+CREATE TABLE user_backup_code (
+    user_id INTEGER NOT NULL REFERENCES app_user(user_id),
+    set_id INTEGER NOT NULL CHECK (set_id >= 1),
+    slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 10),
+    code_hash TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    issued_by INTEGER NOT NULL REFERENCES app_user(user_id),
+    used_at TEXT,
+    superseded_at TEXT,
+    PRIMARY KEY (user_id, set_id, slot)
+);
+
 INSERT INTO audit_context (id) VALUES (1);
 
 
 -- ---------------------------------------------------------------------------
 -- Indexes
 -- ---------------------------------------------------------------------------
+
+CREATE INDEX idx_user_backup_code_issued_by ON user_backup_code (issued_by);
 
 CREATE UNIQUE INDEX app_user_one_master ON app_user (is_master) WHERE is_master = 1;
 
@@ -195,6 +219,22 @@ BEGIN
     SELECT RAISE(ABORT, 'auth_event is append-only');
 END;
 
+CREATE TRIGGER user_backup_code_no_delete
+BEFORE DELETE ON user_backup_code
+BEGIN
+    SELECT RAISE(ABORT, 'user_backup_code rows are never deleted');
+END;
+
+CREATE TRIGGER user_backup_code_guard_update
+BEFORE UPDATE ON user_backup_code
+WHEN NEW.user_id IS NOT OLD.user_id OR NEW.set_id IS NOT OLD.set_id OR NEW.slot IS NOT OLD.slot
+  OR NEW.code_hash IS NOT OLD.code_hash OR NEW.issued_at IS NOT OLD.issued_at OR NEW.issued_by IS NOT OLD.issued_by
+  OR (OLD.used_at IS NOT NULL AND NEW.used_at IS NOT OLD.used_at)
+  OR (OLD.superseded_at IS NOT NULL AND NEW.superseded_at IS NOT OLD.superseded_at)
+BEGIN
+    SELECT RAISE(ABORT, 'user_backup_code changes only used_at and superseded_at, once each');
+END;
+
 CREATE TRIGGER auth_event_no_delete
 BEFORE DELETE ON auth_event
 BEGIN
@@ -223,7 +263,9 @@ BEGIN
             'is_active', NEW.is_active,
             'created_at', NEW.created_at,
             'is_master', NEW.is_master,
-            'must_change_password', NEW.must_change_password),
+            'must_change_password', NEW.must_change_password,
+            'temp_password_expires_at', NEW.temp_password_expires_at,
+            'session_epoch', NEW.session_epoch),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -246,7 +288,9 @@ BEGIN
             'is_active', OLD.is_active,
             'created_at', OLD.created_at,
             'is_master', OLD.is_master,
-            'must_change_password', OLD.must_change_password),
+            'must_change_password', OLD.must_change_password,
+            'temp_password_expires_at', OLD.temp_password_expires_at,
+            'session_epoch', OLD.session_epoch),
         json_object(
             'user_id', NEW.user_id,
             'username', NEW.username,
@@ -259,6 +303,8 @@ BEGIN
             'created_at', NEW.created_at,
             'is_master', NEW.is_master,
             'must_change_password', NEW.must_change_password,
+            'temp_password_expires_at', NEW.temp_password_expires_at,
+            'session_epoch', NEW.session_epoch,
             'password_changed', NEW.password_hash IS NOT OLD.password_hash),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
@@ -282,7 +328,9 @@ BEGIN
             'is_active', OLD.is_active,
             'created_at', OLD.created_at,
             'is_master', OLD.is_master,
-            'must_change_password', OLD.must_change_password),
+            'must_change_password', OLD.must_change_password,
+            'temp_password_expires_at', OLD.temp_password_expires_at,
+            'session_epoch', OLD.session_epoch),
         NULL,
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;

@@ -12,15 +12,19 @@ a parent covers its subsidiaries). On top of that:
   inherited from a parent). The Master needs no access rows and cannot be
   deactivated.
 * deactivate_user is Master only (a user can belong to clients the Admin cannot see).
-* reset_password: the Master for anyone; others with company.users.manage only
-  for users in their companies, never for the Master or anyone holding Admin.
+* reset_password (PW1-PW4, PW7): the app generates a temporary password that expires after 72 hours and signs the
+  user out everywhere; "Also make new backup codes" is on by default. The Master resets anyone but the Master;
+  others need user.reset_password in the ONE company the target belongs to (AA-02: a person in two or more
+  companies is the Master's to reset), and never for the Master or anyone holding Admin.
 * A non-Master creating a user whose email exists gets a neutral message.
 * own_profile / update_own_profile: any signed-in, active user reads and changes their own name and email;
   no company permission applies (owner, 2026-11-28, security Phase 1). Passwords change only through
   auth.change_password.
 """
-from modules.services import auth, authz, passwords
-from modules.services.auth import _Actor, active_user, require_master
+from datetime import timedelta
+
+from modules.services import auth, authz, backup_codes, passwords
+from modules.services.auth import _Actor, _HoldsACode, _iso, active_user, require_master
 from modules.services.authz import authorize
 from modules.services.context import ServiceContext
 from modules.services.errors import ConfirmationRequiredError, NotFoundError, ValidationError
@@ -29,12 +33,24 @@ from modules.services.tx import read_connection, write_transaction
 
 NEUTRAL_EMAIL = "This person may already have an account. Ask your Master to grant access."
 USERS_MANAGE = "company.users.manage"
+RESET_PASSWORD = "user.reset_password"
 # The refusals a person sees (R27: the code goes to the denial log only).
 ADMIN_ROLE_IS_THE_MASTERS = "Only the Master can give someone the Admin role; ask the Master."
 BROADER_ROLE = "You can only assign a role whose permissions your own role also has; ask an Admin."
 ADMIN_CHANGE_IS_THE_MASTERS = "Only the Master can change or remove an Admin's access; ask the Master."
 RESET_MASTER_OR_ADMIN = "Only the Master can reset the password of the Master or an Admin; ask the Master."
 RESET_OUTSIDE = "You can reset passwords only for users in a company where you manage users; ask an Admin."
+RESET_SEVERAL = "This person belongs to more than one company, so only the Master can reset their password."
+RESET_SELF = "Use change password for your own account"
+RESET_MASTER = "The Master's password changes only with the recovery code; there is no reset."
+
+
+class TemporaryPassword(_HoldsACode):
+    """A reset's result, shown once: the generated temporary password, when it expires and, when asked for, the new
+    backup codes. The secrets are redacted from repr and str; not picklable or copyable."""
+    _FIELDS = ("temporary_password", "expires_at", "backup_codes")
+    _SECRET_FIELDS = ("temporary_password", "backup_codes")
+    __slots__ = ("_temporary_password", "_expires_at", "_backup_codes")
 
 
 # --- Users -------------------------------------------------------------------------------------
@@ -42,7 +58,7 @@ RESET_OUTSIDE = "You can reset passwords only for users in a company where you m
 def create_user(session, username, password, first_name, last_name, email, *, company_id=None, role_code=None):
     """Create a user; with company_id and role_code, also grant access there. Returns the user_id."""
     auth.check_username(username)
-    passwords.check_password_policy(password)
+    passwords.check_password_policy(password, username)
     auth.check_person(first_name, last_name, email)
     if (company_id is None) != (role_code is None):
         raise ValidationError("Give both a company and a role, or neither")
@@ -85,20 +101,36 @@ def deactivate_user(session, target_user_id):
         _check_admins_kept(conn, before)
 
 
-def reset_password(session, target_user_id, new_password):
-    """Set a temporary password; the user must change it at next login."""
-    passwords.check_password_policy(new_password)
+def reset_password(session, target_user_id, *, new_backup_codes=True):
+    """Give a user a generated temporary password (PW4) that works for 72 hours (PW1); they must change it at the next
+    sign-in and every session they have is signed out. With new_backup_codes (the default, PW7) their old set is
+    superseded in the same transaction and the new codes come back with the password. Returns TemporaryPassword."""
     actor = active_user(session)
     target = _target(session, target_user_id)
     if target["user_id"] == actor["user_id"]:
-        raise ValidationError("Use change password for your own account")
+        raise ValidationError(RESET_SELF)
     authorize_reset(session, actor, target)
+    if target["is_master"] == 1:
+        raise ValidationError(RESET_MASTER)
+    temporary = passwords.generate_temporary_password()
+    password_hash = passwords.hash_password(passwords.normalize_temporary_password(temporary))
+    prepared = backup_codes.prepare_set() if new_backup_codes else None
+    now = auth._now()
+    expires_at = _iso(now + timedelta(hours=auth.TEMP_PASSWORD_HOURS))
     with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
-        conn.execute("UPDATE app_user SET password_hash = ?, must_change_password = 1 WHERE user_id = ?",
-                     (passwords.hash_password(new_password), target_user_id))
+        auth.apply_new_password(conn, target_user_id, password_hash, must_change=True, temp_expires_at=expires_at)
         auth.clear_throttle(conn, target["username"])
+        auth.clear_throttle(conn, auth.BACKUP_THROTTLE_PREFIX + target["username"])
+        auth._insert_event(conn, "Temporary password issued", username=target["username"], user_id=target_user_id,
+                           actor_user_id=session.user_id)
         auth._insert_event(conn, "Password reset", username=target["username"], user_id=target_user_id,
                            actor_user_id=session.user_id)
+        if prepared is not None:
+            backup_codes.insert_set(conn, target_user_id, session.user_id, prepared, now)
+        else:
+            auth._insert_event(conn, "Backup codes not issued", username=target["username"],
+                               user_id=target_user_id, actor_user_id=session.user_id)
+    return TemporaryPassword(temporary, expires_at, tuple(prepared.codes) if prepared is not None else None)
 
 
 def own_profile(session):
@@ -129,20 +161,30 @@ def update_own_profile(session, first_name, last_name, email):
 
 
 def authorize_reset(session, actor, target):
-    """The Master may reset anyone; others need company.users.manage in a company where the
-    target has access, and may never reset the Master or a user holding Admin anywhere."""
+    """The Master may reset anyone. Anyone else needs user.reset_password in the ONE company the target belongs to
+    (a person in two or more companies, or none, is not theirs to reset), and may never reset the Master or a user
+    holding Admin anywhere. Checked at reset time, so a person who has since joined a second company is refused."""
     if actor["is_master"] == 1:
         return
     if target["is_master"] == 1 or _holds_admin_anywhere(session, target["user_id"]):
-        auth._deny_master(session, USERS_MANAGE, RESET_MASTER_OR_ADMIN)
-    for company_id in _granted_companies(session, target["user_id"]):
-        try:
-            context = _company_context(session, company_id)
-        except (NotFoundError, ValidationError):
-            continue
-        if authz.is_allowed(context, USERS_MANAGE):
-            return
-    auth._deny_master(session, USERS_MANAGE, RESET_OUTSIDE)
+        auth._deny_master(session, RESET_PASSWORD, RESET_MASTER_OR_ADMIN)
+    memberships = _member_companies(session, target["user_id"])
+    if not memberships:
+        auth._deny_master(session, RESET_PASSWORD, RESET_OUTSIDE)
+    if len(memberships) > 1:
+        holds = False
+        for company_id in memberships:
+            try:
+                holds = holds or authz.is_allowed(_company_context(session, company_id), RESET_PASSWORD)
+            except (NotFoundError, ValidationError):
+                continue
+        auth._deny_master(session, RESET_PASSWORD, RESET_SEVERAL if holds else RESET_OUTSIDE)
+    try:
+        context = _company_context(session, memberships[0])
+    except (NotFoundError, ValidationError):
+        auth._deny_master(session, RESET_PASSWORD, RESET_OUTSIDE)
+    if not authz.is_allowed(context, RESET_PASSWORD):
+        auth._deny_master(session, RESET_PASSWORD, RESET_OUTSIDE)
 
 
 # --- Access ----------------------------------------------------------------------------------
@@ -328,12 +370,13 @@ def _holds_admin_anywhere(session, user_id):
         conn.close()
 
 
-def _granted_companies(session, user_id):
-    """Companies the user can reach: Grant rows and every subsidiary below them."""
+def _member_companies(session, user_id):
+    """The companies the user is a member of: their Grant rows (an inherited subsidiary is not another membership)."""
     conn = read_connection(session.master_db_path)
     try:
-        companies = [r[0] for r in conn.execute("SELECT company_id FROM company_registry")]
-        return [c for c in companies if authz._access_roles(conn, user_id, c)]
+        return [r[0] for r in conn.execute(
+            "SELECT company_id FROM user_company_access WHERE user_id = ? AND access_mode = 'Grant' "
+            "ORDER BY company_id", (user_id,))]
     finally:
         conn.close()
 

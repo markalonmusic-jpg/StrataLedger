@@ -1,7 +1,26 @@
-# Password recovery design (DESIGN, NOT BUILT)
+# Password recovery design (services BUILT in step 2.8a, 2026-11-30; screens and email not built)
 
-**Date:** 2026-11-12 · **Status:** design; the open questions are decided (PW1-PW11 in
-docs/decisions_2026-11-11.md, section 12 below). Nothing here is built.
+**Date:** 2026-11-12 · **Status:** the open questions are decided (PW1-PW11 in
+docs/decisions_2026-11-11.md, section 12 below). **Built in step 2.8a (2026-11-30, branch
+phase2.8a-password-recovery):** sections 1 to 5 as services and tests. Not built: the screens (Phase 3), optional email
+(section 6) and TOTP (section 7). **Where the build differs from the text below (the build wins):**
+* The epoch column is `app_user.session_epoch` (Area 18, Q17 A), not `credential_epoch`; it is added by every
+  password change, reset, backup-code recovery and Master recovery, and `Session` carries it.
+* `users.reset_password(session, target, *, new_backup_codes=True)` takes no typed password and returns a redacted
+  `TemporaryPassword` (password, expiry, codes). `auth.change_password` returns the caller's new `Session`.
+* `auth.change_password` refuses the Master (PW9); `change_master_password` needs the current password and the code.
+* A temporary password is hashed without dashes and accepted with or without dashes and spaces, in any case, while
+  it is pending.
+* The installation-wide pause counts recovery failures from `auth_event` ("Backup code failed", "Recovery failed")
+  and records "Recovery paused"; there is no `#forgot-all` throttle row. The Master's own password change is not
+  paused by it; only "Forgot password" paths are.
+* Backup codes: `modules/services/backup_codes.py`; one `issue_own_set(session, password)` makes the first set and
+  every reissue; `issue_set_for` is the Admin or Master path; `recover_with_code` is Forgot password. A superseded
+  set is marked in `superseded_at`; `used_at` and `superseded_at` are the only columns that change.
+* Events added: "Temporary password issued", "Backup codes issued", "Backup codes not issued" (an Admin turned off
+  the new-codes option), "Backup code used", "Backup code failed", "Master password changed", "Recovery paused".
+  The slot of a used code is not recorded in `auth_event` (it has no field); `user_backup_code.used_at` shows it.
+* `login` reports the PW11 prompt as `Session.backup_codes_prompt`.
 
 **Owner decisions this design follows:**
 * v1.0 ships two recovery paths:
@@ -35,10 +54,10 @@ Read with:
   * Stored only as a scrypt hash in `master_recovery`.
   * `recover_master(code, new_password)` sets a new Master password and issues a new code at once, throttled
     under its own key.
-* **Admin reset:** `users.reset_password(session, target, new_password)`.
-  * The Admin types the temporary password.
+* **Admin reset (before 2.8a; the old API, kept for history):** `users.reset_password(session, target, new_password)`.
+  * The Admin typed the temporary password.
   * The user must change it at next sign-in (`must_change_password`).
-  * It needs `company.users.manage` in a company where the target has access.
+  * It needed `company.users.manage` in a company where the target has access.
   * An Admin can reset neither the Master nor a user who is Admin anywhere; the Master can reset anyone.
   * It is logged as "Password reset" in `auth_event`.
 * **Sessions:** a `Session` is plain data held by the running app. Services re-read the user on every call
@@ -76,9 +95,9 @@ Read with:
     temporary password and the 10 new codes once (the same Copy, Print and "I have handed this over" pattern).
     At the next sign-in, after the forced change, the user is prompted to make their own set (PW11, section 2).
   * Off: the user's existing codes stay valid and untouched.
-* **Audit:** `auth_event` "Temporary password issued" (actor, target, whether new backup codes were made), then
-  "Backup codes issued" (actor, user, set id) when they were, then "Password changed" when the user sets their
-  own.
+* **Audit:** `auth_event` "Temporary password issued" (actor, target) and "Password reset", then "Backup codes
+  issued" (actor, user) when new codes were made or "Backup codes not issued" when the option was turned off, then
+  "Password changed" when the user sets their own.
 
 ## 2. Personal backup codes (v1.0)
 
@@ -97,7 +116,7 @@ Read with:
 
   The screen advises: "Keep them somewhere other than this computer." When an Admin reissues, the Admin sees
   the codes once and hands them over like a temporary password.
-* **Prompt after an Admin-made set (PW11):** when the user's current set was issued by someone else (its
+* **Prompt after an Admin-made set (PW11; built as `Session.backup_codes_prompt`):** when the user's current set was issued by someone else (its
   `issued_by` is not the user), every sign-in, after any forced password change, shows: "Your administrator
   made these backup codes, so they have seen them. Make your own set now?" with "Make new codes" (the user's
   own reissue, which needs their current password, just entered) and "Later" (goes into the app). The prompt
@@ -112,6 +131,8 @@ Read with:
   * `code_hash` is a scrypt hash with its own 16-byte salt, the same function as passwords;
   * the plain code is never stored and never logged;
   * append-only except `used_at`, which is set once; a reissue marks the old set superseded.
+* **First set (as built):** `issue_own_set(session, password)` after the first forced change; the password just
+  chosen is the proof, so a signed-in session with no password cannot make codes.
 * **Using a code** ("Forgot password" on the sign-in screen):
   1. The user enters username, one backup code, and the new password twice, on one form and in one submit.
   2. The service hashes the input against **all 10 slots** of the user's current set. Used or superseded slots,
@@ -168,9 +189,10 @@ The constant 10 checks per attempt also slow automated guessing on the machine i
 
   Each key gives 5 wrong attempts, then a cooling-off of 30 seconds that doubles per further failure up to 15
   minutes (PW8; these are today's values). A success clears that key.
-* **Per installation:** a new key `#forgot-all` counts every failed recovery attempt (backup code or recovery
-  code) for any username. It allows 20 failures in 15 minutes, then pauses "Forgot password" for everyone for 15
-  minutes (PW8). Password sign-in is not paused by it. This stops spraying many usernames.
+* **Per installation:** every failed recovery attempt (backup code or Master recovery code) for any username is
+  counted from `auth_event`. 20 failures in 15 minutes write "Recovery paused" and pause "Forgot password" for
+  everyone for 15 minutes (PW8). Password sign-in and the signed-in Master's change are not paused by it. This
+  stops spraying many usernames.
 * **Wording:**
   * locked: "Too many attempts. Try again in N minutes." (`LoginThrottledError` already carries the wait);
   * paused for everyone: "Password recovery is paused for a few minutes after many failed attempts."
@@ -183,15 +205,17 @@ The constant 10 checks per attempt also slow automated guessing on the machine i
 
 ## 5. After any reset or recovery
 
-* **Other sessions end.** Add a new `app_user.credential_epoch` integer, incremented in the same transaction by
-  every password change, reset, backup-code use and Master recovery.
+* **Other sessions end.** `app_user.session_epoch` (Area 18, Q17 A; the design first called it
+  `credential_epoch`), incremented in the same transaction by every password change, reset, backup-code use and
+  Master recovery.
   * The `Session` carries the epoch it signed in with.
   * `auth.active_user` compares it on every service call. On a mismatch it raises a new `SessionEndedError`:
     "Your password was changed. Sign in again."
   * This ends every other window or Remote Desktop session (P1) at its next action, without a session table.
 * **Audit entries** (`auth_event`, append-only): "Temporary password issued", "Password reset" (kept for the
-  admin action), "Password changed", "Backup codes issued", "Backup code used", "Backup code failed",
-  "Master password changed", "Master recovered", "Recovery failed", "Recovery code issued", "Recovery paused".
+  admin action), "Password changed", "Backup codes issued", "Backup codes not issued", "Backup code used",
+  "Backup code failed", "Master password changed", "Master recovered", "Recovery failed", "Recovery code issued",
+  "Recovery paused".
   The `auth_event.event_type` CHECK grows to match.
 * **Password policy**, for every new password:
   * 12 to 1024 characters (built);
