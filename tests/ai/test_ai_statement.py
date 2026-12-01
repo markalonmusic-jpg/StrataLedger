@@ -489,7 +489,36 @@ def test_claude_gets_a_schema_within_its_limits_and_its_replies_are_mapped_back(
     assert codes(result) == []
     for body in transport.bodies:
         schema = json.dumps(body["output_config"]["format"]["schema"])
-        assert not any(w in schema for w in ("anyOf", "minimum", "maxItems"))
+        assert not any(w in schema for w in ("anyOf", "minimum", "maxItems", "enum", "alternatives"))
+
+
+def test_a_grammar_refusal_in_a_statement_is_sent_once_more_per_schema_and_stays_one_call():
+    refusal = json.dumps({"error": {"type": "invalid_request_error", "message": "The compiled grammar is too large"}})
+    answers = [(400, refusal), (200, claude_body(wrapped(header(6, end="1005.00")))),
+               (400, refusal), (200, claude_body(wrapped(lines(line("5.00", page=1))))),
+               (200, claude_body(wrapped(lines())))]
+    sent, used = [], []
+
+    def transport(method, url, headers, body, timeout):
+        sent.append(load_json(body))
+        status, text = answers.pop(0)
+        return status, text.encode("utf-8")
+    result = S.read_statement(ClaudeReader("m-1", FakeKeyStore("k-1"), transport=transport), PDF, "application/pdf",
+                              today=TODAY, account_last4="1234", after_call=lambda *a: used.append(a))
+    assert codes(result) == [] and result.calls == 3 and used == [(70, 7, "read")] * 3
+    assert ["output_config" in b for b in sent] == [True, False, True, False, False]
+
+
+def test_a_statement_part_refused_in_both_forms_stops_the_read():
+    refusal = json.dumps({"error": {"type": "invalid_request_error", "message": "The compiled grammar is too large"}})
+    sent = []
+
+    def transport(*request):
+        sent.append(request)
+        return 400, refusal.encode("utf-8")
+    result = S.read_statement(ClaudeReader("m-1", FakeKeyStore("k-1"), transport=transport), PDF, "application/pdf",
+                              today=TODAY)
+    assert result.status == 400 and len(sent) == 2 and result.calls == 1
 
 
 @pytest.mark.parametrize("doc_type", [[], {}, None, 3])

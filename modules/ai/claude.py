@@ -9,21 +9,25 @@ takes 128 MB; a 25 MB file is about 33.4 MB once base64-encoded). The model id i
 Anthropic's pages read 2026-12-01 (Strata_Teams/ai_design/ai_build_plan_step2.md section 7):
     POST https://api.anthropic.com/v1/messages
     headers  Authorization: Bearer <key>, anthropic-version: 2026-10-21, content-type: application/json
-    {"model": ..., "max_tokens": ..., "system": <instructions>,
+    {"model": ..., "max_tokens": ..., "system": [<instructions>, <guide>],
      "messages": [{"role": "user", "content": [<document or image block>, {"type": "text", "text": <type hint>}]}],
      "output_config": {"format": {"type": "json_schema", "schema": {...}}}}
     reply: content[] text blocks hold the JSON; stop_reason end_turn / max_tokens / refusal / ...;
            usage.input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens (thinking included)
 
-The schema, adapted here only (fields.py and the validator are unchanged): structured outputs allow at most 16
-parameters with a union (anyOf or a type array) and 24 optional parameters, need `additionalProperties: false`, and do
-not support `maxItems` or `minimum`. Our reply schema makes every value nullable, so it is sent with no unions inside:
-a missing value is "" (a choice list also accepts ""), a missing page is 0, `alternatives` is required (an empty
-list when there are none), the optional ready-mix group is always present, and `maxItems` / `minimum` are dropped.
-Only the `{"document": anyOf[...]}` wrapper keeps one union. The reply is mapped back before the validator sees it:
-found false clears the value, "" and page 0 become null, a group with nothing found becomes null, and a choice that
-differs only in capitalization takes the schema's spelling (the pages say enum case is not guaranteed). The
-validator then checks every reply in full; anything unexpected is passed on as it came, and the validator refuses it.
+The schema, adapted here only (fields.py and the validator are unchanged). Claude compiles it into a grammar and refuses one
+that is too large (live test 2026-12-01), so a small one is sent: with a type hint only that type (no anyOf, no `other`);
+every value is a string; no choice lists and no maxItems / minimum; each field keeps value, as_printed, page and found, all
+required, and `alternatives` is not sent. A missing value is "", a missing page 0, the ready-mix group always present. What
+the schema no longer says (the type code, the choices, true / false) is a second, fixed system block built from it.
+
+The reply is mapped back before the validator sees it: found false clears the value, "" and page 0 become null, a group
+with nothing found becomes null, "true" / "false" become a yes or no, a choice that differs only in capitalization takes
+the contract's spelling, and type `other` with nothing found gets the empty fields the contract wants. Anything else is
+passed on as it came, a repeated key included, and the validator, which checks every reply in full, refuses it.
+
+A 400 that says the grammar is too large is sent once more without `output_config`, the schema as text in the system
+prompt. That happens at most once per call, and the reader then goes straight to the text form for the same schema.
 
 A reply cut at `max_tokens` is "This file is too long to read in one go." (no retry); a `refusal` has its own
 sentence. Failures are ProviderError with a fixed sentence: no URL, header, key, file or reply text rides along.
@@ -31,11 +35,12 @@ sentence. Failures are ProviderError with a fixed sentence: no URL, header, key,
 import base64
 import json
 
-from modules.ai.fields import DOCUMENT_TYPES, Field, GroupField, ListField
+from modules.ai.fields import DOCUMENT_TYPES, OTHER, YES_NO, Field, GroupField, ListField
 from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_SECONDS, TOO_LONG, WRAPPER_KEY,
-                              WRONG_KIND, count, load_json, model_id, require_file, require_https, safe_token,
-                              status_error, https_transport, wrap)
-from modules.ai.instructions import READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text
+                              WRONG_KIND, count, grammar_too_large, load_json, model_id, require_file, require_https,
+                              safe_token, status_error, https_transport, wrap)
+from modules.ai.instructions import (CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, READER_INSTRUCTIONS, TYPE_HINT_TEXT,
+                                     statement_text)
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.statement_fields import DIRECTIONS, LINES_CODE, STATEMENT
 
@@ -43,7 +48,7 @@ BASE_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_VERSION = "2026-10-21"
 MAX_TOKENS = 16000                # planning figure: thinking tokens count toward it on models that think
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
-_DROPPED_KEYWORDS = ("maxItems", "minimum", "maximum")
+_DROPPED_KEYWORDS = ("enum", "maxItems", "minimum", "maximum")
 _VALUE_KEYS = {"value", "as_printed", "page", "found", "alternatives"}
 
 
@@ -58,28 +63,59 @@ def _without_null(schema):
     return schema
 
 
-def _claude_schema(schema):
-    """The contract schema rewritten without inner unions, optional keys or unsupported keywords."""
-    if isinstance(schema, list):
-        return [_claude_schema(s) for s in schema]
+def _code(branch):
+    return branch["properties"]["type"]["enum"][0]
+
+
+def _branches(schema):
+    """The document types in the schema sent: one when there is a hint (its `other` branch is left out)."""
+    branches = schema.get("anyOf", [schema])
+    named = [b for b in branches if _code(b) != OTHER]
+    return named if len(named) == 1 else branches
+
+
+def _small(schema):
+    """The contract schema without unions, choice lists, unsupported keywords, optional keys or alternatives."""
     if not isinstance(schema, dict):
         return schema
     schema = _without_null(schema)
-    out = {k: _claude_schema(v) for k, v in schema.items() if k not in _DROPPED_KEYWORDS}
-    props = out.get("properties")
-    if out.get("type") == "object" and isinstance(props, dict):
-        if set(props) == _VALUE_KEYS:                       # one value: every part required, nothing nullable
-            value = props["value"]
-            if "enum" in value:
-                value = dict(value, enum=list(value["enum"]) + [""])
-            props = dict(props, value=value)
-        out["properties"] = props
-        out["required"] = list(props)
+    out = {k: _small(v) for k, v in schema.items() if k not in _DROPPED_KEYWORDS}
+    if isinstance(schema.get("properties"), dict):
+        props = {name: _small(part) for name, part in schema["properties"].items()}
+        if set(props) == _VALUE_KEYS:
+            del props["alternatives"]
+            props["value"] = {"type": "string"}
+        out["properties"], out["required"] = props, list(props)
     return out
 
 
 def claude_reply_schema(schema):
-    return wrap(_claude_schema(schema))
+    parts = [_small(b) for b in _branches(schema)]
+    return wrap(parts[0] if len(parts) == 1 else {"anyOf": parts})
+
+
+def _rules(schema, name=""):
+    """A line for each choice list and yes/no value in one document type's schema."""
+    schema = _without_null(schema)
+    props = schema.get("properties", {})
+    if set(props) == _VALUE_KEYS:
+        return _rules(props["value"], name)
+    if "enum" in schema:
+        return [f"{name} is exactly one of: {', '.join(schema['enum'])}."]
+    if schema.get("type") == "boolean":
+        return [f"{name} is true or false, as text."]
+    if schema.get("type") == "array":
+        return _rules(schema["items"], name)
+    return [line for key, part in props.items() for line in _rules(part, key)]
+
+
+def reply_guide(schema):
+    """The second system block: only fixed words and the contract's own names and choices."""
+    lines = [CLAUDE_REPLY_TEXT]
+    for branch in _branches(schema):
+        rules = _rules(dict(branch, properties={k: v for k, v in branch["properties"].items() if k != "type"}))
+        lines.append(" ".join([f"When type is {_code(branch)}:"] + rules) if rules else f"type may be {_code(branch)}.")
+    return "\n".join(lines)
 
 
 def _map_value(item, field):
@@ -92,6 +128,8 @@ def _map_value(item, field):
     value = item.get("value")
     if value == "":
         item["value"] = None
+    elif field.kind == YES_NO and isinstance(value, str) and value.lower() in ("true", "false"):
+        item["value"] = value.lower() == "true"
     elif field.choices and isinstance(value, str) and value not in field.choices:
         same = [c for c in field.choices if c.lower() == value.lower()]
         if len(same) == 1:
@@ -124,6 +162,19 @@ def _map_object(obj, entries):
     return out
 
 
+def _nothing_found(item):
+    """True for fields that hold no value at all."""
+    if isinstance(item, dict):
+        return item["found"] is False if "found" in item else all(_nothing_found(v) for v in item.values())
+    return item == []
+
+
+def _once(pairs):
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("a repeated key")             # passed on as it came; the validator refuses it
+    return dict(pairs)
+
+
 def _map_line(line):
     """A statement line whose direction differs from the schema's only in capitalization takes its spelling."""
     direction = line.get("direction") if isinstance(line, dict) else None
@@ -135,7 +186,7 @@ def _map_line(line):
 def map_reply(text):
     """Claude's reply mapped back to the contract shape (unwrapped), or the text unchanged if it is not the shape."""
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_once)
     except (ValueError, TypeError, RecursionError):
         return text
     if not (isinstance(data, dict) and set(data) == {WRAPPER_KEY} and isinstance(data[WRAPPER_KEY], dict)):
@@ -147,6 +198,8 @@ def map_reply(text):
     known = STATEMENT if doc_type == STATEMENT.code else DOCUMENT_TYPES.get(doc_type)
     if known is not None and isinstance(document.get("fields"), dict):
         document = dict(document, fields=_map_object(document["fields"], known.fields))
+    if doc_type == OTHER and isinstance(document.get("fields"), dict) and _nothing_found(document["fields"]):
+        document = dict(document, fields={})
     if doc_type == LINES_CODE and isinstance(document.get("lines"), list):
         document = dict(document, lines=[_map_line(line) for line in document["lines"]])
     return json.dumps(document)                        # `other`, or a shape the validator will refuse
@@ -167,6 +220,7 @@ class ClaudeReader(ReaderProvider):
         self._key_source = key_source
         self._transport = transport
         self._max_tokens = max_tokens
+        self._too_large = set()                        # schemas Claude refused as too large a grammar
 
     def __repr__(self):
         return f"ClaudeReader(model={self._model!r})"
@@ -188,7 +242,8 @@ class ClaudeReader(ReaderProvider):
         content = [block]
         if text is not None:
             content.append({"type": "text", "text": text})
-        body = {"model": self._model, "max_tokens": self._max_tokens, "system": READER_INSTRUCTIONS,
+        body = {"model": self._model, "max_tokens": self._max_tokens,
+                "system": [{"type": "text", "text": READER_INSTRUCTIONS}, {"type": "text", "text": reply_guide(schema)}],
                 "messages": [{"role": "user", "content": content}],
                 "output_config": {"format": {"type": "json_schema", "schema": claude_reply_schema(schema)}}}
         return f"{self._base_url}/messages", body
@@ -200,11 +255,20 @@ class ClaudeReader(ReaderProvider):
         return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)))
 
     def _send(self, url, body):
-        status, raw = self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"),
-                                      TIMEOUT_SECONDS)
+        schema = json.dumps(body["output_config"]["format"]["schema"], separators=(",", ":"))
+        as_text = dict(body, system=body["system"] + [{"type": "text", "text": CLAUDE_SCHEMA_TEXT + schema}])
+        del as_text["output_config"]
+        known = schema in self._too_large
+        status, raw = self._post(url, as_text if known else body)
+        if not known and status == 400 and grammar_too_large(raw):
+            self._too_large.add(schema)
+            status, raw = self._post(url, as_text)     # the only retry of this kind
         if status != 200:
             raise status_error(status)
         return self._parse_reply(raw)
+
+    def _post(self, url, body):
+        return self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"), TIMEOUT_SECONDS)
 
     def _headers(self):
         key = self._key_source()

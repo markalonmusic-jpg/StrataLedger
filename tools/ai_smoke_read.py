@@ -180,6 +180,12 @@ def _schema_for(args):
     return sent(fields.reply_schema(args.type))
 
 
+def _worth_printing(detail, sentence):
+    """A provider that refused did answer, so that detail is printed only when it truly did not."""
+    return bool(detail) and (detail != "the provider did not answer"
+                             or sentence in (https.TIMED_OUT, https.OFFLINE, https.NO_REPLY))
+
+
 def _statement(args, reader, data, mime_type):
     """A statement takes several calls; each prints its tokens, so the cost of sending the whole file again shows."""
     used = []
@@ -196,7 +202,7 @@ def _statement(args, reader, data, mime_type):
         print(f"Not read: {result.refusal}")
         if result.status is not None:
             print(f"HTTP status {result.status}.")
-        if result.detail:
+        if _worth_printing(result.detail, result.refusal):
             print(f"Detail: {result.detail}")
         return 1
     statement = result.statement
@@ -264,9 +270,9 @@ def main(argv=None):
         print(f"Not read ({failure.kind}): {failure.message}")
         if failure.status is not None:
             print(f"HTTP status {failure.status}.")
-            if failure.status == 400:
+            if failure.status == 400 and args.provider == "gemini":
                 print("Try --schema-style responseFormat, or check the model id with --list-models.")
-        if failure.detail:
+        if _worth_printing(failure.detail, failure.message):
             print(f"Detail: {failure.detail}")
         return 1
     read = outcome.result

@@ -4,7 +4,9 @@ ai_build_plan_step2.md section 7): content[] blocks of type text (and thinking),
 refusal with stop_details, usage.input_tokens / cache_*_input_tokens / output_tokens, the models list's data[] with
 capabilities, has_more and last_id."""
 import base64
+import io
 import json
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -12,8 +14,9 @@ import pytest
 from modules.ai import claude as C
 from modules.ai import fields as F
 from modules.ai import https as H
+from modules.ai import statement_fields as SF
 from modules.ai.ai_key import FakeKeyStore
-from modules.ai.instructions import READER_INSTRUCTIONS
+from modules.ai.instructions import CLAUDE_SCHEMA_TEXT, READER_INSTRUCTIONS
 from modules.ai.provider import ProviderError
 from modules.ai.providers import PROVIDERS, key_ref, reader_for
 from modules.ai.reader import read_document, summary_for
@@ -68,7 +71,8 @@ def test_a_pdf_is_one_messages_call_with_a_document_block_the_system_prompt_and_
     body = json.loads(request["body"])
     assert set(body) == {"model", "max_tokens", "system", "messages", "output_config"}   # no tools, cache, search
     assert body["model"] == "model-under-test" and body["max_tokens"] == C.MAX_TOKENS
-    assert body["system"] == READER_INSTRUCTIONS
+    assert body["system"] == [{"type": "text", "text": READER_INSTRUCTIONS},
+                              {"type": "text", "text": C.reply_guide(F.reply_schema("vendor_bill"))}]
     (message,) = body["messages"]
     assert message["role"] == "user"
     document, hint = message["content"]
@@ -142,12 +146,200 @@ def test_the_schema_fits_the_documented_structured_output_limits(hint):
     schema = C.claude_reply_schema(F.reply_schema(hint))
     nodes = list(_walk(schema))
     unions = [n for n in nodes if "anyOf" in n or isinstance(n.get("type"), list)]
-    assert len(unions) == 1 <= 16                                  # only the {"document": anyOf[...]} wrapper
+    assert len(unions) == (1 if hint is None else 0)               # with a hint: one type, no anyOf, no `other`
     objects = [n for n in nodes if n.get("type") == "object"]
     assert all(n.get("additionalProperties") is False for n in objects)
     assert sum(len(set(n["properties"]) - set(n["required"])) for n in objects) == 0 <= 24
-    assert not any(k in n for n in nodes for k in ("maxItems", "minimum", "maximum", "oneOf", "not"))
+    assert not any(k in n for n in nodes for k in ("enum", "maxItems", "minimum", "maximum", "oneOf", "not"))
     assert not any(n.get("type") == "null" for n in nodes)
+
+
+# Compact JSON characters sent, wrapper included, measured 2026-12-01. Before: 7128, 7309, 6531, 20314, 3345, 658.
+SIZES = {"vendor_bill": 5334, "delivery_ticket": 5521, "vendor_intake": 4750, None: 15627, "statement_header": 2608,
+         "statement_lines": 606}
+
+
+def contract_schema(name):
+    if name in ("statement_header", "statement_lines"):
+        return SF.header_schema() if name == "statement_header" else SF.lines_schema()
+    return F.reply_schema(name)
+
+
+@pytest.mark.parametrize("name", list(SIZES))
+def test_the_schema_sent_is_no_larger_than_measured(name):
+    sent = json.dumps(C.claude_reply_schema(contract_schema(name)), separators=(",", ":"))
+    assert len(sent) <= SIZES[name]
+
+
+@pytest.mark.parametrize("name", list(SIZES))
+def test_every_field_keeps_value_as_printed_page_and_found_and_every_value_is_text(name):
+    schema = C.claude_reply_schema(contract_schema(name))
+    values = [n["properties"] for n in _walk(schema)
+              if n.get("type") == "object" and "as_printed" in n.get("properties", {})]
+    assert values or name == "statement_lines"
+    assert all(v == {"value": {"type": "string"}, "as_printed": {"type": "string"}, "page": {"type": "integer"},
+                     "found": {"type": "boolean"}} for v in values)
+    assert "alternatives" not in json.dumps(schema)
+
+
+@pytest.mark.parametrize("name", list(SIZES))
+def test_the_guide_names_every_type_code_and_choice_the_schema_left_out(name):
+    contract = contract_schema(name)
+    guide = C.reply_guide(contract)
+    for node in _walk(contract):
+        for word in node.get("enum", ()) if isinstance(node.get("enum"), list) else ():
+            assert word in guide, word
+    assert "signed is true or false" in guide or name not in (None, "vendor_intake")
+
+
+@pytest.mark.parametrize("name", ["vendor_bill", "delivery_ticket", "vendor_intake"])
+def test_the_one_type_sent_has_exactly_the_contracts_fields(name):
+    document = C.claude_reply_schema(F.reply_schema(name))["properties"]["document"]
+    assert set(document["properties"]) == {"type", "fields"}
+    assert list(document["properties"]["fields"]["properties"]) == [e.name for e in F.DOCUMENT_TYPES[name].fields]
+
+
+# --- Replies to the smaller schema, through the validator ---------------------------------------------------------
+
+def said(value):
+    return {"value": value, "as_printed": value, "page": 1, "found": True}
+
+
+NOTHING = {"value": "", "as_printed": "", "page": 0, "found": False}
+
+
+def intake(**values):
+    return {f.name: said(values[f.name]) if f.name in values else dict(NOTHING) for f in F.VENDOR_INTAKE.fields}
+
+
+def answer(fields, doc_type="vendor_intake", text=None):
+    text = json.dumps({"document": {"type": doc_type, "fields": fields}}) if text is None else text
+    return 200, json.dumps({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn",
+                            "usage": {"input_tokens": 70, "output_tokens": 7}}).encode()
+
+
+def read_intake(*answers):
+    transport = Recorder(*answers)
+    return read_document(reader(transport), PNG, "image/png", today="2026-12-01", type_hint="vendor_intake"), transport
+
+
+@pytest.mark.parametrize("word, expected", [("true", True), ("True", True), ("false", False)])
+def test_a_yes_or_no_sent_as_text_becomes_one(word, expected):
+    outcome, _ = read_intake(answer(intake(signed=word, tax_classification="LLC", llc_tax_class="c")))
+    assert outcome.ok, outcome.result
+    fields = outcome.result.fields
+    assert fields["signed"].value is expected
+    assert fields["tax_classification"].value == "llc" and fields["llc_tax_class"].value == "C"
+    assert fields["business_name"].value is None and fields["business_name"].found is False
+
+
+@pytest.mark.parametrize("changes", [{"signed": "yes"}, {"signed": "1"}, {"tax_classification": "Sole prop"}])
+def test_a_value_the_schema_no_longer_stops_is_still_refused_by_the_validator(changes):
+    outcome, _ = read_intake(*[answer(intake(**changes))] * 2)
+    assert not outcome.ok and outcome.result.kind == "schema" and outcome.attempts == 2
+
+
+def test_type_other_with_nothing_found_is_other():
+    outcome, _ = read_intake(answer(intake(), "other"))
+    assert outcome.ok and outcome.result.doc_type == "other" and outcome.result.fields == {}
+
+
+@pytest.mark.parametrize("fields", [intake(city="Anytown"), {"x": 1}, {"x": {"found": None}}, {"x": [1]}])
+def test_type_other_that_still_holds_something_is_refused(fields):
+    outcome, _ = read_intake(*[answer(fields, "other")] * 2)
+    assert not outcome.ok and outcome.result.kind == "schema"
+
+
+# --- The grammar-size retry ---------------------------------------------------------------------------------------
+
+GRAMMAR_400 = (400, json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message":
+               "The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas or "
+               "reduce the number of strict tools."}}).encode())
+GOOD = answer(intake(city="Anytown"))
+
+
+def bodies(transport):
+    return [json.loads(r["body"]) for r in transport.requests]
+
+
+def test_a_grammar_refusal_is_sent_once_more_with_the_schema_as_text():
+    outcome, transport = read_intake(GRAMMAR_400, GOOD)
+    assert outcome.ok and outcome.result.fields["city"].value == "Anytown" and outcome.attempts == 1
+    assert (outcome.input_tokens, outcome.output_tokens) == (70, 7)
+    first, second = bodies(transport)
+    schema = first.pop("output_config")["format"]["schema"]
+    assert "output_config" not in second
+    added = second["system"].pop()
+    assert second == first                                          # the same model, file, hint and instructions
+    assert added["type"] == "text" and added["text"].startswith(CLAUDE_SCHEMA_TEXT)
+    assert json.loads(added["text"].removeprefix(CLAUDE_SCHEMA_TEXT)) == schema
+
+
+def test_the_text_form_refused_too_is_a_failure_and_not_sent_again():
+    outcome, transport = read_intake(GRAMMAR_400, GRAMMAR_400, GOOD)
+    assert outcome.result.message == H.REFUSED and outcome.result.status == 400 and len(transport.requests) == 2
+
+
+def test_the_validators_retry_goes_straight_to_the_text_form():
+    outcome, transport = read_intake(GRAMMAR_400, answer(None, text="Here is the JSON"), GOOD)
+    assert outcome.ok and outcome.attempts == 2
+    assert ["output_config" in b for b in bodies(transport)] == [True, False, False]
+
+
+def test_a_later_grammar_refusal_of_the_text_form_is_not_sent_again():
+    outcome, transport = read_intake(GRAMMAR_400, answer(None, text="Here is the JSON"), GRAMMAR_400, GOOD)
+    assert outcome.result.status == 400 and len(transport.requests) == 3
+
+
+def test_another_schema_in_the_same_reader_is_still_tried_with_its_schema():
+    transport = Recorder(GRAMMAR_400, GOOD, GOOD)
+    adapter = reader(transport)
+    for hint in ("vendor_intake", "vendor_bill"):
+        adapter.read_document(F.reply_schema(hint), PNG, "image/png", hint)
+    assert ["output_config" in b for b in bodies(transport)] == [True, False, True]
+
+
+@pytest.mark.parametrize("text", [
+    "```json\n" + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}) + "\n```",
+    "Sure. " + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}),
+    json.dumps({"document": {"type": "vendor_intake", "fields": intake(), "action": "approve"}}),
+    json.dumps({"document": {"type": "vendor_intake", "fields": {}}}),
+    json.dumps({"document": {"type": "other", "fields": {}}})[:-2] + ', "type": "other"}}',
+    json.dumps({"document": {"type": "vendor_intake", "fields": intake()}})[:-2] + ', "fields": '
+    + json.dumps(intake()) + '}}',
+])
+def test_a_malformed_text_form_reply_is_refused(text):
+    outcome, transport = read_intake(GRAMMAR_400, *[answer(None, text=text)] * 2)
+    assert not outcome.ok and outcome.result.kind in ("schema", "not_json") and len(transport.requests) == 3
+
+
+@pytest.mark.parametrize("status, raw", [
+    (400, b""), (400, b"not json"), (400, b"[]"), (400, b'{"error": "grammar too large"}'),
+    (400, b'{"error": {"type": "invalid_request_error", "message": 5}}'),
+    (400, b'{"error": {"type": "invalid_request_error", "message": "the image is too large"}}'),
+    (400, b'{"error": {"type": "invalid_request_error", "message": "bad grammar"}}'),
+    (400, b'{"error": {"type": "billing_error", "message": "grammar too large"}}'),
+    (413, GRAMMAR_400[1]), (500, GRAMMAR_400[1]), (429, GRAMMAR_400[1])])
+def test_any_other_failure_is_not_sent_again(status, raw):
+    outcome, transport = read_intake((status, raw), GOOD)
+    assert not outcome.ok and outcome.result.status == status and len(transport.requests) == 1
+
+
+def test_the_apps_transport_returns_only_a_fixed_marker_for_a_grammar_refusal(monkeypatch):
+    class Opener:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError("https://x.invalid", self.status, "m", {}, self.body)
+    opener = Opener()
+    monkeypatch.setattr(H, "_OPENER", opener)
+
+    class Broken(io.BytesIO):
+        def read(self, *a):
+            raise OSError("gone")
+    for status, body, expected in [(400, io.BytesIO(GRAMMAR_400[1]), H.GRAMMAR_MARK), (400, io.BytesIO(b"other"), b""),
+                                   (400, Broken(), b""), (500, io.BytesIO(GRAMMAR_400[1]), b"")]:
+        opener.status, opener.body = status, body
+        assert H.https_transport("POST", "https://x.invalid", {}, b"", 1) == (status, expected)
+    assert H.grammar_too_large(H.GRAMMAR_MARK) and b"compiled" not in H.GRAMMAR_MARK
 
 
 def test_the_contract_schema_itself_is_unchanged():

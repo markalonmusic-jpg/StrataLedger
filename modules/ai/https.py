@@ -3,7 +3,9 @@ imports urllib or ssl.
 
 What it holds (build prompt 3): HTTPS only; redirects are never followed (urllib would send the key header again to
 the new address), so a 3xx is a refused request; a timeout, also one wrapped in a URLError, reads "did not answer in
-time"; every failure is ProviderError with a fixed sentence and, when there was one, the HTTP status number, raised
+time"; an error reply's text is dropped (a 400 about the schema's
+grammar size becomes one fixed marker, for the Claude adapter's retry); every failure is ProviderError with a
+fixed sentence and, when there was one, the HTTP status number, raised
 `from None` so no URL, header, key, file or reply text rides along. It also holds the pieces both adapters share:
 the model id rule, the 25 MB limit, the 60-second limit, the `{"document": ...}` schema wrapper and its unwrapping.
 Nothing here logs.
@@ -19,6 +21,8 @@ from modules.ai.provider import ProviderError
 MAX_FILE_BYTES = 25 * 1024 * 1024
 TIMEOUT_SECONDS = 60
 WRAPPER_KEY = "document"
+_MAX_ERROR_BODY = 64 * 1024
+GRAMMAR_MARK = b'{"error": {"type": "invalid_request_error", "message": "grammar too large"}}'     # our own text
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 REFUSED = "The AI provider refused the request."
@@ -52,9 +56,10 @@ def https_transport(method, url, headers, body, timeout):
         with _OPENER.open(request, timeout=timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:         # includes a refused redirect (3xx)
-        status = error.code
-        error.close()
-        return status, b""
+        try:
+            return error.code, _known_refusal(error)
+        finally:
+            error.close()
     except TimeoutError:
         raise ProviderError(TIMED_OUT) from None
     except urllib.error.URLError as error:
@@ -63,6 +68,26 @@ def https_transport(method, url, headers, body, timeout):
         raise ProviderError(OFFLINE) from None
     except (OSError, ValueError):
         raise ProviderError(OFFLINE) from None
+
+
+def _known_refusal(error):
+    """GRAMMAR_MARK when a 400 says the schema's grammar is too large, else b"". No provider text leaves this function."""
+    if error.code != 400:
+        return b""
+    try:
+        return GRAMMAR_MARK if grammar_too_large(error.read(_MAX_ERROR_BODY)) else b""
+    except Exception:  # noqa: BLE001  (a body that cannot be read is no body)
+        return b""
+
+
+def grammar_too_large(raw):
+    """True for {"error": {"type": "invalid_request_error", "message": "...grammar...too large..."}}."""
+    try:
+        error = json.loads(raw)["error"]
+        kind, text = error["type"], error["message"].lower()
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return False
+    return kind == "invalid_request_error" and "grammar" in text and "too large" in text
 
 
 urllib_transport = https_transport        # the step 2 name

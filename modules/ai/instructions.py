@@ -19,6 +19,19 @@ READER_INSTRUCTIONS = (
 
 TYPE_HINT_TEXT = "The person dropped this file where a {label} is expected. If it is not one, use type other."
 
+# Claude only: what its smaller schema does not say. The contract's own type codes, names and choices are added.
+CLAUDE_REPLY_TEXT = (
+    "Every value is text. For a field the document does not show: value and as_printed are empty text, page is 0 and "
+    "found is false (empty text takes the place of null). Give no alternatives. A field with a list of choices holds one "
+    "of them exactly as written, or empty text. If you were told to use type other, set type to other and found to "
+    "false in every field."
+)
+# Claude only, when it refuses the schema as too large: the schema follows this text.
+CLAUDE_SCHEMA_TEXT = (
+    "Reply with one JSON object and nothing else: no Markdown, no code fence, no text before or after it. It must match "
+    "this JSON schema:\n"
+)
+
 # The statement calls (build prompt 5). Only two whole numbers, the page range, are ever filled in.
 STATEMENT_HEADER_TEXT = (
     "The attached file should be a bank or card statement. Return only its header fields and, in page_count, the "

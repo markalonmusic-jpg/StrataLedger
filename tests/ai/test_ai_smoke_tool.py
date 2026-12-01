@@ -190,3 +190,33 @@ def test_show_schema_prints_the_schema_that_would_be_sent_and_sends_nothing(noth
 def test_show_schema_is_the_same_in_both_gemini_layouts(nothing_may_happen, capsys, style):
     assert ai_smoke_read.main(["--show-schema", "--type", "vendor_bill", "--schema-style", style]) == 0
     assert json.loads(capsys.readouterr().out) == wrap(F.reply_schema("vendor_bill"))
+
+
+@pytest.mark.parametrize("provider, shown", [("claude", False), ("gemini", True)])
+def test_the_schema_style_hint_is_only_for_gemini(tmp_path, monkeypatch, capsys, provider, shown):
+    out = run_tool(tmp_path, monkeypatch, capsys, ANTHROPIC_400, provider=provider)
+    assert ("--schema-style" in out) is shown and "HTTP status 400." in out
+
+
+@pytest.mark.parametrize("statement", [False, True])
+@pytest.mark.parametrize("status", [400, 401, 429, 500])
+def test_a_refusal_does_not_say_the_provider_did_not_answer(tmp_path, monkeypatch, capsys, status, statement):
+    pdf = tmp_path / "s.pdf"
+    pdf.write_bytes(b"FILE-BYTES")
+    extra = ("--type", "bank_statement", "--model", "m-1", str(pdf)) if statement else ()
+    out = run_tool(tmp_path, monkeypatch, capsys, ANTHROPIC_400, status=status, extra=extra)
+    assert "did not answer" not in out and "Not read" in out
+
+
+@pytest.mark.parametrize("detail, sentence, shown", [
+    ("the provider did not answer", https.TIMED_OUT, True), ("the provider did not answer", https.OFFLINE, True),
+    ("the provider did not answer", https.DECLINED, False), ("the provider did not answer", https.REFUSED, False),
+    ("reply.type: is not an allowed type", "x", True), ("", https.TIMED_OUT, False)])
+def test_which_detail_is_printed(detail, sentence, shown):
+    assert ai_smoke_read._worth_printing(detail, sentence) is shown
+
+
+def test_a_grammar_refusal_is_printed_and_then_retried_once(tmp_path, monkeypatch, capsys):
+    out = run_tool(tmp_path, monkeypatch, capsys, {"error": {"type": "invalid_request_error", "message":
+                   "The compiled grammar is too large"}}, extra=())
+    assert out.count("Provider error message: The compiled grammar is too large") == 2
