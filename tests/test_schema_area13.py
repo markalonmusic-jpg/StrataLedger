@@ -6,7 +6,7 @@ The three database locks (owner, 2026-12-01 00:20) each show one allowed and one
 import pytest
 
 import modules.database as database
-from tests.ledger_helpers import ensure_period, make_account, make_entry, post, rejects
+from tests.ledger_helpers import ensure_period, make_account, make_entry, make_reversal, post, rejects
 from tests.test_schema_replan import ALL, columns, insert, insert_sql, missing_audit, table_sql
 
 LOCKED_AT = "2026-04-01T09:00:00+00:00"
@@ -435,7 +435,7 @@ def post_error(conn, entry_id):
 def test_a_post_into_a_locked_area_is_refused_and_allowed_after_unlock(conn):
     period_id = ensure_period(conn, "2026-03-15")
     lock_id = lock(conn, period_id, area_code="invoices_credit_memos")
-    refused = entry(conn, source="Invoice")
+    refused = entry(conn, source="Invoice", lock_area_code="invoices_credit_memos")
     assert "area is locked" in post_error(conn, refused)
     assert conn.execute("SELECT is_posted FROM journal_entry WHERE entry_id = ?", (refused,)).fetchone()[0] == 0
     unlock(conn, lock_id)
@@ -443,37 +443,49 @@ def test_a_post_into_a_locked_area_is_refused_and_allowed_after_unlock(conn):
     assert conn.execute("SELECT is_posted FROM journal_entry WHERE entry_id = ?", (refused,)).fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("source, area", [
-    ("Manual", "journal_entries"), ("Adjustment", "journal_entries"), ("Deferral", "journal_entries"),
-    ("Completion", "journal_entries"), ("Conversion", "journal_entries"), ("Invoice", "invoices_credit_memos"),
-    ("Bill", "bills_vendor_credits"), ("Payroll", "payroll")])
-def test_each_source_is_locked_by_its_own_area_only(conn, source, area):
+def test_an_imported_entry_into_a_locked_payroll_area_is_refused_and_posts_in_an_open_area(conn):
+    period_id = ensure_period(conn, "2026-03-15")
+    lock(conn, period_id, area_code="payroll")
+    imported = entry(conn, source="Import", origin="Import", lock_area_code="payroll")
+    assert "area is locked" in post_error(conn, imported)
+    conn.execute("UPDATE journal_entry SET lock_area_code = 'journal_entries' WHERE entry_id = ?", (imported,))
+    assert post_error(conn, imported) is None
+
+
+def test_an_entry_with_no_area_is_refused_but_saves_as_a_draft(conn):
+    period_id = ensure_period(conn, "2026-03-15")
+    lock(conn, period_id, area_code="payroll")
+    entry_id = entry(conn, lock_area_code=None)
+    assert "no area" in post_error(conn, entry_id)
+    assert conn.execute("SELECT is_posted FROM journal_entry WHERE entry_id = ?", (entry_id,)).fetchone()[0] == 0
+    assert rejects(conn, "UPDATE journal_entry SET lock_area_code = 'nowhere' WHERE entry_id = ?", (entry_id,))
+
+
+def test_the_area_is_frozen_once_posted(conn):
+    entry_id = entry(conn)
+    assert post_error(conn, entry_id) is None
+    assert rejects(conn, "UPDATE journal_entry SET lock_area_code = 'payroll' WHERE entry_id = ?", (entry_id,))
+
+
+@pytest.mark.parametrize("area", [r[0] for r in [("billing",), ("invoices_credit_memos",), ("payments_received",),
+                                                 ("bills_vendor_credits",), ("bill_payments",), ("payroll",),
+                                                 ("inventory_receipts",), ("fixed_assets_depreciation",),
+                                                 ("loans",), ("journal_entries",), ("bank_and_card",)]])
+def test_an_entry_is_locked_by_its_own_area_only(conn, area):
     period_id = ensure_period(conn, "2026-03-15")
     other = "loans" if area != "loans" else "payroll"
     lock(conn, period_id, area_code=other)
-    assert post_error(conn, entry(conn, source=source)) is None  # another area's lock does not matter
+    assert post_error(conn, entry(conn, lock_area_code=area)) is None  # another area's lock does not matter
     lock(conn, period_id, area_code=area)
-    assert "area is locked" in post_error(conn, entry(conn, source=source))
+    assert "area is locked" in post_error(conn, entry(conn, lock_area_code=area))
 
 
 def test_a_lock_in_another_period_does_not_stop_a_post(conn):
-    march, april = ensure_period(conn, "2026-03-15"), ensure_period(conn, "2026-04-15")
+    ensure_period(conn, "2026-03-15")
+    april = ensure_period(conn, "2026-04-15")
     lock(conn, april, area_code="journal_entries")
-    assert post_error(conn, entry(conn, "2026-03-15", source="Manual")) is None
-    assert "area is locked" in post_error(conn, entry(conn, "2026-04-15", source="Manual"))
-    assert march != april
-
-
-def test_a_payment_follows_its_direction(conn):
-    period_id = ensure_period(conn, "2026-03-15")
-    contact = conn.execute("INSERT INTO contact (name) VALUES ('Payer') RETURNING contact_id").fetchone()[0]
-    lock(conn, period_id, area_code="bill_payments")
-    received, made = entry(conn, source="Payment"), entry(conn, source="Payment")
-    for entry_id, direction in ((received, "Received"), (made, "Made")):
-        conn.execute("INSERT INTO payment (direction, contact_id, payment_date, amount_cents, entry_id) "
-                     "VALUES (?, ?, '2026-03-15', 1000, ?)", (direction, contact, entry_id))
-    assert post_error(conn, received) is None  # Payments received is not locked
-    assert "area is locked" in post_error(conn, made)
+    assert post_error(conn, entry(conn, "2026-03-15")) is None
+    assert "area is locked" in post_error(conn, entry(conn, "2026-04-15"))
 
 
 def test_a_post_on_or_before_the_books_closed_through_date_is_refused(conn):
@@ -500,7 +512,53 @@ def test_a_post_to_an_inactive_account_is_refused_and_allowed_when_active(conn):
 def test_a_draft_can_be_saved_on_a_locked_area_or_inactive_account(conn):
     period_id = ensure_period(conn, "2026-03-15")
     lock(conn, period_id, area_code="journal_entries")
-    entry_id = entry(conn, source="Manual")
+    entry_id = entry(conn)
     account = conn.execute("SELECT account_id FROM journal_line WHERE entry_id = ? LIMIT 1", (entry_id,)).fetchone()[0]
     conn.execute("UPDATE account SET is_active = 0 WHERE account_id = ?", (account,))
     assert conn.execute("SELECT is_posted FROM journal_entry WHERE entry_id = ?", (entry_id,)).fetchone()[0] == 0
+
+
+def test_a_reversal_to_an_inactive_account_is_refused_too(conn):
+    original = entry(conn)
+    assert post_error(conn, original) is None
+    account = conn.execute("SELECT account_id FROM journal_line WHERE entry_id = ? LIMIT 1", (original,)).fetchone()[0]
+    conn.execute("UPDATE account SET is_active = 0 WHERE account_id = ?", (account,))
+    reversal = make_reversal(conn, original, "Void")
+    assert "inactive account" in post_error(conn, reversal)
+    conn.execute("UPDATE account SET is_active = 1 WHERE account_id = ?", (account,))
+    assert post_error(conn, reversal) is None
+
+
+def test_a_reversal_is_locked_by_its_originals_area(conn):
+    march = ensure_period(conn, "2026-03-15")
+    original = entry(conn, lock_area_code="bills_vendor_credits")
+    assert post_error(conn, original) is None
+    reversal = make_reversal(conn, original, "Void")
+    assert conn.execute("SELECT lock_area_code FROM journal_entry WHERE entry_id = ?", (reversal,)).fetchone()[0]         == "bills_vendor_credits"
+    lock(conn, march, area_code="bills_vendor_credits")
+    assert "area is locked" in post_error(conn, reversal)
+
+
+def line_accounts(conn, entry_id):
+    return [r[0] for r in conn.execute("SELECT account_id FROM journal_line WHERE entry_id = ? ORDER BY line_id",
+                                       (entry_id,))]
+
+
+def test_a_post_to_an_account_locked_for_the_period_is_refused(conn):
+    march = ensure_period(conn, "2026-03-15")
+    ensure_period(conn, "2026-04-15")
+    locked_entry, other_entry = entry(conn), entry(conn)
+    locked_account = line_accounts(conn, locked_entry)[0]
+    lock_id = lock(conn, march, kind="Account", account_id=locked_account)
+    assert "account locked" in post_error(conn, locked_entry)  # one line on the locked account is enough
+    assert post_error(conn, other_entry) is None  # an unrelated account passes
+    unlock(conn, lock_id)
+    assert post_error(conn, locked_entry) is None
+
+
+def test_an_account_lock_holds_only_for_its_own_period(conn):
+    march = ensure_period(conn, "2026-03-15")
+    april_entry = entry(conn, "2026-04-15")
+    account = line_accounts(conn, april_entry)[0]
+    lock(conn, march, kind="Account", account_id=account)
+    assert post_error(conn, april_entry) is None

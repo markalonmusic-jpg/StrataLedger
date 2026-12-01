@@ -6,6 +6,7 @@ balance by exactly 1 cent gets one flagged 1-cent line to the rounding account w
 on every save (R49); 2 cents or more is refused when it is saved, so nothing is saved (R51). `create_entry` takes
 manual sources only (R50). Posting checks every rounding line again (R53).
 """
+from tests.ledger_helpers import DOC_AREA
 import dataclasses
 
 import pytest
@@ -46,7 +47,7 @@ def doc(env, source, entry_lines, *, context=None, source_rows=(2, 3), **kwargs)
     if source not in ROUNDING_SOURCES and source_rows == (2, 3):
         source_rows = None
     with write_transaction(context.company_db_path, context) as conn:
-        return ledger.create_document_entry(conn, context, source=source, entry_date="2026-03-15",
+        return ledger.create_document_entry(conn, context, source=source, lock_area_code=DOC_AREA.get(source), entry_date="2026-03-15",
                                             lines=entry_lines, source_rows=source_rows, **kwargs)
 
 
@@ -155,9 +156,9 @@ def test_an_import_is_all_or_nothing(rnd):
     context = ctx_for(rnd, "Import")
     with pytest.raises(ValidationError, match=r"\(row 3\) is out of balance by 0\.02"):
         with write_transaction(context.company_db_path, context) as conn:
-            ledger.create_document_entry(conn, context, source="Import", entry_date="2026-03-15",
+            ledger.create_document_entry(conn, context, source="Import", lock_area_code=DOC_AREA.get("Import"), entry_date="2026-03-15",
                                          lines=off_by(rnd, 1), source_rows=[2])
-            ledger.create_document_entry(conn, context, source="Import", entry_date="2026-03-15",
+            ledger.create_document_entry(conn, context, source="Import", lock_area_code=DOC_AREA.get("Import"), entry_date="2026-03-15",
                                          lines=off_by(rnd, 2), source_rows=[3])
     assert snapshot(rnd) == before
 

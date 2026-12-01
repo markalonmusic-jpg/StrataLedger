@@ -10,6 +10,7 @@
 Moved here from tests/test_service_rules_pending.py: "a payment cannot be over-allocated" and "an allocation
 targets exactly one document" (the strict xfails, now real tests).
 """
+from tests.ledger_helpers import DOC_AREA
 import pytest
 
 from modules.services import ledger, payments, periods
@@ -38,7 +39,7 @@ def ctx(env, origin="Human"):
 def post_entry(env, source, entry_lines, entry_date="2026-03-02"):
     system = ctx_for(env, "System")
     with write_transaction(system.company_db_path, system) as conn:
-        return ledger.create_document_entry(conn, system, source=source, entry_date=entry_date, lines=entry_lines,
+        return ledger.create_document_entry(conn, system, source=source, lock_area_code=DOC_AREA.get(source), entry_date=entry_date, lines=entry_lines,
                                             post=True)["entry_id"]
 
 

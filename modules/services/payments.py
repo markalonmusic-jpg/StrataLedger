@@ -183,12 +183,12 @@ def _plan(conn, source, target, amount_cents, applied_date):
 
 # --- writing ---------------------------------------------------------------------------------------------------
 
-def _post_application(conn, context, entry_date, description, lines):
+def _post_application(conn, context, entry_date, description, lines, side):
     """R58, R59: the application entry is a system consequence of the allocation, so document approval does not
     gate it (as the R47 automatic reversal)."""
     return ledger.create_document_entry(conn, context.as_system(), source="Payment", entry_date=entry_date,
                                         lines=lines, description=description, post=True,
-                                        exempt_from_approval=True)["entry_id"]
+                                        exempt_from_approval=True, lock_area_code=LOCK_AREA[side])["entry_id"]
 
 
 def _source_side(conn, source):
@@ -301,7 +301,7 @@ def allocate(context, *, source, target, amount_cents, applied_date):
         entry_id = None
         if plan["source_item"] is not None:
             entry_id = _post_application(conn, context, applied_date, f"Apply {src['label']} to {tgt['label']}",
-                                         _application_lines(plan, amount_cents))
+                                         _application_lines(plan, amount_cents), plan["side"])
         allocation_id = conn.execute(
             f"INSERT INTO payment_allocation ({src['column']}, invoice_id, amount_applied_cents, applied_date, "
             "created_by, created_at, application_entry_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING allocation_id",

@@ -4,6 +4,7 @@ Approvals in posting (step 4) are tested in tests/test_ledger_approvals.py; here
 approval is refused until it has one. Reversals and auto-reversal (step 5) are in tests/test_ledger_reversals.py;
 rounding and document entries (step 6) are in tests/test_ledger_rounding.py.
 """
+from tests.ledger_helpers import DOC_AREA
 import dataclasses
 import re
 import sqlite3
@@ -87,7 +88,7 @@ def document_draft(env, ctx=None, *, source, entry_date="2026-03-15", entry_line
     if source in ledger.ROUNDING_SOURCES:
         kwargs.setdefault("source_rows", [2, 3])
     with write_transaction(ctx.company_db_path, ctx) as conn:
-        return ledger.create_document_entry(conn, ctx, source=source, entry_date=entry_date,
+        return ledger.create_document_entry(conn, ctx, source=source, lock_area_code=DOC_AREA.get(source), entry_date=entry_date,
                                             lines=entry_lines if entry_lines is not None else lines(env),
                                             **kwargs)["entry_id"]
 

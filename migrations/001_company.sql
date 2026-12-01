@@ -556,6 +556,9 @@ CREATE TABLE "journal_entry" (
     approved_by INTEGER,
     approved_at DATETIME,
     origin TEXT NOT NULL DEFAULT 'Human' CHECK (origin IN ('Human', 'Agent', 'Import', 'System')),
+    -- Area 13 (owner 2026-12-01 01:20): the area a period lock is checked against. Set by the service that
+    -- makes the entry (a reversal copies its original's); a post with no area is refused.
+    lock_area_code TEXT REFERENCES lock_area(area_code),
     -- 2.5 (L5): the date the system posts this entry's Accrual reversal; never on a reversal itself.
     auto_reverse_date TEXT CHECK (auto_reverse_date IS date(auto_reverse_date) AND auto_reverse_date > entry_date),
     -- 2.5: why a Void or Correction was posted (reversal_reason is only the category).
@@ -1869,29 +1872,34 @@ END;
 
 -- Area 13 / owner 2026-12-01 00:20: the database itself also refuses a post into a locked area, a post dated on or
 -- before a Special cutoff, and a post to an inactive account. Guards only: no workflow, nothing is written (Q-X4).
--- The area of an entry comes from its source (journal_entry has no area column); Payment follows the linked
--- payment's direction, and a source with no area (Import, an unlinked Payment) is left to the service check.
+-- The area is journal_entry.lock_area_code, set by the service that makes the entry; no area, no post. Account locks
+-- (period_lock kind Account) are checked against the entry's lines.
+CREATE TRIGGER journal_entry_post_refuse_no_area
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.lock_area_code IS NULL
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post: the entry has no area');
+END;
+
 CREATE TRIGGER journal_entry_post_refuse_locked_area
 BEFORE UPDATE OF is_posted ON journal_entry
 WHEN NEW.is_posted = 1 AND OLD.is_posted = 0
- AND EXISTS (
-    SELECT 1 FROM period_lock AS pl
-    WHERE pl.period_id = NEW.period_id AND pl.kind = 'Area' AND pl.unlocked_at IS NULL
-      AND pl.area_code = CASE NEW.source
-            WHEN 'Manual' THEN 'journal_entries'
-            WHEN 'Adjustment' THEN 'journal_entries'
-            WHEN 'Deferral' THEN 'journal_entries'
-            WHEN 'Completion' THEN 'journal_entries'
-            WHEN 'Conversion' THEN 'journal_entries'
-            WHEN 'Invoice' THEN 'invoices_credit_memos'
-            WHEN 'Bill' THEN 'bills_vendor_credits'
-            WHEN 'Payroll' THEN 'payroll'
-            WHEN 'Payment' THEN (SELECT CASE p.direction WHEN 'Received' THEN 'payments_received'
-                                                         WHEN 'Made' THEN 'bill_payments' END
-                                 FROM payment AS p WHERE p.entry_id = NEW.entry_id)
-          END)
+ AND EXISTS (SELECT 1 FROM period_lock AS pl
+             WHERE pl.period_id = NEW.period_id AND pl.kind = 'Area' AND pl.unlocked_at IS NULL
+               AND pl.area_code = NEW.lock_area_code)
 BEGIN
     SELECT RAISE(ABORT, 'Cannot post: this area is locked for the period');
+END;
+
+CREATE TRIGGER journal_entry_post_refuse_locked_account
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0
+ AND EXISTS (SELECT 1 FROM journal_line AS l
+             JOIN period_lock AS pl ON pl.account_id = l.account_id AND pl.kind = 'Account'
+                                   AND pl.unlocked_at IS NULL AND pl.period_id = NEW.period_id
+             WHERE l.entry_id = NEW.entry_id)
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post: a line uses an account locked for the period');
 END;
 
 CREATE TRIGGER journal_entry_post_refuse_after_cutoff
@@ -1972,6 +1980,7 @@ BEGIN
         AND NEW.approved_by IS OLD.approved_by
         AND NEW.approved_at IS OLD.approved_at
         AND NEW.origin IS OLD.origin
+        AND NEW.lock_area_code IS OLD.lock_area_code
         AND NEW.auto_reverse_date IS OLD.auto_reverse_date
         AND NEW.reversal_note IS OLD.reversal_note
         AND NEW.chain_version IS OLD.chain_version
@@ -2276,6 +2285,7 @@ BEGIN
             'approved_at', NEW.approved_at,
             'origin', NEW.origin,
             'auto_reverse_date', NEW.auto_reverse_date,
+            'lock_area_code', NEW.lock_area_code,
             'reversal_note', NEW.reversal_note,
             'chain_version', NEW.chain_version,
             'chain_key_id', NEW.chain_key_id,
@@ -2314,6 +2324,7 @@ BEGIN
             'approved_at', OLD.approved_at,
             'origin', OLD.origin,
             'auto_reverse_date', OLD.auto_reverse_date,
+            'lock_area_code', OLD.lock_area_code,
             'reversal_note', OLD.reversal_note,
             'chain_version', OLD.chain_version,
             'chain_key_id', OLD.chain_key_id,
@@ -2339,6 +2350,7 @@ BEGIN
             'approved_at', NEW.approved_at,
             'origin', NEW.origin,
             'auto_reverse_date', NEW.auto_reverse_date,
+            'lock_area_code', NEW.lock_area_code,
             'reversal_note', NEW.reversal_note,
             'chain_version', NEW.chain_version,
             'chain_key_id', NEW.chain_key_id,
@@ -2384,6 +2396,7 @@ BEGIN
             'approved_at', NEW.approved_at,
             'origin', NEW.origin,
             'auto_reverse_date', NEW.auto_reverse_date,
+            'lock_area_code', NEW.lock_area_code,
             'reversal_note', NEW.reversal_note,
             'chain_version', NEW.chain_version,
             'chain_key_id', NEW.chain_key_id,
@@ -2420,6 +2433,7 @@ BEGIN
             'approved_at', OLD.approved_at,
             'origin', OLD.origin,
             'auto_reverse_date', OLD.auto_reverse_date,
+            'lock_area_code', OLD.lock_area_code,
             'reversal_note', OLD.reversal_note,
             'chain_version', OLD.chain_version,
             'chain_key_id', OLD.chain_key_id,
@@ -4312,6 +4326,8 @@ CREATE TABLE close_task (
     done_by INTEGER,
     done_at TEXT,
     done_note TEXT CHECK (done_note IS NULL OR length(done_note) <= 1000),
+    -- The database checks only non-blank (a listed reason stores its label, which can be short). The close-task
+    -- service enforces OD-31: a listed reason, or at least 10 typed characters for Other.
     skip_reason TEXT CHECK (skip_reason IS NULL OR length(trim(skip_reason)) BETWEEN 1 AND 1000),
     skipped_by INTEGER,
     skipped_at TEXT,
@@ -4396,6 +4412,7 @@ CREATE TABLE ledger_period_balance (
 CREATE UNIQUE INDEX ledger_period_balance_key ON ledger_period_balance
     (period_id, account_id, COALESCE(entity_id, 0), COALESCE(project_id, 0), COALESCE(cost_code_id, 0),
      COALESCE(dimension_set_id, 0));
+CREATE INDEX idx_journal_entry_lock_area_code ON journal_entry (lock_area_code);
 CREATE INDEX idx_journal_entry_period_posted ON journal_entry (period_id, is_posted);
 
 -- Area 13: foreign-key indexes (the schema test refuses an unindexed foreign key).

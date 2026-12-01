@@ -4,6 +4,7 @@
   or join an existing group on the same account. Manual entries and importers cannot set clearing ids.
 * A line posts only to an active leaf cost code: never a level 1 division, never a code with active sub-codes.
 """
+from tests.ledger_helpers import DOC_AREA
 import pytest
 
 from modules.services import ledger
@@ -20,7 +21,7 @@ def document_entry(env, entry_lines, *, source="Invoice", post=True, origin="Sys
     context = ctx_for(env, origin)
     with write_transaction(context.company_db_path, context) as conn:
         kwargs = {"source_rows": [2, 3]} if source in ledger.ROUNDING_SOURCES else {}
-        return ledger.create_document_entry(conn, context, source=source, entry_date="2026-03-15",
+        return ledger.create_document_entry(conn, context, source=source, lock_area_code=DOC_AREA.get(source), entry_date="2026-03-15",
                                             lines=entry_lines, post=post, **kwargs)["entry_id"]
 
 
@@ -227,7 +228,7 @@ def void_directly(env, entry_id, *, entry_date="2026-03-20", note="released"):
 def posted_document(env, entry_date="2026-03-15"):
     context = ctx_for(env, "System")
     with write_transaction(context.company_db_path, context) as conn:
-        return ledger.create_document_entry(conn, context, source="Payment", entry_date=entry_date,
+        return ledger.create_document_entry(conn, context, source="Payment", lock_area_code=DOC_AREA.get("Payment"), entry_date=entry_date,
                                             lines=lines(env), post=True)["entry_id"]
 
 
@@ -246,7 +247,7 @@ def test_void_document_entry_needs_an_iso_date(env, day):
 def test_void_document_entry_refuses_a_draft(env):
     context = ctx_for(env, "System")
     with write_transaction(context.company_db_path, context) as conn:
-        entry_id = ledger.create_document_entry(conn, context, source="Payment", entry_date="2026-03-15",
+        entry_id = ledger.create_document_entry(conn, context, source="Payment", lock_area_code=DOC_AREA.get("Payment"), entry_date="2026-03-15",
                                                 lines=lines(env))["entry_id"]
     before = env.rows("PARENT", "SELECT COUNT(*) AS n FROM journal_entry")[0]["n"]
     with pytest.raises(ValidationError, match="Only a posted entry"):

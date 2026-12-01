@@ -28,8 +28,8 @@ def post_to(world, account_id):
     with world._company("PARENT") as c:
         period = lh.ensure_period(c, "2026-03-15")
         other = lh.make_account(c, "9999")
-        entry = c.execute("INSERT INTO journal_entry (entry_date, period_id, created_by) "
-                          "VALUES ('2026-03-15', ?, 1) RETURNING entry_id", (period,)).fetchone()[0]
+        entry = c.execute("INSERT INTO journal_entry (entry_date, period_id, created_by, lock_area_code) "
+                          "VALUES ('2026-03-15', ?, 1, 'journal_entries') RETURNING entry_id", (period,)).fetchone()[0]
         c.execute("INSERT INTO journal_line (entry_id, account_id, debit_cents, credit_cents) VALUES (?, ?, 100, 0)",
                   (entry, account_id))
         c.execute("INSERT INTO journal_line (entry_id, account_id, debit_cents, credit_cents) VALUES (?, ?, 0, 100)",
