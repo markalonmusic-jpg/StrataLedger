@@ -30,7 +30,9 @@ class ReadOutcome:
         return isinstance(self.result, V.CheckedRead)
 
 
-def read_document(provider, file_bytes, mime_type, *, type_hint=None, date_order="MDY"):
+def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, date_order="MDY"):
+    """`today` is the company's date (YYYY-MM-DD) from the caller's ServiceContext; the package never reads the
+    clock (H2)."""
     schema = F.reply_schema(type_hint)
     tokens_in = tokens_out = 0
     result = None
@@ -42,7 +44,8 @@ def read_document(provider, file_bytes, mime_type, *, type_hint=None, date_order
                                attempt, tokens_in, tokens_out)
         tokens_in += int(reply.input_tokens or 0)
         tokens_out += int(reply.output_tokens or 0)
-        result = V.validate_reply(reply.text, type_hint=type_hint, attempt=attempt, date_order=date_order)
+        result = V.validate_reply(reply.text, type_hint=type_hint, attempt=attempt, date_order=date_order,
+                                  today=today)
         if isinstance(result, V.CheckedRead) or not result.retry_allowed:
             return ReadOutcome(result, attempt, tokens_in, tokens_out)
     return ReadOutcome(result, MAX_ATTEMPTS, tokens_in, tokens_out)

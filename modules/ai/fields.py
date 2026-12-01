@@ -35,6 +35,7 @@ class Field:
     max_length: int = 200
     choices: tuple = ()
     required: bool = False     # a required field not found on the page is a "Check this" (contract 2.3)
+    multiline: bool = False    # only addresses, notes and line descriptions keep newlines (review 12/01)
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ BILL_KINDS_THAT_BECOME_A_BILL = ("invoice", "credit")
 VENDOR_BILL = DocumentType("vendor_bill", "Vendor bill", (
     Field("document_kind", ENUM, choices=BILL_KINDS, required=True),
     Field("vendor_name", TEXT, required=True),
-    Field("vendor_address", TEXT, max_length=500),
+    Field("vendor_address", TEXT, max_length=500, multiline=True),
     Field("bill_number", TEXT, max_length=60, required=True),
     Field("bill_date", DATE, required=True),
     Field("due_date", DATE),
@@ -79,7 +80,7 @@ VENDOR_BILL = DocumentType("vendor_bill", "Vendor bill", (
     Field("freight_amount", MONEY),
     Field("total", MONEY, required=True),
     ListField("lines", (
-        Field("description", TEXT, max_length=500),
+        Field("description", TEXT, max_length=500, multiline=True),
         Field("item_code", TEXT, max_length=60),
         Field("quantity", NUMBER),
         Field("unit", TEXT, max_length=20),
@@ -98,18 +99,18 @@ DELIVERY_TICKET = DocumentType("delivery_ticket", "Delivery ticket", (
     Field("ticket_number", TEXT, max_length=60, required=True),
     Field("delivery_date", DATE, required=True),
     Field("po_number", TEXT, max_length=60),
-    Field("deliver_to", TEXT, max_length=500),
+    Field("deliver_to", TEXT, max_length=500, multiline=True),
     Field("job_reference", TEXT),
     Field("received_by_name", TEXT),
-    Field("notes_on_ticket", TEXT, max_length=1000),
+    Field("notes_on_ticket", TEXT, max_length=1000, multiline=True),
     ListField("lines", (
-        Field("description", TEXT, max_length=500),
+        Field("description", TEXT, max_length=500, multiline=True),
         Field("item_code", TEXT, max_length=60),
         Field("quantity_delivered", NUMBER),
         Field("unit", TEXT, max_length=20),
         Field("quantity_ordered", NUMBER),
         Field("quantity_backordered", NUMBER),
-        Field("condition_note", TEXT, max_length=500),
+        Field("condition_note", TEXT, max_length=500, multiline=True),
     )),
     GroupField("ready_mix", (
         Field("mix", TEXT, max_length=100),
@@ -133,7 +134,7 @@ VENDOR_INTAKE = DocumentType("vendor_intake", "W-9 or vendor intake form", (
     Field("business_name", TEXT),
     Field("tax_classification", ENUM, choices=TAX_CLASSIFICATIONS, required=True),
     Field("llc_tax_class", ENUM, choices=LLC_TAX_CLASSES),
-    Field("address", TEXT, max_length=300),
+    Field("address", TEXT, max_length=300, multiline=True),
     Field("city", TEXT, max_length=100),
     Field("state", TEXT, max_length=40),
     Field("postal_code", TEXT, max_length=20),
@@ -144,7 +145,7 @@ VENDOR_INTAKE = DocumentType("vendor_intake", "W-9 or vendor intake form", (
     Field("contact_name", TEXT),
     Field("email", TEXT, max_length=254),
     Field("phone", TEXT, max_length=40),
-    Field("remit_to_address", TEXT, max_length=500),
+    Field("remit_to_address", TEXT, max_length=500, multiline=True),
     Field("requested_terms_text", TEXT, max_length=100),
 ))
 

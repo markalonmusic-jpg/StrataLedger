@@ -40,7 +40,7 @@ def test_the_tax_id_holder_never_prints_in_full():
 
 
 def test_a_read_its_values_and_its_mapping_print_no_tax_id():
-    outcome = read_document(FakeProvider([_intake_reply("987-65-0123", "987-65-0123")]), b"x", "application/pdf")
+    outcome = read_document(FakeProvider([_intake_reply("987-65-0123", "987-65-0123")]), b"x", "application/pdf", today="2026-12-01")
     read = outcome.result
     mapped = map_to_new_vendor(read)
     texts = [repr(outcome), repr(read), repr(read.fields), str(read.fields), repr(read.fields["tin"]),
@@ -65,8 +65,8 @@ def test_failures_carry_no_tax_id(raw):
 
 def test_no_log_line_carries_a_tax_id(caplog):
     caplog.set_level(logging.DEBUG)
-    read_document(FakeProvider([_intake_reply("987-65-0123", "987-65-0123")]), b"x", "application/pdf")
-    read_document(FakeProvider([_intake_reply(987650123, "x"), "junk"]), b"x", "application/pdf")
+    read_document(FakeProvider([_intake_reply("987-65-0123", "987-65-0123")]), b"x", "application/pdf", today="2026-12-01")
+    read_document(FakeProvider([_intake_reply(987650123, "x"), "junk"]), b"x", "application/pdf", today="2026-12-01")
     results = harness.run()
     _assert_clean(caplog.text)
     _assert_clean(harness.score_table(results))

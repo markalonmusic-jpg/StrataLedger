@@ -48,6 +48,8 @@ _ISSUE_REASONS = {
     V.CUT: "The text was longer than the field allows and was cut.",
     V.UNREADABLE: "This value could not be read from the document.",
     V.AMBIGUOUS_DATE: "The printed date can be read two ways; the company's date order was used.",
+    V.PRINTED_MISMATCH: "The value read does not match the printed text.",
+    V.FAR_DATE: "This date is far from today.",
 }
 
 

@@ -5,11 +5,18 @@
 * Structure: the reply must be one JSON object that matches the schema of `fields.py` exactly: a known type, every
   field key present, no unknown key at any level, no duplicate key, the right JSON type for every part. Anything
   else is a ReadFailure of kind "schema" (or "not_json" / "too_large"), and the one retry applies.
-* Values: control and invisible formatting characters are stripped; text longer than its field allows is cut and
-  marked "cut"; money text ("$4,605.00", "(120.00)") becomes integer cents; quantities and unit prices stay
-  decimal strings; dates must be YYYY-MM-DD, and an ambiguous date keeps its `alternatives` and is resolved by the
+* Values: control and invisible formatting characters are stripped; a newline becomes a space except in multi-line
+  fields (addresses, notes, line descriptions); text longer than its field allows is cut and marked "cut"; money
+  text ("$4,605.00", "(120.00)") becomes integer cents; quantities and unit prices stay decimal strings (up to 4
+  places, owner 12/01); dates must be YYYY-MM-DD, an ambiguous date keeps its `alternatives` and is resolved by the
   company's date order and marked; `found: false` always means no value (the model never fills a gap).
-  A value that cannot be converted becomes no value, marked "unreadable"; it does not fail the whole read.
+* Digits are the plain ASCII digits 0 to 9 only (review 12/01). A number, date or tax ID written with any other
+  digit characters (Arabic-Indic, full-width, ...) is "unreadable", never converted.
+* Money, quantities, unit prices and the tax ID must agree with their printed text: when `as_printed` parses and
+  differs, the value is marked "printed_mismatch". A tax ID compares the number of digits printed.
+* A date more than FAR_DATE_YEARS before or after `today` is marked "far_date". `today` is passed in by the caller
+  (from the ServiceContext, which gets it from clock.py); this package never reads the clock.
+* A value that cannot be converted becomes no value, marked "unreadable"; it does not fail the whole read.
 * Nothing from a reply is put into a failure's message or detail: only fixed sentences and field paths.
 """
 import json
@@ -23,11 +30,14 @@ from modules.ai import fields as F
 
 MAX_REPLY_CHARS = 500_000
 COULD_NOT_READ = "This file could not be read. Type it in; the file is attached."
+FAR_DATE_YEARS = 2            # planning figure (build prompt 2, item A4)
 
 # Issue codes on a value (each becomes a "Check this" reason in checks.py).
 CUT = "cut"
 UNREADABLE = "unreadable"
 AMBIGUOUS_DATE = "ambiguous_date"
+PRINTED_MISMATCH = "printed_mismatch"
+FAR_DATE = "far_date"
 
 # Failure kinds.
 NOT_JSON = "not_json"
@@ -38,10 +48,7 @@ INTERNAL = "internal"
 RETRYABLE = frozenset({NOT_JSON, SCHEMA, TOO_LARGE})
 
 DATE_ORDERS = ("MDY", "DMY")
-
-# Characters removed from every text: control characters (newline kept in long text) and invisible formatting
-# characters that can hide or reorder text on screen (bidi overrides, zero-width characters, the BOM).
-_KEEP = {"\n"}
+ASCII_DIGITS = "0123456789"
 
 
 @dataclass(frozen=True)
@@ -72,6 +79,12 @@ class ReadFailure:
     message: str = dc_field(default=COULD_NOT_READ)
 
 
+@dataclass(frozen=True)
+class _Options:
+    date_order: str
+    today: object                 # a datetime.date or None (no far-date check)
+
+
 class _Refused(Exception):
     """Internal: the reply does not match the schema. Carries a path and a fixed phrase only."""
 
@@ -82,10 +95,11 @@ class _Refused(Exception):
 
 # --- Entry point ---------------------------------------------------------------------------------------------
 
-def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY"):
-    """Check one raw reply. `attempt` is 1 for the first call, 2 for the retry (only the first may retry)."""
+def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY", today=None):
+    """Check one raw reply. `attempt` is 1 for the first call, 2 for the retry (only the first may retry).
+    `today` is the company's date as YYYY-MM-DD from the caller's context; without it no far-date check is made."""
     try:
-        return _validate(raw, type_hint, date_order)
+        return _validate(raw, type_hint, _options(date_order, today))
     except _Refused as refusal:
         return ReadFailure(refusal.kind, retry_allowed=attempt == 1 and refusal.kind in RETRYABLE,
                            detail=str(refusal))
@@ -93,9 +107,18 @@ def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY"):
         return ReadFailure(INTERNAL, retry_allowed=False, detail="the reply could not be checked")
 
 
-def _validate(raw, type_hint, date_order):
+def _options(date_order, today):
     if date_order not in DATE_ORDERS:
         raise ValueError("Unknown date order")
+    if today is None:
+        return _Options(date_order, None)
+    parsed = _iso_date(today)
+    if parsed is None:
+        raise ValueError("today is not a YYYY-MM-DD date")
+    return _Options(date_order, date.fromisoformat(parsed))
+
+
+def _validate(raw, type_hint, opts):
     allowed = F.allowed_types(type_hint)
     if isinstance(raw, bytes):
         try:
@@ -119,7 +142,7 @@ def _validate(raw, type_hint, date_order):
         raise _Refused("reply.type", "is not an allowed type")
     entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
     notes = []
-    values = _check_object(data["fields"], entries, "fields", date_order, notes)
+    values = _check_object(data["fields"], entries, "fields", opts, notes)
     return CheckedRead(doc_type, values, tuple(notes))
 
 
@@ -145,7 +168,7 @@ def _expect_keys(obj, path, keys):
         raise _Refused(path, "is missing a field")
 
 
-def _check_object(obj, entries, path, date_order, notes):
+def _check_object(obj, entries, path, opts, notes):
     _expect_keys(obj, path, {e.name for e in entries})
     out = {}
     for entry in entries:
@@ -157,18 +180,18 @@ def _check_object(obj, entries, path, date_order, notes):
             if len(item) > entry.max_items:
                 item = item[:entry.max_items]
                 notes.append((sub, CUT))
-            out[entry.name] = [_check_object(row, entry.item_fields, f"{sub}[{i}]", date_order, notes)
+            out[entry.name] = [_check_object(row, entry.item_fields, f"{sub}[{i}]", opts, notes)
                                for i, row in enumerate(item)]
         elif isinstance(entry, F.GroupField):
-            out[entry.name] = None if item is None else _check_object(item, entry.item_fields, sub, date_order, notes)
+            out[entry.name] = None if item is None else _check_object(item, entry.item_fields, sub, opts, notes)
         else:
-            out[entry.name] = _check_value(item, entry, sub, date_order)
+            out[entry.name] = _check_value(item, entry, sub, opts)
     return out
 
 
 # --- One value -----------------------------------------------------------------------------------------------
 
-def _check_value(obj, field, path, date_order):
+def _check_value(obj, field, path, opts):
     if not isinstance(obj, dict):
         raise _Refused(path, "is not an object")
     if set(obj) - {"value", "as_printed", "page", "found", "alternatives"}:
@@ -192,10 +215,10 @@ def _check_value(obj, field, path, date_order):
         return CheckedValue(None, None, None, False)
 
     issues = []
-    printed = _clean_text(printed, F.AS_PRINTED_MAX, issues)
+    printed = _clean_text(printed, F.AS_PRINTED_MAX, issues, field.multiline)
     if value is None:
         return CheckedValue(None, _printed_for(field, printed), page, True, (), (UNREADABLE,))
-    converted, alts = _convert(value, field, printed, alternatives, date_order, issues)
+    converted, alts = _convert(value, field, printed, alternatives, opts, issues)
     return CheckedValue(converted, _printed_for(field, printed), page, True, alts, tuple(dict.fromkeys(issues)))
 
 
@@ -214,25 +237,31 @@ def _check_json_type(value, field, path):
 def _printed_for(field, printed):
     """A tax ID's printed text is replaced by its layout, so the full number is held only in the TaxId."""
     if field.kind == F.TAX_ID and printed is not None:
-        return re.sub(r"\d", "9", printed)
+        return re.sub(r"[0-9]", "9", printed)
     return printed
 
 
-def _convert(value, field, printed, alternatives, date_order, issues):
+def _convert(value, field, printed, alternatives, opts, issues):
     kind = field.kind
     if kind in (F.YES_NO, F.ENUM):
         return value, ()
     if kind == F.TEXT:
-        return _clean_text(value, field.max_length, issues), ()
+        return _clean_text(value, field.max_length, issues, field.multiline), ()
     if kind == F.MONEY:
-        return _or_unreadable(_money_cents(_clean_text(value, 60, issues)), issues), ()
+        cents = _or_unreadable(_money_cents(_clean_text(value, 60, issues)), issues)
+        if cents is not None and _money_cents(printed) not in (None, cents):
+            issues.append(PRINTED_MISMATCH)
+        return cents, ()
     if kind in (F.RATE, F.NUMBER):
-        return _or_unreadable(_decimal_text(_clean_text(value, 60, issues)), issues), ()
+        text = _or_unreadable(_decimal_text(_clean_text(value, 60, issues)), issues)
+        printed_text = _decimal_text(printed)
+        if text is not None and printed_text is not None and Decimal(printed_text) != Decimal(text):
+            issues.append(PRINTED_MISMATCH)
+        return text, ()
     if kind == F.DATE:
-        return _date(value, printed, alternatives, date_order, issues)
+        return _date(value, printed, alternatives, opts, issues)
     if kind == F.TAX_ID:
-        digits = re.sub(r"\D", "", _clean_text(value, field.max_length, issues) or "")
-        return (F.TaxId(digits) if digits else _or_unreadable(None, issues)), ()
+        return _tax_id(value, field, printed, issues), ()
     raise ValueError("Unknown field kind")
 
 
@@ -242,12 +271,20 @@ def _or_unreadable(converted, issues):
     return converted
 
 
-# --- Text ----------------------------------------------------------------------------------------------------
+# --- Digits and text -----------------------------------------------------------------------------------------
 
-def _clean_text(text, max_length, issues):
+def _has_other_digits(text):
+    """True when the text holds a digit or numeral character other than ASCII 0 to 9."""
+    return any(ch.isnumeric() and ch not in ASCII_DIGITS for ch in text)
+
+
+def _clean_text(text, max_length, issues, multiline=False):
     if text is None:
         return None
-    kept = "".join(ch for ch in text if ch in _KEEP or unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co"))
+    kept = "".join(ch for ch in text
+                   if ch == "\n" or unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co"))
+    if not multiline:
+        kept = kept.replace("\n", " ")
     kept = kept.strip()
     if len(kept) > max_length:
         kept = kept[:max_length].rstrip()
@@ -255,17 +292,29 @@ def _clean_text(text, max_length, issues):
     return kept or None
 
 
+def _tax_id(value, field, printed, issues):
+    text = _clean_text(value, field.max_length, issues) or ""
+    digits = re.sub(r"[^0-9]", "", text)
+    if not digits or _has_other_digits(text):
+        return _or_unreadable(None, issues)
+    printed_digits = len(re.findall(r"[0-9]", printed or ""))
+    if printed_digits and printed_digits != len(digits):
+        issues.append(PRINTED_MISMATCH)
+    return F.TaxId(digits)
+
+
 # --- Money, quantities, rates --------------------------------------------------------------------------------
 
-_GROUPED = re.compile(r"\d{1,3}(,\d{3})+(\.\d+)?")
-_PLAIN = re.compile(r"\d+(\.\d+)?|\.\d+")
+_GROUPED = re.compile(r"[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?")
+_PLAIN = re.compile(r"[0-9]+(\.[0-9]+)?|\.[0-9]+")
 _CURRENCY = re.compile(r"(?i)\b(usd|us\$|dollars?)\b|[$€£₱¥]")
 
 
 def _number_text(text):
     """A signed Decimal from printed number text, or None. Accepts 4,605.00 / 4605 / (120.00) / -120 / 120- /
-    $4,605.00 / USD 4,605.00. Refuses anything else (European 1.234,56 included), so a misread never passes."""
-    if not text:
+    $4,605.00 / USD 4,605.00, in ASCII digits only. Refuses anything else (European 1.234,56 included), so a
+    misread never passes."""
+    if not text or _has_other_digits(text):
         return None
     s = _CURRENCY.sub("", text).replace(" ", "")
     negative = False
@@ -295,7 +344,7 @@ def _money_cents(text):
 
 
 def _decimal_text(text):
-    """A quantity or unit price as a decimal string with at most 4 decimals."""
+    """A quantity or unit price as a decimal string with at most 4 decimals (owner 12/01)."""
     number = _number_text(text)
     if number is None or number.as_tuple().exponent < -4:
         return None
@@ -309,11 +358,11 @@ def cents_of(decimal_text):
 
 # --- Dates ---------------------------------------------------------------------------------------------------
 
-_PRINTED_DATE = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})\b")
+_PRINTED_DATE = re.compile(r"(?<![0-9])([0-9]{1,2})[/.\-]([0-9]{1,2})[/.\-]([0-9]{4}|[0-9]{2})(?![0-9])")
 
 
 def _iso_date(text):
-    if not isinstance(text, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text.strip()):
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text.strip()):
         return None
     try:
         return date.fromisoformat(text.strip()).isoformat()
@@ -321,17 +370,30 @@ def _iso_date(text):
         return None
 
 
-def _date(value, printed, alternatives, date_order, issues):
+def _shift_years(day, years):
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:                              # 29 February in a year without one
+        return day.replace(year=day.year + years, day=28)
+
+
+def _date(value, printed, alternatives, opts, issues):
     first = _iso_date(value)
     candidates = list(dict.fromkeys(d for d in [first] + [_iso_date(a) for a in alternatives] if d))
     if not candidates:
         issues.append(UNREADABLE)
         return None, ()
     if len(candidates) == 1:
-        return candidates[0], ()
-    issues.append(AMBIGUOUS_DATE)
-    chosen = _by_date_order(printed, date_order, candidates) or candidates[0]
-    return chosen, tuple(d for d in candidates if d != chosen)
+        chosen, others = candidates[0], ()
+    else:
+        issues.append(AMBIGUOUS_DATE)
+        chosen = _by_date_order(printed, opts.date_order, candidates) or candidates[0]
+        others = tuple(d for d in candidates if d != chosen)
+    if opts.today is not None:
+        day = date.fromisoformat(chosen)
+        if not _shift_years(opts.today, -FAR_DATE_YEARS) <= day <= _shift_years(opts.today, FAR_DATE_YEARS):
+            issues.append(FAR_DATE)
+    return chosen, others
 
 
 def _by_date_order(printed, date_order, candidates):

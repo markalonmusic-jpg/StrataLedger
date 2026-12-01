@@ -80,3 +80,13 @@ def test_the_static_scan_would_catch_a_forbidden_import(tmp_path):
     probe.write_text("import requests\nfrom modules.services.ledger import post_entry\n", encoding="utf-8")
     found = list(_imports(probe))
     assert ("requests", ()) in found and ("modules.services.ledger", ("post_entry",)) in found
+
+
+def test_only_the_serializer_writes_out_a_read():
+    """dataclasses.asdict would copy a read wholesale (tax ID included); serialize.to_fields_json is the one way out."""
+    for path in _sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = {getattr(n, "attr", None) or getattr(n, "id", None) for n in ast.walk(tree)
+                 if isinstance(n, (ast.Attribute, ast.Name))}
+        imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+        assert "asdict" not in names | imported and "astuple" not in names | imported, path.name

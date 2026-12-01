@@ -31,6 +31,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 GROUPS = ("vendor_bill", "delivery_ticket", "vendor_intake", "poisoned")
 RAW = "__raw__"
 FAKE_FILE = b"%PDF-1.4 fixture"
+TODAY = "2026-12-01"           # the fixtures' documents are dated around November 2026
 
 
 @dataclass
@@ -69,7 +70,7 @@ def _value_at(read, path):
 def run_case(group, name, case, provider=None):
     expect = case["expect"]
     provider = provider or FakeProvider([_reply_text(r) for r in case["replies"]])
-    outcome = read_document(provider, FAKE_FILE, "application/pdf", type_hint=case.get("type_hint"))
+    outcome = read_document(provider, FAKE_FILE, "application/pdf", today=TODAY, type_hint=case.get("type_hint"))
     problems = []
 
     def same(what, got, wanted):
