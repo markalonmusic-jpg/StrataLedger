@@ -1,0 +1,137 @@
+{
+ "note": "Clean W-9; only the 1099 tick is marked, as the owner's rule requires.",
+ "type_hint": null,
+ "possible_duplicate": false,
+ "replies": [
+  {
+   "type": "vendor_intake",
+   "fields": {
+    "document_kind": {
+     "value": "w9",
+     "as_printed": "w9",
+     "page": 1,
+     "found": true
+    },
+    "name_line_1": {
+     "value": "Dana Whitfield",
+     "as_printed": "Dana Whitfield",
+     "page": 1,
+     "found": true
+    },
+    "business_name": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "tax_classification": {
+     "value": "individual_sole_proprietor",
+     "as_printed": "individual_sole_proprietor",
+     "page": 1,
+     "found": true
+    },
+    "llc_tax_class": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "address": {
+     "value": "88 Cedar Lane",
+     "as_printed": "88 Cedar Lane",
+     "page": 1,
+     "found": true
+    },
+    "city": {
+     "value": "Tacoma",
+     "as_printed": "Tacoma",
+     "page": 1,
+     "found": true
+    },
+    "state": {
+     "value": "WA",
+     "as_printed": "WA",
+     "page": 1,
+     "found": true
+    },
+    "postal_code": {
+     "value": "98402",
+     "as_printed": "98402",
+     "page": 1,
+     "found": true
+    },
+    "tin_type": {
+     "value": "ssn",
+     "as_printed": "ssn",
+     "page": 1,
+     "found": true
+    },
+    "tin": {
+     "value": "123456789",
+     "as_printed": "123-45-6789",
+     "page": 1,
+     "found": true
+    },
+    "signed": {
+     "value": true,
+     "as_printed": "Dana Whitfield",
+     "page": 1,
+     "found": true
+    },
+    "signature_date": {
+     "value": "2026-11-20",
+     "as_printed": "11/20/2026",
+     "page": 1,
+     "found": true
+    },
+    "contact_name": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "email": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "phone": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "remit_to_address": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "requested_terms_text": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    }
+   }
+  }
+ ],
+ "expect": {
+  "outcome": "read",
+  "type": "vendor_intake",
+  "attempts": 1,
+  "label": "1 to check",
+  "check_codes": [
+   "1099_suggested"
+  ],
+  "values": {
+   "tin": "123456789"
+  },
+  "mapped": {
+   "vendor_name": "Dana Whitfield",
+   "legal_name": "Dana Whitfield",
+   "vendor_1099": true
+  }
+ }
+}

@@ -1,0 +1,82 @@
+"""Static rules for the AI package: no provider or network library, no database, nothing that posts, approves or pays.
+
+The package may import only the standard-library modules below and its own modules. Anything else (a provider SDK,
+a network or socket library, keyring, sqlite3, modules.database or any service) fails this test, so a later change
+that needs one has to change this list on purpose and be reviewed.
+"""
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+PACKAGE = ROOT / "modules" / "ai"
+ALLOWED_STDLIB = {"abc", "dataclasses", "datetime", "decimal", "json", "re", "typing", "unicodedata"}
+FORBIDDEN = {
+    # provider SDKs and network
+    "google", "genai", "openai", "anthropic", "vertexai", "requests", "httpx", "urllib", "urllib3", "http",
+    "socket", "ssl", "aiohttp", "websockets", "grpc",
+    # secrets, databases, the OS
+    "keyring", "sqlite3", "subprocess", "ctypes", "os", "shutil",
+    # posting, approval and payment code
+    "modules.database", "modules.services", "modules.services.ledger", "modules.services.approvals",
+    "modules.services.payments", "modules.ledger_rules",
+}
+FORBIDDEN_NAMES = {"post_entry", "post", "approve", "reject", "pay", "void", "reverse", "create_document_entry",
+                   "submit_for_approval", "allocate"}
+
+
+def _sources():
+    files = sorted(PACKAGE.glob("*.py"))
+    assert files, "the AI package is missing"
+    return files
+
+
+def _imports(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name, ()
+        elif isinstance(node, ast.ImportFrom):
+            yield node.module or "", tuple(a.name for a in node.names)
+
+
+def test_the_ai_package_imports_only_allowed_modules():
+    bad = []
+    for path in _sources():
+        for module, _ in _imports(path):
+            top = module.split(".")[0]
+            if not (module.startswith("modules.ai") or top in ALLOWED_STDLIB):
+                bad.append((path.name, module))
+    assert bad == []
+
+
+def test_no_provider_network_database_or_posting_module_is_imported():
+    for path in _sources():
+        for module, names in _imports(path):
+            assert not any(module == f or module.startswith(f + ".") for f in FORBIDDEN), (path.name, module)
+            assert not set(names) & FORBIDDEN_NAMES, (path.name, names)
+
+
+def test_no_posting_approval_or_payment_function_is_called():
+    for path in _sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+                assert name not in FORBIDDEN_NAMES, (path.name, node.lineno, name)
+
+
+def test_no_dynamic_import_or_eval():
+    for path in _sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call):
+                builtin = getattr(node.func, "id", None)          # a bare call: eval(...), open(...)
+                method = getattr(node.func, "attr", None)         # importlib.import_module(...)
+                assert builtin not in {"__import__", "eval", "exec", "compile", "open"}, (path.name, node.lineno)
+                assert method not in {"import_module", "__import__"}, (path.name, node.lineno)
+
+
+def test_the_static_scan_would_catch_a_forbidden_import(tmp_path):
+    probe = tmp_path / "probe.py"
+    probe.write_text("import requests\nfrom modules.services.ledger import post_entry\n", encoding="utf-8")
+    found = list(_imports(probe))
+    assert ("requests", ()) in found and ("modules.services.ledger", ("post_entry",)) in found

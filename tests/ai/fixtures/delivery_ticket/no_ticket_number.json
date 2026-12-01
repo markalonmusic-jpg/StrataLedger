@@ -1,0 +1,122 @@
+{
+ "note": "",
+ "type_hint": null,
+ "possible_duplicate": false,
+ "replies": [
+  {
+   "type": "delivery_ticket",
+   "fields": {
+    "document_kind": {
+     "value": "delivery_ticket",
+     "as_printed": "delivery_ticket",
+     "page": 1,
+     "found": true
+    },
+    "vendor_name": {
+     "value": "Sunbelt Panel Supply",
+     "as_printed": "Sunbelt Panel Supply",
+     "page": 1,
+     "found": true
+    },
+    "ticket_number": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "delivery_date": {
+     "value": "2026-11-06",
+     "as_printed": "11/06/2026",
+     "page": 1,
+     "found": true
+    },
+    "po_number": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "deliver_to": {
+     "value": "Ridgeline site, 4410 Harbor Way, Mesa AZ",
+     "as_printed": "Ridgeline site, 4410 Harbor Way, Mesa AZ",
+     "page": 1,
+     "found": true
+    },
+    "job_reference": {
+     "value": "RI0001-002",
+     "as_printed": "RI0001-002",
+     "page": 1,
+     "found": true
+    },
+    "received_by_name": {
+     "value": "Ray Delgado",
+     "as_printed": "Ray Delgado",
+     "page": 1,
+     "found": true
+    },
+    "notes_on_ticket": {
+     "value": null,
+     "as_printed": null,
+     "page": null,
+     "found": false
+    },
+    "lines": [
+     {
+      "description": {
+       "value": "Racking rail kit 14 ft",
+       "as_printed": "Racking rail kit 14 ft",
+       "page": 1,
+       "found": true
+      },
+      "item_code": {
+       "value": "RR-14",
+       "as_printed": "RR-14",
+       "page": 1,
+       "found": true
+      },
+      "quantity_delivered": {
+       "value": "40",
+       "as_printed": "40",
+       "page": 1,
+       "found": true
+      },
+      "unit": {
+       "value": "ea",
+       "as_printed": "ea",
+       "page": 1,
+       "found": true
+      },
+      "quantity_ordered": {
+       "value": "40",
+       "as_printed": "40",
+       "page": 1,
+       "found": true
+      },
+      "quantity_backordered": {
+       "value": null,
+       "as_printed": null,
+       "page": null,
+       "found": false
+      },
+      "condition_note": {
+       "value": null,
+       "as_printed": null,
+       "page": null,
+       "found": false
+      }
+     }
+    ],
+    "ready_mix": null
+   }
+  }
+ ],
+ "expect": {
+  "outcome": "read",
+  "type": "delivery_ticket",
+  "attempts": 1,
+  "label": "1 to check",
+  "check_codes": [
+   "required_missing"
+  ]
+ }
+}
