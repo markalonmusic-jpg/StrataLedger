@@ -598,3 +598,15 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
 - **Amendment 2026-12-02 (owner 07:15):** `journal_entry_post_agent_bank_account` and
   `bank_statement_match_never_agent` refuse only the assistant's own (automatic) post or match; a person posting a
   reviewed 'Agent' entry is not refused by them.
+- **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10; rules already decided):**
+  - A journal entry is never replaced: `journal_entry_no_replace_insert` and `_update` refuse an INSERT OR REPLACE or
+    UPDATE OR REPLACE that would collide with another entry on its id, entry number, chain hash or one-reversal-per-kind
+    key (the statement-line approach). A replace removed the old row without the delete or lock guards firing, so it
+    could relabel an entry's origin (Agent to Human or back) or turn a posted entry back into a draft.
+  - Under the assistant's writer (`audit_context.origin` 'Agent') an entry is made and posted only with origin 'Agent'
+    (`journal_entry_agent_writer_insert`, `_post`): a person's entry, or a payment's, never posts under it. Example: a
+    $610.00 'Agent' draft with auto-post off still waits for a person; relabelling it is refused, and the assistant
+    cannot post a 'Human' entry either.
+  - The assistant never approves: its writer cannot change or remove an `approval_action`
+    (`approval_action_never_by_agent_update`, `_delete`) or change an `approval_limit` (Area 18 amendment of the same
+    date).

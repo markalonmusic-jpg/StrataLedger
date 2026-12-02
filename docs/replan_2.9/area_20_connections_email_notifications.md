@@ -423,3 +423,6 @@ connections, with a reason; a document is marked sent only by a recorded send re
 - **Amendment 2026-12-02 (owner 07:15):** an upload's content fingerprint is unique only among messages that are not
   Discarded (a Purged message was discarded first, so it counts as Discarded); a file whose earlier draft was discarded
   can be uploaded again, like the Area 12 duplicate-file rule.
+- **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10):** `ai_usage` stays insert-only against replace
+  writes too: an INSERT OR REPLACE onto an existing usage row is refused (`ai_usage_no_replace`), as are updates and
+  deletes. The assistant's writer never changes `ai_setting` (Area 18 amendment of the same date).

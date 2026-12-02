@@ -904,3 +904,5 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
 - **Amended 2026-12-02 (owner 07:15):** only an automatic 'Agent' post is refused: the assistant posting an 'Agent'
   entry to a bank or card account by itself, or matching a statement line itself. A person posting an 'Agent' entry
   after review may post it to a bank or card account, and may match a statement line to it.
+- **Amended 2026-12-02 (verifier findings on 579beba, owner 09:10):** the assistant's writer also never releases or
+  removes a match (`bank_statement_match_never_agent_update`, `_delete`); a person still releases one.

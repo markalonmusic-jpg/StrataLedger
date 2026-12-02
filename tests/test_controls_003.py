@@ -153,10 +153,10 @@ def test_entry_can_only_be_reversed_once(conn):
     # each slot takes one reversal. The full matrix is in tests/test_schema_ledger_2_5.py.
     original = posted_entry(conn)
     make_reversal(conn, original, "Void")
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(sqlite3.IntegrityError, match="A journal entry cannot replace another entry"):
         make_reversal(conn, original, "Correction")
     make_reversal(conn, original, "Accrual reversal")
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(sqlite3.IntegrityError, match="A journal entry cannot replace another entry"):
         make_reversal(conn, original, "Accrual reversal")
 
 

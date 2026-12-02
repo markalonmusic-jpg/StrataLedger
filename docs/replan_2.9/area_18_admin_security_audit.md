@@ -1586,3 +1586,10 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
   `audit_context` and `audit_log` refuse origin 'Agent' with no `agent_run_id` (a CHECK), so an assistant write
   without a run is refused and writes nothing. `journal_entry` and `purchase_order` carry an origin but no run id
   column; their run is on the audit rows of each write. `capture_draft` already requires `run_id` for origin 'Agent'.
+- **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10; rules already decided, roles_permissions_design
+  section 8):** the assistant's writer never changes the AI settings, roles, role permissions, approval limits or a
+  user's project scope: `ai_setting`, `role`, `role_permission`, `approval_limit` and `user_project_scope` refuse an
+  insert, update or delete when `audit_context.origin` is 'Agent'. The planned per-user tables
+  (`user_permission_override`, `user_approval_limit` and the other approval-limit tables) take the same guard when they
+  are built. `ai_model_price` refuses a replace write (by price id, or by provider and model), so a price changes in
+  place and the audit log keeps the old price.

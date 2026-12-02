@@ -114,7 +114,7 @@ def test_reversal_slots(conn, first, second, allowed):
     if allowed:
         make_reversal(conn, original, second)
     else:
-        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        with pytest.raises(sqlite3.IntegrityError, match="A journal entry cannot replace another entry"):
             make_reversal(conn, original, second)
 
 

@@ -692,6 +692,8 @@ no refund request, no hold.
     (integer hundredths of a cent: $0.3850 = 3850); amounts and subtotals stay whole cents, and the leave-Draft check
     rounds each line half away from zero (quantity x price / 100). `invoice_line` also holds customer invoice lines
     (Area 5), which take the same precision. Example: 1,000 ft of wire at $0.3850 = $385.00; 3 ft = $1.16.
+    (Confirmed 2026-12-02 for the verifier, owner 09:10: a vendor bill line is an `invoice_line` row of an invoice
+    whose `invoice_type` is 'Bill'; there is no separate bill-line table.)
 - **Amendment 2026-12-02 (owner 07:15): the 1099 threshold by tax year.** `form_1099_threshold` replaces
   `company_settings.form_1099_threshold_cents`: `tax_year` (one row a year, payments made in that year) and
   `threshold_cents`, seeded 2025 = $600.00 and 2026 = $2,000.00. An Admin adds later years; every change is audited.

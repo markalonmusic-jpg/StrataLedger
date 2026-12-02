@@ -9066,6 +9066,191 @@ BEGIN
     SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s');
 END;
 
+-- Verifier findings on 579beba (owner 12/02 09:10), from rules already decided.
+-- 1. A replace write (INSERT OR REPLACE, UPDATE OR REPLACE) removes the row it collides with without the delete or
+-- lock guards firing (recursive_triggers is off), so it could relabel an entry's origin or turn a posted entry back
+-- into a draft. A write that would collide with another entry, on any of its unique keys, is refused (the
+-- statement-line approach).
+CREATE TRIGGER journal_entry_no_replace_insert
+BEFORE INSERT ON journal_entry
+WHEN EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = NEW.entry_id)
+  OR (NEW.reverses_entry_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM journal_entry AS r
+                  WHERE r.reverses_entry_id = NEW.reverses_entry_id
+                    AND ((NEW.reversal_reason IN ('Void', 'Correction') AND r.reversal_reason IN ('Void', 'Correction'))
+                         OR (NEW.reversal_reason = 'Accrual reversal' AND r.reversal_reason = 'Accrual reversal'))))
+BEGIN
+    SELECT RAISE(ABORT, 'A journal entry cannot replace another entry; post a reversing entry');
+END;
+
+CREATE TRIGGER journal_entry_no_replace_update
+BEFORE UPDATE OF entry_id, entry_number, chain_hash, reverses_entry_id, reversal_reason ON journal_entry
+WHEN (NEW.entry_id IS NOT OLD.entry_id
+      AND EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = NEW.entry_id))
+  OR (NEW.entry_number IS NOT NULL
+      AND EXISTS (SELECT 1 FROM journal_entry WHERE entry_number = NEW.entry_number AND entry_id IS NOT OLD.entry_id))
+  OR (NEW.chain_hash IS NOT NULL
+      AND EXISTS (SELECT 1 FROM journal_entry WHERE chain_hash = NEW.chain_hash AND entry_id IS NOT OLD.entry_id))
+  OR (NEW.reverses_entry_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM journal_entry AS r
+                  WHERE r.reverses_entry_id = NEW.reverses_entry_id AND r.entry_id IS NOT OLD.entry_id
+                    AND ((NEW.reversal_reason IN ('Void', 'Correction') AND r.reversal_reason IN ('Void', 'Correction'))
+                         OR (NEW.reversal_reason = 'Accrual reversal' AND r.reversal_reason = 'Accrual reversal'))))
+BEGIN
+    SELECT RAISE(ABORT, 'A journal entry cannot replace another entry; post a reversing entry');
+END;
+
+-- 2. The assistant's writer (audit_context.origin 'Agent', set by tx.py) makes and posts only its own entries: a
+-- Human-origin entry, or a payment's, never posts under it.
+CREATE TRIGGER journal_entry_agent_writer_insert
+BEFORE INSERT ON journal_entry
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent' AND NEW.origin IS NOT 'Agent'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries');
+END;
+
+CREATE TRIGGER journal_entry_agent_writer_post
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0
+ AND (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (OLD.origin IS NOT 'Agent' OR NEW.origin IS NOT 'Agent')   -- an 'Agent' entry is never a payment's (below)
+BEGIN
+    SELECT CASE WHEN OLD.source IS 'Payment' OR NEW.source IS 'Payment'
+        THEN RAISE(ABORT, 'The assistant never pays or records a pay run') END;
+    SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries');
+END;
+
+-- 3. The assistant's writer never changes the AI settings, roles, role permissions, approval limits or a user's
+-- project scope (roles_permissions_design.md section 8: settings, role or user permissions are not delegable).
+CREATE TRIGGER ai_setting_never_by_agent_insert
+BEFORE INSERT ON ai_setting WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER ai_setting_never_by_agent_update
+BEFORE UPDATE ON ai_setting WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER ai_setting_never_by_agent_delete
+BEFORE DELETE ON ai_setting WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER role_never_by_agent_insert
+BEFORE INSERT ON role WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER role_never_by_agent_update
+BEFORE UPDATE ON role WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER role_never_by_agent_delete
+BEFORE DELETE ON role WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER role_permission_never_by_agent_insert
+BEFORE INSERT ON role_permission WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER role_permission_never_by_agent_update
+BEFORE UPDATE ON role_permission WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER role_permission_never_by_agent_delete
+BEFORE DELETE ON role_permission WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER approval_limit_never_by_agent_insert
+BEFORE INSERT ON approval_limit WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER approval_limit_never_by_agent_update
+BEFORE UPDATE ON approval_limit WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER approval_limit_never_by_agent_delete
+BEFORE DELETE ON approval_limit WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER user_project_scope_never_by_agent_insert
+BEFORE INSERT ON user_project_scope WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER user_project_scope_never_by_agent_update
+BEFORE UPDATE ON user_project_scope WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER user_project_scope_never_by_agent_delete
+BEFORE DELETE ON user_project_scope WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+-- 4. The assistant never pays or approves: its writer never touches a pay run line or a payment application, and
+-- never changes or removes an approval decision or a statement-line match (the inserts are refused above).
+CREATE TRIGGER pay_run_line_never_by_agent_insert
+BEFORE INSERT ON pay_run_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER pay_run_line_never_by_agent_update
+BEFORE UPDATE ON pay_run_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER pay_run_line_never_by_agent_delete
+BEFORE DELETE ON pay_run_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER payment_allocation_never_by_agent_insert
+BEFORE INSERT ON payment_allocation WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER payment_allocation_never_by_agent_update
+BEFORE UPDATE ON payment_allocation WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER payment_allocation_never_by_agent_delete
+BEFORE DELETE ON payment_allocation WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER approval_action_never_by_agent_update
+BEFORE UPDATE ON approval_action WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
+
+CREATE TRIGGER approval_action_never_by_agent_delete
+BEFORE DELETE ON approval_action WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
+
+CREATE TRIGGER bank_statement_match_never_agent_update
+BEFORE UPDATE ON bank_statement_match WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s'); END;
+
+CREATE TRIGGER bank_statement_match_never_agent_delete
+BEFORE DELETE ON bank_statement_match WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s'); END;
+
+-- 5. ai_usage is insert-only (AG8): a replace write onto an existing row is an update by another name.
+CREATE TRIGGER ai_usage_no_replace
+BEFORE INSERT ON ai_usage
+WHEN EXISTS (SELECT 1 FROM ai_usage WHERE usage_id = NEW.usage_id)
+BEGIN
+    SELECT RAISE(ABORT, 'AI usage rows are never changed');
+END;
+
+-- 6. A model's price is changed in place, so the audit log keeps the old price; a replace write would drop the old
+-- row with no audit row.
+CREATE TRIGGER ai_model_price_no_replace_insert
+BEFORE INSERT ON ai_model_price
+WHEN EXISTS (SELECT 1 FROM ai_model_price
+             WHERE price_id = NEW.price_id OR (provider = NEW.provider AND model = NEW.model))
+BEGIN
+    SELECT RAISE(ABORT, 'A model price cannot replace another; change the price in place');
+END;
+
+CREATE TRIGGER ai_model_price_no_replace_update
+BEFORE UPDATE OF price_id, provider, model ON ai_model_price
+WHEN EXISTS (SELECT 1 FROM ai_model_price
+             WHERE price_id IS NOT OLD.price_id
+               AND (price_id = NEW.price_id OR (provider = NEW.provider AND model = NEW.model)))
+BEGIN
+    SELECT RAISE(ABORT, 'A model price cannot replace another; change the price in place');
+END;
+
 -- Area 9: units and material codes are never deleted, only made inactive (integrity, like approval_request's).
 CREATE TRIGGER unit_of_measure_no_delete
 BEFORE DELETE ON unit_of_measure
