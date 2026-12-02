@@ -8,7 +8,7 @@ import pytest
 from modules.ai import gate
 from modules.ai import read_file as RF
 from modules.ai.ai_key import AiKeyStore, TARGET_PREFIX
-from modules.ai.ports import (PROVIDER_CODES, SEED_PRICES, AiSettings, InMemoryPrices, InMemorySettings, Price,
+from modules.ai.ports import (LOCAL_PROVIDERS, PROVIDER_CODES, SEED_PRICES, AiSettings, InMemoryPrices, InMemorySettings, Price,
                               cost_millicents)
 from modules.ai.provider import FakeProvider
 from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, key_store
@@ -17,11 +17,13 @@ from tests.authz_world import world  # noqa: F401  (fixture)
 
 PDF = b"%PDF-1.4 made up"
 NO_PROVIDER = "Choose an AI provider and enter its key on the AI settings page."
+API_CODES = tuple(p for p in PROVIDER_CODES if p not in LOCAL_PROVIDERS)   # the three with a key (prompt 11 adds a local one)
 
 
 def test_no_provider_by_default():
     assert AiSettings().provider is None
-    assert PROVIDER_CODES == ("claude", "gemini", "openai") == tuple(sorted(PROVIDERS))
+    assert API_CODES == ("claude", "gemini", "openai") and set(PROVIDER_CODES) == set(PROVIDERS)
+    assert PROVIDER_CODES == API_CODES + ("claude_code_local",)                  # build prompt 11
 
 
 @pytest.mark.parametrize("provider", [None, "", "Google Gemini", "mistral"])
@@ -42,7 +44,7 @@ def test_no_provider_is_refused_before_every_other_setting(setup):
     assert gate.check_before_read(context, bare, None).refusal == NO_PROVIDER
 
 
-@pytest.mark.parametrize("provider", PROVIDER_CODES)
+@pytest.mark.parametrize("provider", API_CODES)
 def test_any_of_the_three_passes_that_check(setup, provider):
     _, context, ports = setup
     ports = replace(ports, settings=InMemorySettings({context.company_id: replace(ON, provider=provider)}),
@@ -72,7 +74,7 @@ class Credentials:
 
 
 def test_each_provider_has_its_own_key_entry():
-    assert {key_ref(p, "melara-ai") for p in PROVIDER_CODES} == \
+    assert {key_ref(p, "melara-ai") for p in API_CODES} == \
         {"melara-ai.claude", "melara-ai.gemini", "melara-ai.openai"}
 
 
@@ -99,12 +101,12 @@ def test_with_no_provider_there_is_no_key_store():
 
 def test_the_seeded_price_table_has_every_provider():
     prices = InMemoryPrices.seeded()
-    assert {provider for provider, _ in SEED_PRICES} == set(PROVIDER_CODES)
+    assert {provider for provider, _ in SEED_PRICES} == set(API_CODES)          # a local agent uses its API's rows
     for (provider, model), price in SEED_PRICES.items():
         assert prices.get(provider, model).input_cents_per_million == price.input_cents_per_million
 
 
-@pytest.mark.parametrize("provider", PROVIDER_CODES)
+@pytest.mark.parametrize("provider", API_CODES)
 def test_the_usage_row_and_the_cap_use_the_chosen_providers_price(setup, provider):
     _, context, ports = setup
     own = Price(100 * (1 + PROVIDER_CODES.index(provider)), 1_000)
@@ -118,4 +120,5 @@ def test_the_usage_row_and_the_cap_use_the_chosen_providers_price(setup, provide
 
 
 def test_display_names_for_all_three():
-    assert DISPLAY_NAMES == {"claude": "Anthropic Claude", "gemini": "Google Gemini", "openai": "OpenAI"}
+    assert DISPLAY_NAMES == {"claude": "Anthropic Claude", "gemini": "Google Gemini", "openai": "OpenAI",
+                             "claude_code_local": "Claude Code on this computer"}

@@ -12,7 +12,7 @@ read 2026-12-01, Strata_Teams/ai_design/ai_build_plan_step3.md). They err high, 
 from dataclasses import replace
 
 from modules.ai import gate
-from modules.ai.ports import cost_millicents
+from modules.ai.ports import api_provider, cost_millicents
 from modules.ai.statement import CUT_OFF, read_statement
 
 FORM_CODE = "read.bank_statement"
@@ -24,7 +24,8 @@ OUTPUT_TOKENS = 16_000              # the larger of the two adapters' output lim
 
 
 def estimate_tokens(provider, pages):
-    return FIXED_INPUT_TOKENS + pages * TOKENS_PER_PAGE.get(provider, TOKENS_PER_PAGE_DEFAULT), OUTPUT_TOKENS
+    per_page = TOKENS_PER_PAGE.get(api_provider(provider), TOKENS_PER_PAGE_DEFAULT)   # Claude Code: Claude's (prompt 11)
+    return FIXED_INPUT_TOKENS + pages * per_page, OUTPUT_TOKENS
 
 
 def read_bank_statement(context, ports, provider, key_provider, file_bytes, mime_type, account_last4=None):

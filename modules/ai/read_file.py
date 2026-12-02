@@ -25,7 +25,7 @@ from modules.ai import validator as V
 from modules.ai.gemini import MAX_FILE_BYTES, TOO_BIG
 from modules.ai.https import DECLINED, REFUSED
 from modules.ai.pages import visible_page_count
-from modules.ai.ports import cost_millicents
+from modules.ai.ports import api_provider, cost_millicents
 from modules.ai.reader import CUT_OFF, STOPPED, read_document, summary_for
 from modules.ai.statement_file import FIXED_INPUT_TOKENS, TOKENS_PER_PAGE, TOKENS_PER_PAGE_DEFAULT
 
@@ -58,7 +58,7 @@ def estimate_tokens(provider_name, file_bytes, mime_type):
         pages = max(1, -(-size // IMAGE_BYTES_PER_PAGE))
     else:
         pages = visible_page_count(bytes(file_bytes)) or max(1, -(-size // PDF_BYTES_PER_PAGE))
-    tokens = FIXED_INPUT_TOKENS + pages * TOKENS_PER_PAGE.get(provider_name, TOKENS_PER_PAGE_DEFAULT)
+    tokens = FIXED_INPUT_TOKENS + pages * TOKENS_PER_PAGE.get(api_provider(provider_name), TOKENS_PER_PAGE_DEFAULT)
     return tokens, ESTIMATE_OUTPUT_TOKENS
 
 

@@ -265,7 +265,7 @@ def test_the_probe_sends_the_schema_with_a_tiny_text_and_no_file():
 
 
 def test_the_reader_is_one_of_the_three_providers():
-    assert set(PROVIDERS) == {"claude", "gemini", "openai"} and DISPLAY_NAMES["openai"] == "OpenAI"
+    assert set(PROVIDERS) == {"claude", "gemini", "openai", "claude_code_local"} and DISPLAY_NAMES["openai"] == "OpenAI"
     assert isinstance(reader_for("openai", "gpt-6-luna", FakeKeyStore("k")), OpenAIReader)
     assert "k-1" not in repr(reader()[0])
 

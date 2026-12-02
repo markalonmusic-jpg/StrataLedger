@@ -74,6 +74,7 @@ from modules.ai.fields import DOCUMENT_TYPES
 from modules.ai.https import DECLINED, NO_REPLY, TOO_LONG, count, model_id, require_file
 from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
                                      STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
+from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 
 COMMAND = "claude"
@@ -92,6 +93,73 @@ LOCAL_NOT_SIGNED_IN = "Claude Code on this computer is not signed in. Sign in to
 LOCAL_TIMED_OUT = "Claude Code did not finish within 120 seconds, so the read was stopped."
 LOCAL_FAILED = "Claude Code on this computer could not read the file. Try again later."
 _FENCE = re.compile(r"\A```(?:json)?\s*\n(.*)\n```\s*\Z", re.DOTALL)
+_VERSION = re.compile(r"\b(\d+\.\d+\.\d+[0-9A-Za-z.\-]*)")
+
+
+# --- Detection (build prompt 11, Part B) -----------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Detection:
+    """What this computer has: one of ports.FOUND_SIGNED_IN, FOUND_NOT_SIGNED_IN, NOT_FOUND, and the version found.
+    Nothing else of the tool's answers is kept (the status command also names the account)."""
+    status: str
+    version: str = ""
+
+
+def detect(*, runner=local_run.run, folder=local_run.empty_folder, environment=local_run.child_environment,
+           find=local_run.find_command):
+    """Claude Code on this computer, from its own commands only (no model call): the command on the PATH (or in its
+    native-install folder), `claude --version`, and `claude auth status --json` ("loggedIn"). Run like a read: in an
+    empty folder, with the same allow-listed environment, so an API key variable cannot make it look signed in."""
+    command = find(COMMAND)
+    if not command:
+        return Detection(NOT_FOUND)
+    env = environment(CHILD_ENVIRONMENT)
+    with folder(None, None) as (where, _):
+        try:
+            code, out = runner([command, "--version"], where, env, b"", STATUS_TIME_LIMIT_SECONDS)
+        except (local_run.LocalTimeout, OSError):
+            return Detection(NOT_FOUND)
+        found = _VERSION.search((out or b"").decode("utf-8", "replace")) if code == 0 else None
+        if found is None:
+            return Detection(NOT_FOUND)
+        try:
+            code, out = runner([command, "auth", "status", "--json"], where, env, b"", STATUS_TIME_LIMIT_SECONDS)
+        except (local_run.LocalTimeout, OSError):
+            return Detection(FOUND_NOT_SIGNED_IN, found.group(1))
+    try:
+        status = json.loads((out or b"").decode("utf-8", "replace"))
+    except ValueError:
+        status = None
+    signed_in = code == 0 and isinstance(status, dict) and status.get("loggedIn") is True
+    return Detection(FOUND_SIGNED_IN if signed_in else FOUND_NOT_SIGNED_IN, found.group(1))
+
+
+class ThisComputer:
+    """The local_agents port (ports.AiPorts.local_agents): what THIS computer has. The provider choice is stored with
+    the company, but the answer comes from here, so a company file opened on a computer without Claude Code gets
+    "Not found" and the gate makes no call. A signed-in answer is kept for this run of the app; any other answer is
+    asked again next time, so signing in needs no restart. `refresh()` forgets it (the settings page, later)."""
+
+    def __init__(self, detector=detect):
+        self._detector = detector
+        self._signed_in = None
+
+    def status(self, provider):
+        return self.detection(provider).status
+
+    def detection(self, provider):
+        if provider != "claude_code_local":
+            return Detection(NOT_FOUND)
+        if self._signed_in is not None:
+            return self._signed_in
+        found = self._detector()
+        if found.status == FOUND_SIGNED_IN:
+            self._signed_in = found
+        return found
+
+    def refresh(self):
+        self._signed_in = None
 
 
 class ClaudeCodeReader(ReaderProvider):

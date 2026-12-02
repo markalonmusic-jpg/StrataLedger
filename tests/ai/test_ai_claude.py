@@ -538,7 +538,7 @@ def test_reader_for_chooses_the_provider_and_refuses_an_unknown_name():
     gemini = reader_for("gemini", "model-under-test", FakeKeyStore(KEY))
     claude = reader_for("claude", "model-under-test", FakeKeyStore(KEY), max_tokens=4000)
     assert type(gemini).__name__ == "GeminiReader" and type(claude).__name__ == "ClaudeReader"
-    assert set(PROVIDERS) == {"gemini", "claude", "openai"}          # build prompt 10 added OpenAI
+    assert set(PROVIDERS) == {"gemini", "claude", "openai", "claude_code_local"}   # prompt 10 OpenAI, 11 Claude Code
     with pytest.raises(ValueError):
         reader_for("mistral", "m", FakeKeyStore(KEY))
 

@@ -9,7 +9,7 @@ from modules.ai import gate
 from modules.ai import read_file as RF
 from modules.ai.https import BUSY, DECLINED, REFUSED, TOO_LONG
 from modules.ai.ports import (MODEL_CHOICES, PROVIDER_CODES, SEED_PRICES, AiSettings, InMemoryPrices, InMemorySettings,
-                              Price, UsageRow, choose_provider, cost_millicents)
+                              Price, UsageRow, api_provider, choose_provider, cost_millicents)
 from modules.ai.provider import CutOffError, FakeProvider, ProviderError, ProviderReply
 from modules.ai.reader import STOPPED
 from tests.ai.test_ai_gate import NOW, ON, good_reply, setup  # noqa: F401  (fixture)
@@ -43,7 +43,8 @@ def run(two, first, second=None):
 def test_a_read_and_a_fallback_model_per_provider():
     assert MODEL_CHOICES == {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5"),
                              "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
-                             "openai": ("gpt-6-luna", "gpt-6.1-sol")}
+                             "openai": ("gpt-6-luna", "gpt-6.1-sol"),
+                             "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5")}   # prompt 11
     assert AiSettings().fallback_model is None
 
 
@@ -60,7 +61,7 @@ def test_choosing_an_unknown_provider_is_refused():
 
 def test_the_seeded_prices_cover_the_read_models_and_two_fallbacks():
     for provider, (read, fallback) in MODEL_CHOICES.items():
-        assert (provider, read) in SEED_PRICES
+        assert (api_provider(provider), read) in SEED_PRICES       # Claude Code on this computer: Claude's rows
     assert ("claude", "claude-sonnet-5-5") in SEED_PRICES and ("openai", "gpt-6.1-sol") in SEED_PRICES
     assert ("gemini", "gemini-3.5-flash") not in SEED_PRICES          # not on Google's page today: no price, no call
 

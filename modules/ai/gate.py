@@ -3,6 +3,8 @@
 `check_before_read(context, ports, estimated_cost)` returns GateResult(ok=True) or a refusal with one fixed
 sentence. Order: who may use it first (rule 10: the real `authorize` for `ai.use`, unchanged), then the provider the
 Admin chose (none by default, build prompt 10), then the company's switches, the key, the paid plan, the model and price, and the two caps. A refusal means no provider call is made.
+For Claude Code on this computer (build prompt 11) the key check is replaced by this computer's answer (the
+local_agents port): not found or not signed in is refused with a fixed sentence; no key is looked at.
 
 The context must already have origin Agent (the person it acts for, limited to AGENT_ALLOWED). This module does not
 switch a context's origin: the repo allows that only through ServiceContext's own methods (static rule, section 13),
@@ -13,7 +15,9 @@ not checked here. Caps compare month-to-date usage plus this call's estimate wit
 """
 from dataclasses import dataclass
 
-from modules.ai.ports import MILLICENTS_PER_CENT, PROVIDER_CODES, UsageRow
+from modules.ai.local_agent import LOCAL_NOT_FOUND, LOCAL_NOT_SIGNED_IN
+from modules.ai.ports import (FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, LOCAL_PROVIDERS, MILLICENTS_PER_CENT, NOT_FOUND,
+                              PROVIDER_CODES, UsageRow)
 from modules.services.authz import authorize
 from modules.services.errors import PermissionDeniedError
 
@@ -50,7 +54,12 @@ def check_before_read(context, ports, estimated_cost):
         return GateResult(False, NO_PROVIDER)
     if not settings.assistant_on:
         return GateResult(False, ASSISTANT_OFF)
-    if not ports.key.has_key():
+    if settings.provider in LOCAL_PROVIDERS:          # this computer's agent and its own sign-in, no key (prompt 11)
+        agents = ports.local_agents
+        status = agents.status(settings.provider) if agents is not None else NOT_FOUND
+        if status != FOUND_SIGNED_IN:
+            return GateResult(False, LOCAL_NOT_SIGNED_IN if status == FOUND_NOT_SIGNED_IN else LOCAL_NOT_FOUND)
+    elif not ports.key.has_key():
         return GateResult(False, NO_KEY)
     if not settings.paid_plan_confirmed:
         return GateResult(False, NOT_PAID)

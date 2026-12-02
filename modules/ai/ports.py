@@ -17,7 +17,20 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 MILLICENTS_PER_CENT = 1000
-PROVIDER_CODES = ("claude", "gemini", "openai")     # build prompt 10: the Admin picks one; there is no default
+PROVIDER_CODES = ("claude", "gemini", "openai", "claude_code_local")   # the Admin picks one; no default (prompts 10, 11)
+# Build prompt 11: a coding agent installed on this computer, using the person's own sign-in. The choice is stored
+# with the company, but whether it can be used is this computer's (the local_agents port): on a computer without
+# it the gate refuses with "not found". Codex is not offered (local_agent.py: its tools cannot all be turned off).
+LOCAL_PROVIDERS = ("claude_code_local",)
+# The API whose price rows and token figures a provider uses: a local agent is priced at its maker's API price, so the
+# company and per-person caps work the same way (the person's own plan is what really pays).
+API_PROVIDER = {"claude_code_local": "claude"}
+# What the local_agents port answers for a local provider (shown on the AI settings page later).
+FOUND_SIGNED_IN, FOUND_NOT_SIGNED_IN, NOT_FOUND = "Found, signed in", "Found, not signed in", "Not found"
+
+
+def api_provider(provider):
+    return API_PROVIDER.get(provider, provider)
 
 
 @dataclass(frozen=True)
@@ -41,6 +54,7 @@ MODEL_CHOICES = {
     "claude": ("claude-haiku-5-5", "claude-sonnet-5-5"),
     "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
     "openai": ("gpt-6-luna", "gpt-6.1-sol"),
+    "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5"),     # Claude Code's own --model flag (prompt 11)
 }
 assert set(MODEL_CHOICES) == set(PROVIDER_CODES)
 
@@ -85,6 +99,7 @@ class AiPorts:
     usage: object             # .month_to_date(company_id, month, user_id=None) -> millicents; .append(UsageRow)
     prices: object            # .get(provider, model) -> Price or None
     key: object               # .has_key() -> bool (an AiKeyStore for the company)
+    local_agents: object = None   # .status(provider) -> FOUND_SIGNED_IN / FOUND_NOT_SIGNED_IN / NOT_FOUND (prompt 11)
 
 
 def cost_millicents(price, input_tokens, output_tokens, web_searches=0):
@@ -143,6 +158,15 @@ SEED_PRICES = {
 
 
 @dataclass
+class InMemoryLocalAgents:
+    """provider code -> status, as this computer would answer; a provider not listed is not found."""
+    statuses: dict = field(default_factory=dict)
+
+    def status(self, provider):
+        return self.statuses.get(provider, NOT_FOUND)
+
+
+@dataclass
 class InMemoryPrices:
     """(provider code, model) -> Price. A Claude price with no search fee of its own gets the default above; a price
     that names one keeps it. No price at all is still None, so no call and no search."""
@@ -154,6 +178,7 @@ class InMemoryPrices:
         return cls(dict(SEED_PRICES))
 
     def get(self, provider, model):
+        provider = api_provider(provider)               # a local agent: its maker's API price (prompt 11)
         price = self.by_model.get((provider, model))
         default = SEARCH_PRICE_DEFAULTS.get(provider)
         if price is not None and price.web_search_cents_per_thousand is None and default is not None:
