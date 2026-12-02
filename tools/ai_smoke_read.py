@@ -14,7 +14,10 @@ The owner runs it by hand with MADE-UP documents only:
 * --fallback-model names the same provider's stronger model: a bill, ticket or vendor form whose read is refused (the
   validator refused it, or the provider or model refused) is read ONCE more with it, as the app does (build prompt 10,
   Part C). It prints "Model: <id>." for the model that made the read; --price-in and --price-out price the --model
-  calls only. Statements do not fall back.
+  calls, and --fallback-price-in and --fallback-price-out the fallback model's calls (build prompt 12, Part C).
+  Without those two, the fallback calls use the seed row for that model; with neither, "fallback calls not priced"
+  is printed instead of a cost. --batch ends with the read model's cost and the fallback model's cost on separate
+  lines, and their total. Statements do not fall back.
 * --provider claude-code-local (build prompt 11) reads through the Claude Code installed on this computer, with the
   person's own sign-in and every tool off (modules/ai/local_agent.py); no key is used, stored or asked for.
       python -m tools.ai_smoke_read --test-data-only --provider claude-code-local --detect
@@ -79,7 +82,8 @@ from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
 from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
 from modules.ai import local_agent  # noqa: E402
 from modules.ai.ports import FOUND_SIGNED_IN, LOCAL_PROVIDERS  # noqa: E402
-from modules.ai.ports import SEARCH_PRICE_DEFAULTS, Price, cost_millicents  # noqa: E402
+from modules.ai.ports import (SEARCH_PRICE_DEFAULTS, InMemoryPrices, Price, cost_millicents,  # noqa: E402
+                              estimate_millicents)
 from modules.ai.provider import ProviderError  # noqa: E402
 from modules.ai.read_file import is_refused  # noqa: E402
 from modules.ai.reader import read_document, summary_for  # noqa: E402
@@ -133,6 +137,10 @@ def _arguments(argv):
                         help="print the JSON schema for --provider and --type; sends nothing")
     parser.add_argument("--price-in", type=int, help="cents per million input tokens")
     parser.add_argument("--price-out", type=int, help="cents per million output tokens")
+    parser.add_argument("--fallback-price-in", type=int,
+                        help="cents per million input tokens for the --fallback-model calls (else its seed row)")
+    parser.add_argument("--fallback-price-out", type=int,
+                        help="cents per million output tokens for the --fallback-model calls (else its seed row)")
     parser.add_argument("--date-order", choices=("MDY", "DMY"), default="MDY")
     parser.add_argument("--batch", metavar="FOLDER", help="read every made-up document in a folder")
     parser.add_argument("--out", metavar="FOLDER", help="where --batch writes its result files and summary.csv")
@@ -275,9 +283,13 @@ def _statement(args, reader, data, mime_type, last4=None):
     result = read_statement(reader, data, mime_type, today=date.today().isoformat(), date_order=args.date_order,
                             account_last4=last4, after_call=after_call)
     tokens = (sum(t[0] for t in used), sum(t[1] for t in used))
-    if args.price_in is not None and args.price_out is not None:
-        cost = sum(cost_millicents(Price(args.price_in, args.price_out), *tokens) for tokens in used)
-        print(f"Estimated cost: {cost / 1000:.3f} cents.")
+    price = _read_price(args)
+    for call in used:                                   # a statement is read model calls only (no fallback)
+        _costs(args).add("read", estimate_millicents(price, *call))
+    if price is not None:
+        costs = [estimate_millicents(price, *call) for call in used]
+        if None not in costs:
+            print(f"Estimated cost: {sum(costs) / 1000:.3f} cents.")
     if not result.ok:
         print(f"Not read: {result.refusal}")
         if result.status is not None:
@@ -299,14 +311,73 @@ def _statement(args, reader, data, mime_type, last4=None):
                    reason=statement.reasons[0].message if statement.reasons else "", model=args.model)
 
 
-def _read_once(args, reader, data, mime_type, type_hint, priced):
-    """One read (with its own validator retry); prints its attempts, tokens, cost when priced, and a failure."""
+# --- Costs (build prompt 12, Part C) -----------------------------------------------------------------------------------
+
+FALLBACK_NOT_PRICED = "fallback calls not priced"
+READ_NOT_PRICED = "read calls not priced"
+
+
+def _read_price(args):
+    """The read model's price: --price-in and --price-out, or None (as before)."""
+    return Price(args.price_in, args.price_out) if args.price_in is not None and args.price_out is not None else None
+
+
+def _fallback_price(args):
+    """The fallback model's price: --fallback-price-in and --fallback-price-out; without them the seed row for that
+    model (the provider's API row for a local agent); None when neither."""
+    if args.fallback_price_in is not None and args.fallback_price_out is not None:
+        return Price(args.fallback_price_in, args.fallback_price_out)
+    if args.fallback_model:
+        return InMemoryPrices.seeded().get(args.provider, args.fallback_model)    # a local agent: its API's row
+    return None
+
+
+class Costs:
+    """What one run's calls cost, by model: millicents, or None once a call had no price."""
+
+    def __init__(self):
+        self.read, self.fallback = 0, 0
+
+    def add(self, which, millicents):
+        current = getattr(self, which)
+        setattr(self, which, None if current is None or millicents is None else current + millicents)
+
+
+def _costs(args):
+    if getattr(args, "costs", None) is None:
+        args.costs = Costs()
+    return args.costs
+
+
+def _cost_lines(args):
+    """The batch summary: the read model's cost and the fallback model's on separate lines, and their total."""
+    costs = _costs(args)
+    read = costs.read if _read_price(args) is not None else None
+    fallback = costs.fallback if _fallback_price(args) is not None else None
+    lines = [f"Read model {args.model}: " + (f"{read / 1000:.3f} cents." if read is not None else f"{READ_NOT_PRICED}.")]
+    if args.fallback_model:
+        lines.append(f"Fallback model {args.fallback_model}: "
+                     + (f"{fallback / 1000:.3f} cents." if fallback is not None else f"{FALLBACK_NOT_PRICED}."))
+    missing = [text for text, value in ((READ_NOT_PRICED, read), (FALLBACK_NOT_PRICED, fallback))
+               if value is None and (text == READ_NOT_PRICED or args.fallback_model)]
+    total = (read or 0) + (fallback or 0)
+    lines.append(f"Total: {total / 1000:.3f} cents." if not missing else f"Total: not known ({', '.join(missing)}).")
+    return lines
+
+
+def _read_once(args, reader, data, mime_type, type_hint, which="read"):
+    """One read (with its own validator retry); prints its attempts, tokens, cost when priced, and a failure.
+    `which` is "read" (the --model calls) or "fallback" (the --fallback-model calls), each with its own price."""
     outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=type_hint,
                             date_order=args.date_order)
     print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")
-    if priced and args.price_in is not None and args.price_out is not None:
-        cost = cost_millicents(Price(args.price_in, args.price_out), outcome.input_tokens, outcome.output_tokens)
+    price = _read_price(args) if which == "read" else _fallback_price(args)
+    cost = estimate_millicents(price, outcome.input_tokens, outcome.output_tokens)
+    _costs(args).add(which, cost)
+    if cost is not None:
         print(f"Estimated cost: {cost / 1000:.3f} cents.")
+    elif which == "fallback":
+        print(f"Estimated cost: {FALLBACK_NOT_PRICED}.")
     if not outcome.ok:
         failure = outcome.result
         print(f"Not read ({failure.kind}): {failure.message}")
@@ -322,11 +393,11 @@ def _read_once(args, reader, data, mime_type, type_hint, priced):
 def _document(args, reader, data, mime_type, type_hint, fallback=None):
     """One bill, ticket or vendor form; a refused read is tried once on `fallback` (the --fallback-model reader).
     Returns (exit code, summary row)."""
-    outcome = _read_once(args, reader, data, mime_type, type_hint, priced=True)
+    outcome = _read_once(args, reader, data, mime_type, type_hint)
     model, calls, tokens = args.model, outcome.attempts, (outcome.input_tokens, outcome.output_tokens)
     if fallback is not None and is_refused(outcome):
         print(f"Trying the fallback model {args.fallback_model}.")
-        outcome = _read_once(args, fallback, data, mime_type, type_hint, priced=False)
+        outcome = _read_once(args, fallback, data, mime_type, type_hint, which="fallback")
         model, calls = args.fallback_model, calls + outcome.attempts
         tokens = (tokens[0] + outcome.input_tokens, tokens[1] + outcome.output_tokens)
     print(f"Model: {model}.")
@@ -412,6 +483,8 @@ def _batch(args):
         writer.writeheader()
         writer.writerows(rows)
     print(f"{len(rows)} files. Summary: {out / 'summary.csv'}")
+    for line in _cost_lines(args):
+        print(line)
     return 0
 
 
