@@ -87,7 +87,7 @@ ROLES = {
     "Project Manager": {
         "levels": _row(vendors_ap="View", purchasing="Standard", inventory="View", projects_crm="Standard",
                        pay_applications="Standard", time="Standard", reports="Standard"),
-        "extra": ["project.manage"],
+        "extra": ["project.manage", "project.create"],  # project.create: owner 2026-12-01 15:20
         "sensitive": ["bill.approve", "po.approve", "subcontract.approve", "change_order.approve", "time.approve"],
         "scope": "Assigned",
         "construction_only": True,

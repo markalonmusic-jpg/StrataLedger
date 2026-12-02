@@ -52,7 +52,8 @@ for them when a company turns approvals on. Admin is fixed and holds all 81 code
 Exact extra codes (on top of the levels above)
 - AP Clerk: `vendor.manage`, `bill.create`, `ap.view`, `po.create`, `po.view`. Cannot approve or pay.
 - Foreman: `receiving.jobsite`.
-- Project Manager: `project.manage` (its assigned projects only, by scope).
+- Project Manager: `project.manage`, `project.create` (its assigned projects only, by scope; a job a PM creates is
+  to be assigned to that PM, a planning reading for the project service; `project.create` added by the owner 2026-12-01 15:20).
 - Warehouse: `receiving.stock`.
 - Sales: `customer.manage`, `invoice.create` (draft invoices only: no `invoice.send` or `invoice.void`).
 
@@ -100,3 +101,5 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 5. No approval limits in the templates; the Controls page asks for limits when a company turns approvals on.
 6. Added on 2026-11-11 after review: Warehouse gets `receiving.stock` and Project Manager gets
    `project.manage`, as exact extra codes (section 2).
+7. Added on 2026-12-01 15:20: Project Manager gets `project.create`, so a PM can create jobs (section 2). Project
+   scope stays Assigned. `project.create` is not sensitive, so section 3 does not change.
