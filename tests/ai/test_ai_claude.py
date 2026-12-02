@@ -16,7 +16,7 @@ from modules.ai import fields as F
 from modules.ai import https as H
 from modules.ai import statement_fields as SF
 from modules.ai.ai_key import FakeKeyStore
-from modules.ai.instructions import CLAUDE_SCHEMA_TEXT, READER_INSTRUCTIONS
+from modules.ai.instructions import CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, READER_INSTRUCTIONS
 from modules.ai.provider import ProviderError
 from modules.ai.providers import PROVIDERS, key_ref, reader_for
 from modules.ai.reader import read_document, summary_for
@@ -71,7 +71,7 @@ def test_a_pdf_is_one_messages_call_with_a_document_block_the_system_prompt_and_
     body = json.loads(request["body"])
     assert set(body) == {"model", "max_tokens", "system", "messages", "output_config"}   # no tools, cache, search
     assert body["model"] == "model-under-test" and body["max_tokens"] == C.MAX_TOKENS
-    assert body["system"] == [{"type": "text", "text": READER_INSTRUCTIONS},
+    assert body["system"] == [{"type": "text", "text": CLAUDE_INSTRUCTIONS},
                               {"type": "text", "text": C.reply_guide(F.reply_schema("vendor_bill"))}]
     (message,) = body["messages"]
     assert message["role"] == "user"
@@ -80,7 +80,7 @@ def test_a_pdf_is_one_messages_call_with_a_document_block_the_system_prompt_and_
     assert document["source"] == {"type": "base64", "media_type": "application/pdf",
                                   "data": base64.b64encode(PDF).decode("ascii")}
     assert hint["type"] == "text" and "vendor bill" in hint["text"]
-    assert READER_INSTRUCTIONS not in json.dumps(body["messages"])
+    assert CLAUDE_INSTRUCTIONS not in json.dumps(body["messages"])
     output_format = body["output_config"]["format"]
     assert output_format["type"] == "json_schema"
     assert output_format["schema"] == C.claude_reply_schema(F.reply_schema("vendor_bill"))
@@ -289,6 +289,70 @@ def test_the_validators_retry_goes_straight_to_the_text_form():
 def test_a_later_grammar_refusal_of_the_text_form_is_not_sent_again():
     outcome, transport = read_intake(GRAMMAR_400, answer(None, text="Here is the JSON"), GRAMMAR_400, GOOD)
     assert outcome.result.status == 400 and len(transport.requests) == 3
+
+
+def remembers(adapter, transport, hint, schema=None):
+    """Whether the next read of `hint` went straight to the text form."""
+    transport.answers.append(GOOD)
+    adapter.read_document(schema or F.reply_schema(hint), PNG, "image/png", hint)
+    return "output_config" not in bodies(transport)[-1]
+
+
+def test_a_refusal_is_remembered_by_document_type_for_the_life_of_the_reader():
+    transport = Recorder(GRAMMAR_400, GOOD)
+    adapter = reader(transport)
+    adapter.read_document(F.reply_schema("vendor_intake"), PNG, "image/png", "vendor_intake")
+    assert remembers(adapter, transport, "vendor_intake") and remembers(adapter, transport, "vendor_intake")
+    assert remembers(adapter, transport, "vendor_intake", F.reply_schema("vendor_bill"))   # by type, not schema text
+    assert not remembers(adapter, transport, "vendor_bill") and not remembers(adapter, transport, None)
+    assert adapter._too_large == {("claude", "model-under-test", "vendor_intake")}
+    fresh = Recorder()
+    assert not remembers(reader(fresh), fresh, "vendor_intake")
+
+
+def test_another_model_is_asked_with_its_schema():
+    transport = Recorder(GRAMMAR_400, GOOD)
+    adapter = reader(transport)
+    adapter.read_document(F.reply_schema("vendor_intake"), PNG, "image/png", "vendor_intake")
+    adapter._model = "another-model"
+    assert not remembers(adapter, transport, "vendor_intake")
+
+
+@pytest.mark.parametrize("message", ["Schema is too complex for compilation.", "output_config: the schema is TOO COMPLEX"])
+def test_a_schema_too_complex_gets_the_same_retry_and_marker(monkeypatch, message):
+    raw = json.dumps({"error": {"type": "invalid_request_error", "message": message}}).encode()
+    outcome, transport = read_intake((400, raw), GOOD)
+    assert outcome.ok and ["output_config" in b for b in bodies(transport)] == [True, False]
+
+    class Opener:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError("https://x.invalid", 400, "m", {}, io.BytesIO(raw))
+    monkeypatch.setattr(H, "_OPENER", Opener())
+    assert H.https_transport("POST", "https://x.invalid", {}, b"", 1) == (400, H.GRAMMAR_MARK)
+
+
+@pytest.mark.parametrize("message", ["The image is too complex", "bad schema", "complex"])
+def test_complex_alone_or_schema_alone_is_not_that_refusal(message):
+    assert not H.grammar_too_large(json.dumps({"error": {"type": "invalid_request_error", "message": message}}))
+
+
+@pytest.mark.parametrize("hint", [None, "vendor_bill", "delivery_ticket", "vendor_intake", "header", "lines"])
+def test_nothing_sent_to_claude_mentions_alternatives_or_null_in_either_form(hint):
+    transport = Recorder(GRAMMAR_400, GOOD)
+    if hint in ("header", "lines"):
+        reader(transport).read_statement_part(SF.header_schema() if hint == "header" else SF.lines_schema(), PDF,
+                                              "application/pdf", None if hint == "header" else (1, 2))
+    else:
+        reader(transport).read_document(F.reply_schema(hint), PDF, "application/pdf", hint)
+    for request in transport.requests:
+        text = request["body"].decode().lower()
+        assert "alternatives" not in text and "two ways" not in text and "null" not in text
+
+
+def test_claudes_rules_are_the_readers_rules_but_for_null_and_alternatives():
+    expected = READER_INSTRUCTIONS.replace("value to null", "value to empty text").replace(
+        "; if the printed date can be read two ways, give the other reading in alternatives", "")
+    assert CLAUDE_INSTRUCTIONS == expected and "alternatives" in READER_INSTRUCTIONS and "{" not in READER_INSTRUCTIONS
 
 
 def test_another_schema_in_the_same_reader_is_still_tried_with_its_schema():

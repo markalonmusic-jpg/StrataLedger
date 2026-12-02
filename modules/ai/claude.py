@@ -26,8 +26,10 @@ with nothing found becomes null, "true" / "false" become a yes or no, a choice t
 the contract's spelling, and type `other` with nothing found gets the empty fields the contract wants. Anything else is
 passed on as it came, a repeated key included, and the validator, which checks every reply in full, refuses it.
 
-A 400 that says the grammar is too large is sent once more without `output_config`, the schema as text in the system
-prompt. That happens at most once per call, and the reader then goes straight to the text form for the same schema.
+A 400 saying the grammar is too large or the schema too complex is sent once more
+without `output_config`, the schema as text in the system
+prompt. That happens at most once per call, and the reader then goes straight to the text form for the same
+model and document type.
 
 A reply cut at `max_tokens` is "This file is too long to read in one go." (no retry); a `refusal` has its own
 sentence. Failures are ProviderError with a fixed sentence: no URL, header, key, file or reply text rides along.
@@ -39,7 +41,7 @@ from modules.ai.fields import DOCUMENT_TYPES, OTHER, YES_NO, Field, GroupField, 
 from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_SECONDS, TOO_LONG, WRAPPER_KEY,
                               WRONG_KIND, count, grammar_too_large, load_json, model_id, require_file, require_https,
                               safe_token, status_error, https_transport, wrap)
-from modules.ai.instructions import (CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, READER_INSTRUCTIONS, TYPE_HINT_TEXT,
+from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, TYPE_HINT_TEXT,
                                      statement_text)
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.statement_fields import DIRECTIONS, LINES_CODE, STATEMENT
@@ -220,7 +222,7 @@ class ClaudeReader(ReaderProvider):
         self._key_source = key_source
         self._transport = transport
         self._max_tokens = max_tokens
-        self._too_large = set()                        # schemas Claude refused as too large a grammar
+        self._too_large = set()                        # (provider, model, document type) whose schema was refused
 
     def __repr__(self):
         return f"ClaudeReader(model={self._model!r})"
@@ -243,25 +245,27 @@ class ClaudeReader(ReaderProvider):
         if text is not None:
             content.append({"type": "text", "text": text})
         body = {"model": self._model, "max_tokens": self._max_tokens,
-                "system": [{"type": "text", "text": READER_INSTRUCTIONS}, {"type": "text", "text": reply_guide(schema)}],
+                "system": [{"type": "text", "text": CLAUDE_INSTRUCTIONS}, {"type": "text", "text": reply_guide(schema)}],
                 "messages": [{"role": "user", "content": content}],
                 "output_config": {"format": {"type": "json_schema", "schema": claude_reply_schema(schema)}}}
         return f"{self._base_url}/messages", body
 
     def read_document(self, schema, file_bytes, mime_type, type_hint):
-        return self._send(*self.build_request(schema, file_bytes, mime_type, type_hint))
+        return self._send(*self.build_request(schema, file_bytes, mime_type, type_hint), type_hint)
 
     def read_statement_part(self, schema, file_bytes, mime_type, pages):
-        return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)))
+        return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)),
+                          STATEMENT.code if pages is None else LINES_CODE)
 
-    def _send(self, url, body):
+    def _send(self, url, body, doc_type):
+        key = ("claude", self._model, doc_type)        # doc_type is None for a read with no hint
         schema = json.dumps(body["output_config"]["format"]["schema"], separators=(",", ":"))
         as_text = dict(body, system=body["system"] + [{"type": "text", "text": CLAUDE_SCHEMA_TEXT + schema}])
         del as_text["output_config"]
-        known = schema in self._too_large
+        known = key in self._too_large
         status, raw = self._post(url, as_text if known else body)
         if not known and status == 400 and grammar_too_large(raw):
-            self._too_large.add(schema)
+            self._too_large.add(key)
             status, raw = self._post(url, as_text)     # the only retry of this kind
         if status != 200:
             raise status_error(status)

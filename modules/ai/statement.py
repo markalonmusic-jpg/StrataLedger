@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from modules.ai import validator as V
 from modules.ai.https import MAX_FILE_BYTES, TOO_BIG
+from modules.ai.pages import known_page_count, visible_page_count
 from modules.ai.provider import CutOffError, ProviderError
 from modules.ai.statement_checks import statement_reasons, ties_out
 from modules.ai.statement_fields import STATEMENT_KINDS, header_schema, lines_schema
@@ -64,17 +65,6 @@ class _Stop(Exception):
         self.status, self.detail = status, detail
 
 
-_DICT = re.compile(rb"<<[^<>]*>>")
-_TYPE_PAGES = re.compile(rb"/Type\s*/Pages\b")
-_COUNT = re.compile(rb"/Count\s+([0-9]{1,6})\b")
-
-
-def visible_page_count(file_bytes):
-    """The page count written in the PDF's page tree, or None when it is stored compressed (no library to open it)."""
-    counts = [int(c) for d in _DICT.findall(file_bytes) if _TYPE_PAGES.search(d) for c in _COUNT.findall(d)]
-    return max(counts) if counts else None
-
-
 def read_statement(provider, file_bytes, mime_type, *, today, date_order="MDY", account_last4=None, before_call=None,
                    after_call=None):
     """`account_last4` is the chosen account's last 4 digits, or None when the caller has none."""
@@ -102,6 +92,7 @@ class _Reading:
         self.after_call = after_call or (lambda tokens_in, tokens_out, outcome: None)
         self.calls = 0
         self.pages = visible_page_count(file_bytes)
+        self.known_pages = known_page_count(file_bytes, mime_type)
 
     def part(self, schema, pages, validate):
         for attempt in (1, 2):
@@ -136,7 +127,8 @@ def _read(reading, today, date_order, account_last4):
         raise _Stop(TOO_MANY_PAGES)
     try:
         header = reading.part(header_schema(), None,
-                              lambda raw, n: validate_header(raw, today=today, date_order=date_order, attempt=n))
+                              lambda raw, n: validate_header(raw, today=today, date_order=date_order, attempt=n,
+                                                              page_count=reading.known_pages))
     except CutOffError as error:
         raise _Stop(str(error)) from None
     if header.fields["document_kind"].value not in STATEMENT_KINDS:
@@ -157,7 +149,8 @@ def _all_lines(reading, page_count, today):
         pages = (first, min(first + size - 1, page_count))
         try:
             lines += reading.part(lines_schema(), pages,
-                                  lambda raw, n, asked=pages: validate_lines(raw, asked, today=today, attempt=n))
+                                  lambda raw, n, asked=pages: validate_lines(raw, asked, today=today, attempt=n,
+                                                                      page_count=reading.known_pages))
         except CutOffError:
             if pages[0] == pages[1]:
                 raise _Stop(PAGE_TOO_LONG) from None

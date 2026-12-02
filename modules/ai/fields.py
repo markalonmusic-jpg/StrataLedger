@@ -159,16 +159,17 @@ REPLY_TYPES = tuple(DOCUMENT_TYPES) + (OTHER,)
 class TaxId:
     """A tax ID read from a file. Printing, repr, f-strings and str() show only the last 4 digits; the full digits
     come out only through `reveal()`, which the New vendor form uses. Nothing in the reader logs or raises it."""
-    __slots__ = ("_digits",)
+    __slots__ = ("_digits", "_kind")
 
-    def __init__(self, digits):
-        self._digits = digits
+    def __init__(self, digits, kind=None):
+        """`kind` is "ssn" or "ein" (the form's tin_type) and decides only how the mask looks."""
+        self._digits, self._kind = digits, kind
 
     def reveal(self):
         return self._digits
 
     def masked(self):
-        return "***-**-" + self._digits[-4:] if len(self._digits) >= 4 else "***"
+        return ("**-***" if self._kind == "ein" else "***-**-") + self._digits[-4:] if len(self._digits) >= 4 else "***"
 
     def __repr__(self):
         return f"TaxId({self.masked()})"

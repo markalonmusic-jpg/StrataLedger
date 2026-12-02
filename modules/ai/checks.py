@@ -50,6 +50,8 @@ _ISSUE_REASONS = {
     V.AMBIGUOUS_DATE: "The printed date can be read two ways; the company's date order was used.",
     V.PRINTED_MISMATCH: "The value read does not match the printed text.",
     V.FAR_DATE: "This date is far from today.",
+    V.PLACEHOLDER: "The signature line holds only placeholder wording.",
+    V.PAGE_RANGE: "The page given for this value is not in the file.",
 }
 
 

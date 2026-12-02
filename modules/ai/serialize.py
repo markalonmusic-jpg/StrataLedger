@@ -3,7 +3,8 @@
 `to_fields_json(read, *, include_tax_id)` gives, for each field, the value, `as_printed`, page, found, alternatives
 and the mark ("Check this" or None). Money is integer cents, quantities and unit prices decimal strings, dates
 YYYY-MM-DD. The tax ID is written in full only when `include_tax_id` is true (the caller decides, from the person's
-`view.tax_ids` permission and the purpose); otherwise it is masked "***-**-1234". Its `as_printed` is only its
+`view.tax_ids` permission and the purpose); otherwise it is masked "***-**-1234" ("**-***1234" for an
+EIN). Its `as_printed` is only its
 layout ("999-99-9999") either way.
 
 Nothing else serializes a read: a CheckedRead holding a TaxId cannot be copied by `dataclasses.asdict` or pickled,

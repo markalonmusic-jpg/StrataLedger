@@ -14,10 +14,11 @@ _HEADER_LABELS = {"institution_name": "bank name", "period_start": "period start
                   "beginning_balance": "beginning balance", "ending_balance": "ending balance",
                   "total_in": "printed total in", "total_out": "printed total out", "document_kind": "document kind"}
 _LINE_LABELS = {"date": "date", "description": "description", "check_number": "check number",
-                "balance_after": "balance", "amount": "amount"}
+                "balance_after": "balance", "amount": "amount", "page": "page number"}
 _ISSUES = {V.CUT: "was too long and was cut", V.UNREADABLE: "could not be read",
            V.AMBIGUOUS_DATE: "can be read two ways", V.PRINTED_MISMATCH: "does not agree with its printed text",
-           V.FAR_DATE: "is more than 2 years from today"}
+           V.FAR_DATE: "is more than 2 years from today",
+           V.PAGE_RANGE: "is given a page the file does not have"}
 
 
 def money(cents):
@@ -43,8 +44,9 @@ def statement_reasons(header, lines, account_last4):
 
 
 def _marks(header, lines):
-    reasons = [StatementReason(code, f"The {_HEADER_LABELS[name]} {_ISSUES[code]}.")
-               for name, value in header.fields.items() if name in _HEADER_LABELS for code in value.issues]
+    reasons = [StatementReason(code, f"The {_HEADER_LABELS.get(name, 'account number')} {_ISSUES[code]}.")
+               for name, value in header.fields.items() for code in value.issues
+               if name in _HEADER_LABELS or code == V.PAGE_RANGE]
     reasons += [StatementReason(code, f"The {_LINE_LABELS[key]} of line {i} {_ISSUES[code]}.")
                 for i, line in enumerate(lines, 1) for key, code in line.issues]
     return reasons

@@ -17,7 +17,8 @@ from modules.ai.ai_key import FakeKeyStore
 from modules.ai.claude import ClaudeReader
 from modules.ai.gemini import GeminiReader
 from modules.ai.https import TOO_LONG, load_json
-from modules.ai.instructions import READER_INSTRUCTIONS, STATEMENT_HEADER_TEXT, STATEMENT_LINES_TEXT, statement_text
+from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, READER_INSTRUCTIONS, STATEMENT_HEADER_TEXT,
+                                     STATEMENT_LINES_TEXT, statement_text)
 from modules.ai.ports import AiPorts, AiSettings, InMemoryPrices, InMemorySettings, InMemoryUsage, Price
 from modules.ai.provider import CutOffError, FakeProvider, ProviderError, ProviderReply
 from modules.ai.providers import reader_for
@@ -471,10 +472,11 @@ def test_a_whole_statement_through_each_adapter(reader, body, cut_word):
     assert codes(result) == []
     assert used == [(70, 7, "read"), (70, 7, "failed: cut_off"), (70, 7, "read"), (70, 7, "read")]
     sent = [json.dumps(b) for b in transport.bodies]
+    rules = CLAUDE_INSTRUCTIONS if reader is ClaudeReader else READER_INSTRUCTIONS
     data = base64.b64encode(PDF).decode("ascii")
     for text, body_text in zip([statement_text(None), statement_text((1, 2)), statement_text((1, 1)),
                                 statement_text((2, 2))], sent):
-        assert json.dumps(text) in body_text and data in body_text and json.dumps(READER_INSTRUCTIONS) in body_text
+        assert json.dumps(text) in body_text and data in body_text and json.dumps(rules) in body_text
         assert "tools" not in body_text and "cache_control" not in body_text
 
 

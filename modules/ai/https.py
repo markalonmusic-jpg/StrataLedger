@@ -81,13 +81,14 @@ def _known_refusal(error):
 
 
 def grammar_too_large(raw):
-    """True for {"error": {"type": "invalid_request_error", "message": "...grammar...too large..."}}."""
+    """True for an invalid_request_error whose message says the grammar is too large or the schema too complex."""
     try:
         error = json.loads(raw)["error"]
         kind, text = error["type"], error["message"].lower()
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return False
-    return kind == "invalid_request_error" and "grammar" in text and "too large" in text
+    return kind == "invalid_request_error" and ("grammar" in text and "too large" in text
+                                                or "schema" in text and "too complex" in text)
 
 
 urllib_transport = https_transport        # the step 2 name

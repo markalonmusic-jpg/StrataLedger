@@ -8,7 +8,7 @@ A line has no room for "no value": a line with no readable date or amount, an am
 outside the range asked for refuses the whole part.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from modules.ai import validator as V
 from modules.ai.statement_fields import DIRECTIONS, LINE_KEYS, LINES_CODE, STATEMENT
@@ -31,7 +31,7 @@ class StatementLine:
     direction: str                # in or out
     check_number: object          # text, or None when not printed
     balance_after_cents: object   # or None when not printed
-    page: int
+    page: object                  # None when it is above the file's page count
     issues: tuple = ()            # (key, issue code)
 
 
@@ -45,13 +45,14 @@ def _guarded(check, attempt):
         return V.ReadFailure(V.INTERNAL, retry_allowed=False, detail="the reply could not be checked")
 
 
-def validate_header(raw, *, today, date_order="MDY", attempt=1):
-    return _guarded(lambda: _header(raw, V._options(date_order, today)), attempt)
+def validate_header(raw, *, today, date_order="MDY", attempt=1, page_count=None):
+    """`page_count` is the file's own count when it is known; else the one in the reply is used."""
+    return _guarded(lambda: _header(raw, V._options(date_order, today, page_count)), attempt)
 
 
-def validate_lines(raw, pages, *, today, attempt=1):
+def validate_lines(raw, pages, *, today, attempt=1, page_count=None):
     """`pages` is (first, last), the range asked for."""
-    return _guarded(lambda: _lines(raw, pages, V._options("MDY", today)), attempt)
+    return _guarded(lambda: _lines(raw, pages, V._options("MDY", today, page_count)), attempt)
 
 
 def _is_page(value):
@@ -65,6 +66,7 @@ def _header(raw, opts):
         raise V._Refused("reply.type", "is not an allowed type")
     if not _is_page(data["page_count"]):
         raise V._Refused("reply.page_count", "is not a page count")
+    opts = replace(opts, page_count=opts.page_count or data["page_count"])
     values = V._check_object(data["fields"], STATEMENT.fields, "fields", opts, [])
     values["account_last4"] = _last4(values["account_last4"])
     return Header(data["page_count"], values)
@@ -72,9 +74,11 @@ def _header(raw, opts):
 
 def _last4(checked):
     """Four digits or nothing. The printed text could hold a whole account number, so it is never kept."""
+    page_issue = tuple(code for code in checked.issues if code == V.PAGE_RANGE)
     if checked.value is not None and re.fullmatch(r"[0-9]{4}", checked.value):
-        return V.CheckedValue(checked.value, None, checked.page, True)
-    return V.CheckedValue(None, None, checked.page, checked.found, (), (V.UNREADABLE,) if checked.found else ())
+        return V.CheckedValue(checked.value, None, checked.page, True, (), page_issue)
+    return V.CheckedValue(None, None, checked.page, checked.found, (),
+                          ((V.UNREADABLE,) if checked.found else ()) + page_issue)
 
 
 def _lines(raw, pages, opts):
@@ -120,5 +124,8 @@ def _line(item, path, pages, opts):
     if check_number is not None and V._has_other_digits(check_number):
         check_number = None
         issues.append(("check_number", V.UNREADABLE))
+    page_issues = []
+    page = V._page_or_none(item["page"], opts, page_issues)
+    issues.extend(("page", code) for code in page_issues)
     return StatementLine(day, text("description", DESCRIPTION_MAX) or "", amount, item["direction"], check_number,
-                         balance, item["page"], tuple(issues))
+                         balance, page, tuple(issues))

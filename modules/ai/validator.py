@@ -14,6 +14,9 @@
   digit characters (Arabic-Indic, full-width, ...) is "unreadable", never converted.
 * Money, quantities, unit prices and the tax ID must agree with their printed text: when `as_printed` parses and
   differs, the value is marked "printed_mismatch". A tax ID compares the number of digits printed.
+* A printed date that can be read two ways (03/04/2026) is worked out here from `as_printed`, whatever the model said
+  about it: the company's date order is used and the date is marked. A page above the file's page count is dropped and
+  marked. A signature that is only placeholder wording is "no" and marked.
 * A date more than FAR_DATE_YEARS before or after `today` is marked "far_date". `today` is passed in by the caller
   (from the ServiceContext, which gets it from clock.py); this package never reads the clock.
 * A value that cannot be converted becomes no value, marked "unreadable"; it does not fail the whole read.
@@ -22,7 +25,7 @@
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass, field as dc_field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -38,6 +41,10 @@ UNREADABLE = "unreadable"
 AMBIGUOUS_DATE = "ambiguous_date"
 PRINTED_MISMATCH = "printed_mismatch"
 FAR_DATE = "far_date"
+PLACEHOLDER = "placeholder_signature"
+PAGE_RANGE = "page_range"
+
+SIGNATURE_PLACEHOLDERS = ("signature here", "sign here", "your signature", "handwritten signature")
 
 # Failure kinds.
 NOT_JSON = "not_json"
@@ -84,6 +91,7 @@ class ReadFailure:
 class _Options:
     date_order: str
     today: object                 # a datetime.date or None (no far-date check)
+    page_count: object = None     # the file's page count, or None when it is not known
 
 
 class _Refused(Exception):
@@ -96,11 +104,11 @@ class _Refused(Exception):
 
 # --- Entry point ---------------------------------------------------------------------------------------------
 
-def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY", today=None):
+def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY", today=None, page_count=None):
     """Check one raw reply. `attempt` is 1 for the first call, 2 for the retry (only the first may retry).
     `today` is the company's date as YYYY-MM-DD from the caller's context; without it no far-date check is made."""
     try:
-        return _validate(raw, type_hint, _options(date_order, today))
+        return _validate(raw, type_hint, _options(date_order, today, page_count))
     except _Refused as refusal:
         return ReadFailure(refusal.kind, retry_allowed=attempt == 1 and refusal.kind in RETRYABLE,
                            detail=str(refusal))
@@ -108,15 +116,15 @@ def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY", today=No
         return ReadFailure(INTERNAL, retry_allowed=False, detail="the reply could not be checked")
 
 
-def _options(date_order, today):
+def _options(date_order, today, page_count=None):
     if date_order not in DATE_ORDERS:
         raise ValueError("Unknown date order")
     if today is None:
-        return _Options(date_order, None)
+        return _Options(date_order, None, page_count)
     parsed = _iso_date(today)
     if parsed is None:
         raise ValueError("today is not a YYYY-MM-DD date")
-    return _Options(date_order, date.fromisoformat(parsed))
+    return _Options(date_order, date.fromisoformat(parsed), page_count)
 
 
 def _validate(raw, type_hint, opts):
@@ -129,6 +137,9 @@ def _validate(raw, type_hint, opts):
     entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
     notes = []
     values = _check_object(data["fields"], entries, "fields", opts, notes)
+    if doc_type == F.VENDOR_INTAKE.code and values["tin"].value is not None:     # the mask follows tin_type
+        tin = F.TaxId(values["tin"].value.reveal(), values["tin_type"].value)
+        values["tin"] = replace(values["tin"], value=tin)
     return CheckedRead(doc_type, values, tuple(notes))
 
 
@@ -220,11 +231,21 @@ def _check_value(obj, field, path, opts):
         return CheckedValue(None, None, None, False)
 
     issues = []
+    page = _page_or_none(page, opts, issues)
     printed = _clean_text(printed, F.AS_PRINTED_MAX, issues, field.multiline)
     if value is None:
-        return CheckedValue(None, _printed_for(field, printed), page, True, (), (UNREADABLE,))
+        return CheckedValue(None, _printed_for(field, printed), page, True, (),
+                            tuple(dict.fromkeys(issues + [UNREADABLE])))
     converted, alts = _convert(value, field, printed, alternatives, opts, issues)
     return CheckedValue(converted, _printed_for(field, printed), page, True, alts, tuple(dict.fromkeys(issues)))
+
+
+def _page_or_none(page, opts, issues):
+    """The page, or None and a mark when the file has no such page."""
+    if page is not None and opts.page_count is not None and page > opts.page_count:
+        issues.append(PAGE_RANGE)
+        return None
+    return page
 
 
 def _check_json_type(value, field, path):
@@ -248,6 +269,9 @@ def _printed_for(field, printed):
 
 def _convert(value, field, printed, alternatives, opts, issues):
     kind = field.kind
+    if field.name == "signed" and _is_placeholder(printed):
+        issues.append(PLACEHOLDER)
+        return False, ()
     if kind in (F.YES_NO, F.ENUM):
         return value, ()
     if kind == F.TEXT:
@@ -268,6 +292,11 @@ def _convert(value, field, printed, alternatives, opts, issues):
     if kind == F.TAX_ID:
         return _tax_id(value, field, printed, issues), ()
     raise ValueError("Unknown field kind")
+
+
+def _is_placeholder(printed):
+    words = " ".join(re.findall(r"[a-z]+", (printed or "").lower()))
+    return any(f" {wording} " in f" {words} " for wording in SIGNATURE_PLACEHOLDERS)
 
 
 def _or_unreadable(converted, issues):
@@ -363,7 +392,7 @@ def cents_of(decimal_text):
 
 # --- Dates ---------------------------------------------------------------------------------------------------
 
-_PRINTED_DATE = re.compile(r"(?<![0-9])([0-9]{1,2})[/.\-]([0-9]{1,2})[/.\-]([0-9]{4}|[0-9]{2})(?![0-9])")
+_PRINTED_DATE = re.compile(r"(?<![0-9])([0-9]{1,2}) *[/.\-] *([0-9]{1,2}) *[/.\-] *([0-9]{4}|[0-9]{2})(?![0-9])")
 
 
 def _iso_date(text):
@@ -388,11 +417,16 @@ def _date(value, printed, alternatives, opts, issues):
     if not candidates:
         issues.append(UNREADABLE)
         return None, ()
+    readings = _printed_readings(printed)
+    matching = [r for r in readings if set(r) & set(candidates)]
+    if not matching and any(len(r) == 2 for r in readings):
+        issues.append(PRINTED_MISMATCH)             # the printed date is ambiguous and neither reading was given
+    candidates += [d for d in dict.fromkeys(d for r in matching for d in r) if d not in candidates]
     if len(candidates) == 1:
         chosen, others = candidates[0], ()
     else:
         issues.append(AMBIGUOUS_DATE)
-        chosen = _by_date_order(printed, opts.date_order, candidates) or candidates[0]
+        chosen = _by_date_order(matching, opts.date_order, first) or candidates[0]
         others = tuple(d for d in candidates if d != chosen)
     if opts.today is not None:
         day = date.fromisoformat(chosen)
@@ -401,17 +435,23 @@ def _date(value, printed, alternatives, opts, issues):
     return chosen, others
 
 
-def _by_date_order(printed, date_order, candidates):
-    """The reading of the printed date that matches the company's date order, if it is one of the candidates."""
-    match = _PRINTED_DATE.search(printed or "")
-    if not match:
-        return None
-    a, b, year = int(match.group(1)), int(match.group(2)), int(match.group(3))
-    if year < 100:
-        year += 2000
-    month, day = (a, b) if date_order == "MDY" else (b, a)
-    try:
-        reading = date(year, month, day).isoformat()
-    except ValueError:
-        return None
-    return reading if reading in candidates else None
+def _printed_readings(printed):
+    """For each numeric date printed, what it can mean: month first, then day first (once when both are the same)."""
+    found = []
+    for match in _PRINTED_DATE.finditer(printed or ""):
+        a, b, year = (int(part) for part in match.groups())
+        year += 2000 if year < 100 else 0
+        readings = []
+        for month, day in ((a, b), (b, a)):
+            try:
+                readings.append(date(year, month, day).isoformat())
+            except ValueError:
+                pass
+        found.append(tuple(dict.fromkeys(readings)))
+    return found
+
+
+def _by_date_order(matching, date_order, first):
+    """The reading in the company's date order. With several dates printed, the one the model's value belongs to."""
+    own = [r for r in matching if first in r] or matching
+    return own[0][0 if date_order == "MDY" else -1] if own else None

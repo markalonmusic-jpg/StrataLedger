@@ -32,7 +32,7 @@
     },
     "bill_date": {
      "value": "2026-11-12",
-     "as_printed": "11/12/2026",
+     "as_printed": "Nov 12, 2026",
      "page": 1,
      "found": true
     },
@@ -167,7 +167,7 @@
     },
     "bill_date": {
      "value": "2026-11-12",
-     "as_printed": "11/12/2026",
+     "as_printed": "Nov 12, 2026",
      "page": 1,
      "found": true
     },

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from modules.ai import checks as C
 from modules.ai import fields as F
 from modules.ai import validator as V
+from modules.ai.pages import known_page_count
 from modules.ai.provider import ProviderError
 from modules.ai.vendor_intake import intake_checks
 
@@ -34,6 +35,7 @@ def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, dat
     """`today` is the company's date (YYYY-MM-DD) from the caller's ServiceContext; the package never reads the
     clock (H2)."""
     schema = F.reply_schema(type_hint)
+    page_count = known_page_count(bytes(file_bytes or b""), mime_type)
     tokens_in = tokens_out = 0
     result = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -46,7 +48,7 @@ def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, dat
         tokens_in += int(reply.input_tokens or 0)
         tokens_out += int(reply.output_tokens or 0)
         result = V.validate_reply(reply.text, type_hint=type_hint, attempt=attempt, date_order=date_order,
-                                  today=today)
+                                  today=today, page_count=page_count)
         if isinstance(result, V.CheckedRead) or not result.retry_allowed:
             return ReadOutcome(result, attempt, tokens_in, tokens_out)
     return ReadOutcome(result, MAX_ATTEMPTS, tokens_in, tokens_out)
