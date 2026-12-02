@@ -1099,7 +1099,8 @@ def test_matching_and_coding_a_line_stay_allowed(conn, status):
                 "UPDATE bank_statement_line SET status = 'For review', excluded_by = NULL, excluded_at = NULL, "
                 "exclude_reason = NULL WHERE statement_line_id = ?",
                 "UPDATE bank_statement_line SET status = 'Posted', posted_by = 1, posted_at = '2026-04-01', "
-                "description = 'Card fee', payee_text = 'Bank', row_version = row_version + 1 WHERE statement_line_id = ?",
+                "description = 'Card fee', payee_text = 'Bank', check_number = '1042', row_version = row_version + 1 "
+                "WHERE statement_line_id = ?",
                 "UPDATE bank_statement_line SET amount_cents = -25050, posted_date = '2026-03-03', source = 'PDF' "
                 "WHERE statement_line_id = ?"):  # the locked columns written back unchanged
         assert refusal(conn, sql, (line_id,)) is None, sql
@@ -1330,11 +1331,14 @@ def test_insert_or_replace_through_the_external_id_of_a_locked_line_is_refused(c
 
 
 def test_update_or_replace_never_moves_a_line_onto_another(conn):
-    bank_id, batch_id, line_id = finished(conn, "Posted")
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, total=-25050)
+    line_id = conn.execute(*line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=-25050,
+                                 external_id="T-1")).lastrowid  # its key is set while Imported (locked once finished)
+    assert complete(conn, batch_id, "Posted") is None
     open_batch = stated(conn, bank_id, total=0)
     mover = conn.execute(*line(bank_id, source="PDF", import_batch_id=open_batch, fingerprint="fp-m",
                                external_id="M-1")).lastrowid
-    conn.execute("UPDATE bank_statement_line SET external_id = 'T-1' WHERE statement_line_id = ?", (line_id,))
     for sql, params in (("UPDATE OR REPLACE bank_statement_line SET statement_line_id = ? WHERE statement_line_id = ?",
                          (line_id, mover)),
                         ("UPDATE OR REPLACE bank_statement_line SET external_id = 'T-1' WHERE statement_line_id = ?",
@@ -1538,3 +1542,30 @@ def test_a_replace_by_file_onto_a_finished_import_stays_refused(conn):
     again = batch(bank_id, status="Imported", file_sha256=sha_of(conn, batch_id))
     assert refusal(conn, *replace_sql(again)) == "A statement import cannot replace another import; undo it instead"
     assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == "Posted"
+
+
+# --- a finished line's identity (Area 12 carry-over, planning reading 2026-12-02 02:40) ------------------------------
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+@pytest.mark.parametrize("column, value", [("external_id", "T-NEW"), ("fingerprint", "fp-new")])
+def test_a_finished_lines_identity_is_locked(conn, status, column, value):
+    _, _, line_id = finished(conn, status)
+    assert edit_line(conn, line_id, column, value) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"
+    assert edit_line(conn, line_id, "external_id", None) is None  # unchanged (it has none), so allowed
+
+
+@pytest.mark.parametrize("column, value", [("external_id", "T-NEW"), ("fingerprint", "fp-new")])
+def test_an_imported_lines_identity_can_change(conn, column, value):
+    _, _, line_id = finished(conn, "Imported")
+    assert edit_line(conn, line_id, column, value) is None
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_a_finished_line_with_an_external_id_keeps_it(conn, status):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, total=-25050)
+    line_id = conn.execute(*line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=-25050,
+                                 external_id="T-1")).lastrowid
+    assert complete(conn, batch_id, status) is None
+    assert edit_line(conn, line_id, "external_id", None) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"  # cleared
+    assert edit_line(conn, line_id, "external_id", "T-1") is None  # written back unchanged

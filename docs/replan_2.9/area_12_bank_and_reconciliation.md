@@ -892,3 +892,6 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
     type).
   - A replace through account and file hash onto a finished import was already refused since the 00:45 amendment. A
     replace onto an Imported import's file, and the four reconciliation tables, stay for the audit's final pass.
+- **Amended 2026-12-02 (planning reading 02:40, carried into the "AI and vendor enablers" slice):** a finished
+  import's lines also keep their `external_id` and `fingerprint` (identity, not coding), like amount and date
+  (`bank_statement_line_finished_import_update`). `description`, `payee_text` and `check_number` stay editable (coding).

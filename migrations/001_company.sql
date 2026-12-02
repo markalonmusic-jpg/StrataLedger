@@ -4436,10 +4436,13 @@ BEGIN
 END;
 
 CREATE TRIGGER bank_statement_line_finished_import_update
-BEFORE UPDATE OF amount_cents, posted_date, source, import_batch_id, bank_account_id ON bank_statement_line
+BEFORE UPDATE OF amount_cents, posted_date, source, import_batch_id, bank_account_id, external_id, fingerprint
+    ON bank_statement_line
 WHEN (NEW.amount_cents IS NOT OLD.amount_cents OR NEW.posted_date IS NOT OLD.posted_date
       OR NEW.source IS NOT OLD.source OR NEW.import_batch_id IS NOT OLD.import_batch_id
-      OR NEW.bank_account_id IS NOT OLD.bank_account_id)
+      OR NEW.bank_account_id IS NOT OLD.bank_account_id
+      -- identity, not coding (planning reading 2026-12-02 02:40)
+      OR NEW.external_id IS NOT OLD.external_id OR NEW.fingerprint IS NOT OLD.fingerprint)
  AND EXISTS (SELECT 1 FROM import_batch
              WHERE batch_id IN (OLD.import_batch_id, NEW.import_batch_id) AND status IN ('In review', 'Approved', 'Posted'))
 BEGIN
