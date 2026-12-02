@@ -12,7 +12,7 @@ read 2026-12-01, Strata_Teams/ai_design/ai_build_plan_step3.md). They err high, 
 from dataclasses import replace
 
 from modules.ai import gate
-from modules.ai.ports import api_provider, cost_millicents
+from modules.ai.ports import api_provider, estimate_millicents, usage_millicents
 from modules.ai.statement import CUT_OFF, read_statement
 
 FORM_CODE = "read.bank_statement"
@@ -36,14 +36,14 @@ def read_bank_statement(context, ports, provider, key_provider, file_bytes, mime
 
     def before_call(pages):
         estimate[:] = estimate_tokens(settings.provider, pages)
-        return gate.check_before_read(context, ports, cost_millicents(price, *estimate) if price else None).refusal
+        return gate.check_before_read(context, ports, estimate_millicents(price, *estimate)).refusal
 
     def after_call(tokens_in, tokens_out, outcome):
         if outcome == CUT_OFF:
             tokens_in, tokens_out = tokens_in or estimate[0], tokens_out or estimate[1]
         gate.record_usage(context, ports, provider=settings.provider, model=settings.model, form_code=FORM_CODE,
                           input_tokens=tokens_in, output_tokens=tokens_out,
-                          cost_millicents=cost_millicents(price, tokens_in, tokens_out), outcome=outcome)
+                          cost_millicents=usage_millicents(price, tokens_in, tokens_out), outcome=outcome)
 
     return read_statement(provider, file_bytes, mime_type, today=context.today, date_order=settings.date_order,
                           account_last4=account_last4, before_call=before_call, after_call=after_call)

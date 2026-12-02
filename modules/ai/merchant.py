@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from modules.ai import gate
 from modules.ai.banklines import UNKNOWN, category_or_unknown, merchant_name
-from modules.ai.ports import cost_millicents
+from modules.ai.ports import estimate_millicents, usage_millicents
 from modules.ai.provider import ProviderError
 
 FORM_CODE = "lookup.merchant"
@@ -115,7 +115,7 @@ def lookup_merchant(context, ports, provider, name, *, cache):
 
 def _ask_model(context, ports, settings, price, provider, name):
     """The knowledge call: a category, or None when the gate refuses it or it fails."""
-    estimate = cost_millicents(price, INPUT_TOKENS, OUTPUT_TOKENS) if price else None
+    estimate = estimate_millicents(price, INPUT_TOKENS, OUTPUT_TOKENS)
     if not gate.check_before_read(context, ports, estimate).ok:
         return None
     try:
@@ -132,7 +132,7 @@ def _search(context, ports, settings, price, search, name):
     """The one search call, or None when the gate refuses it, there is no search price, or it fails."""
     if price is None or price.web_search_cents_per_thousand is None:
         return None
-    estimate = cost_millicents(price, SEARCH_INPUT_TOKENS, SEARCH_OUTPUT_TOKENS, web_searches=1)
+    estimate = estimate_millicents(price, SEARCH_INPUT_TOKENS, SEARCH_OUTPUT_TOKENS, web_searches=1)
     if not gate.check_before_read(context, ports, estimate).ok:
         return None
     try:
@@ -148,5 +148,5 @@ def _search(context, ports, settings, price, search, name):
 def _record(context, ports, settings, price, tokens_in, tokens_out, outcome, form_code=FORM_CODE, searches=0):
     gate.record_usage(context, ports, provider=settings.provider, model=settings.model, form_code=form_code,
                       input_tokens=tokens_in, output_tokens=tokens_out,
-                      cost_millicents=cost_millicents(price, tokens_in, tokens_out, web_searches=searches),
+                      cost_millicents=usage_millicents(price, tokens_in, tokens_out, web_searches=searches),
                       outcome=outcome, web_searches=searches)

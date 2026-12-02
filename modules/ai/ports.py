@@ -73,6 +73,21 @@ class Price:
     input_cents_per_million: int
     output_cents_per_million: int
     web_search_cents_per_thousand: Optional[int] = None   # Claude's web search fee; None: no price, so no search
+    # Prices by prompt length (build prompt 12, Part A). All None: one rate, as before. A call whose input tokens are
+    # OVER long_prompt_over_tokens has every one of its tokens, input and output, priced at the long rates. With a
+    # threshold but no long rates, such a call has no price, so the gate refuses it ("price not set").
+    long_prompt_over_tokens: Optional[int] = None
+    long_input_cents_per_million: Optional[int] = None
+    long_output_cents_per_million: Optional[int] = None
+
+    def __post_init__(self):
+        long_rates = (self.long_input_cents_per_million, self.long_output_cents_per_million)
+        if self.long_prompt_over_tokens is None and any(r is not None for r in long_rates):
+            raise ValueError("Long-prompt rates need the prompt length they start over")
+        if self.long_prompt_over_tokens is not None and (isinstance(self.long_prompt_over_tokens, bool)
+                                                         or not isinstance(self.long_prompt_over_tokens, int)
+                                                         or self.long_prompt_over_tokens < 1):
+            raise ValueError("The long-prompt threshold is a positive number of tokens")
 
 
 @dataclass(frozen=True)
@@ -102,10 +117,51 @@ class AiPorts:
     local_agents: object = None   # .status(provider) -> FOUND_SIGNED_IN / FOUND_NOT_SIGNED_IN / NOT_FOUND (prompt 11)
 
 
+class UnpricedCall(ValueError):
+    """A call over its price's long-prompt threshold, and the price has no long rates: it has no price."""
+
+
+def rates_for(price, input_tokens):
+    """(input, output) cents per million for one call, or None when it has no price (build prompt 12, Part A). Over
+    the threshold EVERY token of the call is at the long rates, as Anthropic bills Haiku 5.5 ("a request whose prompt
+    is over 100,000 tokens pays higher prices"); OpenAI's page gives its long rates and the threshold (">272K input
+    tokens") but not how it bills a long call, so the same whole-call rule is used: it errs high."""
+    over = price.long_prompt_over_tokens
+    if over is None or input_tokens <= over:
+        return price.input_cents_per_million, price.output_cents_per_million
+    if price.long_input_cents_per_million is None or price.long_output_cents_per_million is None:
+        return None
+    return price.long_input_cents_per_million, price.long_output_cents_per_million
+
+
+def estimate_millicents(price, input_tokens, output_tokens, web_searches=0):
+    """The gate's estimate before a call: None when there is no price (no row, or a call over the long-prompt
+    threshold with no long rates), so the gate refuses with "price not set" and nothing is sent."""
+    if price is None or rates_for(price, input_tokens) is None:
+        return None
+    return cost_millicents(price, input_tokens, output_tokens, web_searches)
+
+
+def usage_millicents(price, input_tokens, output_tokens, web_searches=0):
+    """The usage row's cost after a call that was made. A call that came back longer than its price covers (its
+    estimate was under the threshold, its real prompt over it, and no long rates) is recorded at the short rates,
+    the only figure there is, rather than at nothing."""
+    try:
+        return cost_millicents(price, input_tokens, output_tokens, web_searches)
+    except UnpricedCall:
+        short = replace(price, long_prompt_over_tokens=None, long_input_cents_per_million=None,
+                        long_output_cents_per_million=None)
+        return cost_millicents(short, input_tokens, output_tokens, web_searches)
+
+
 def cost_millicents(price, input_tokens, output_tokens, web_searches=0):
     """Estimated cost, rounded up to the next millicent (an estimate errs high, so the cap errs safe). A web search
-    adds its fee: cents per thousand searches is millicents per search."""
-    total = input_tokens * price.input_cents_per_million + output_tokens * price.output_cents_per_million
+    adds its fee: cents per thousand searches is millicents per search. A call over the long-prompt threshold with
+    no long rates raises UnpricedCall."""
+    rates = rates_for(price, input_tokens)
+    if rates is None:
+        raise UnpricedCall("No price is set for a prompt this long")
+    total = input_tokens * rates[0] + output_tokens * rates[1]
     tokens = -(-total * MILLICENTS_PER_CENT // 1_000_000)
     if web_searches:
         if price.web_search_cents_per_thousand is None:
@@ -143,18 +199,27 @@ class InMemoryUsage:
 SEARCH_PRICE_DEFAULTS = {"claude": 1_000}  # planning figure, Admin-editable: Anthropic's listed $10 per 1,000 web
 #                                           searches (build prompt 9, item 5); Gemini and OpenAI make none
 
-# The price table's seed rows (build prompt 10): cents per million tokens, standard tier, the shortest-prompt tier where
-# a page lists tiers. PLANNING FIGURES, read 2026-12-02 from each provider's pricing page; Admin-editable later.
+# The price table's seed rows (build prompts 10 and 12): cents per million tokens, standard tier, with the long-prompt
+# tier where a page lists one. PLANNING FIGURES, read 2026-12-02 from each provider's pricing page; Admin-editable
+# later. Note for the real price table (Area 20 / 18): it needs the same three long-prompt columns.
 #   Anthropic  https://platform.claude.com/docs/en/about-claude/pricing  (Haiku 5.5: prompts up to 100,000 tokens)
 #   Google     https://aistudio.google.com/docs/pricing                   (gemini-3.5-flash is not listed: no row)
 #   OpenAI     https://developers.openai.com/api/docs/pricing              (short context, up to 272K input tokens)
 SEED_PRICES = {
-    ("claude", "claude-haiku-5-5"): Price(10, 50),             # $0.10 / $0.50, read 2026-12-02
-    ("claude", "claude-sonnet-5-5"): Price(200, 1_000),        # $2 / $10, read 2026-12-02
-    ("gemini", "gemini-3.1-flash-lite"): Price(25, 150),       # $0.25 / $1.50, read 2026-12-02
-    ("openai", "gpt-6-luna"): Price(10, 50),                   # $0.10 / $0.50, read 2026-12-02
-    ("openai", "gpt-6.1-sol"): Price(200, 1_000),              # $2.00 / $10.00, read 2026-12-02
+    # $0.10 / $0.50 up to 100,000 tokens; "for prompts over 100,000 tokens" $0.50 / $2.50. Planning figure, read 2026-12-02
+    ("claude", "claude-haiku-5-5"): Price(10, 50, long_prompt_over_tokens=100_000,
+                                          long_input_cents_per_million=50, long_output_cents_per_million=250),
+    ("claude", "claude-sonnet-5-5"): Price(200, 1_000),        # $2 / $10, no long tier ("full 1M ... at standard
+    #                                                            pricing"). Planning figure, read 2026-12-02
+    ("gemini", "gemini-3.1-flash-lite"): Price(25, 150),       # $0.25 / $1.50, no tier. Planning figure, read 2026-12-02
+    # Short context (<=272K input tokens) $0.10 / $0.50; long context (>272K) $0.20 / $0.75. Planning figure, read 2026-12-02
+    ("openai", "gpt-6-luna"): Price(10, 50, long_prompt_over_tokens=272_000,
+                                    long_input_cents_per_million=20, long_output_cents_per_million=75),
+    # Short context $2.00 / $10.00; long context $4.00 / $15.00. Planning figure, read 2026-12-02
+    ("openai", "gpt-6.1-sol"): Price(200, 1_000, long_prompt_over_tokens=272_000,
+                                     long_input_cents_per_million=400, long_output_cents_per_million=1_500),
 }
+# OpenAI's threshold is read as 272,000 tokens (the page says "272K"); the lower reading errs high.
 
 
 @dataclass

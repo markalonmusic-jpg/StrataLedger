@@ -15,7 +15,8 @@ from modules.ai.ai_key import FakeKeyStore
 from modules.ai.claude import ClaudeReader
 from modules.ai.gemini import GeminiReader
 from modules.ai.instructions import LOOKUP_INSTRUCTIONS
-from modules.ai.ports import AiPorts, AiSettings, InMemoryPrices, InMemorySettings, InMemoryUsage, Price
+from modules.ai.ports import (AiPorts, AiSettings, InMemoryPrices, InMemorySettings, InMemoryUsage, Price,
+                              cost_millicents)
 from modules.ai.provider import ProviderError
 from tests.authz_world import world  # noqa: F401  (fixture)
 from tools import ai_smoke_read
@@ -98,7 +99,7 @@ def test_the_gate_gets_this_look_ups_estimate(setup, monkeypatch):
     seen, real = [], gate.check_before_read
     monkeypatch.setattr(gate, "check_before_read", lambda c, p, e: seen.append(e) or real(c, p, e))
     look(setup, M.FakeMerchantProvider({}))
-    assert seen == [M.cost_millicents(PRICE, M.INPUT_TOKENS, M.OUTPUT_TOKENS)]
+    assert seen == [cost_millicents(PRICE, M.INPUT_TOKENS, M.OUTPUT_TOKENS)]
 
 
 def test_a_failed_call_is_recorded_and_not_cached(setup):

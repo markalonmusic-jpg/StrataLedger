@@ -25,7 +25,7 @@ from modules.ai import validator as V
 from modules.ai.gemini import MAX_FILE_BYTES, TOO_BIG
 from modules.ai.https import DECLINED, REFUSED
 from modules.ai.pages import visible_page_count
-from modules.ai.ports import api_provider, cost_millicents
+from modules.ai.ports import api_provider, estimate_millicents, usage_millicents
 from modules.ai.reader import CUT_OFF, STOPPED, read_document, summary_for
 from modules.ai.statement_file import FIXED_INPUT_TOKENS, TOKENS_PER_PAGE, TOKENS_PER_PAGE_DEFAULT
 
@@ -91,7 +91,7 @@ def read_file(context, ports, provider, key_provider, file_bytes, mime_type, typ
 
     def one_read(reader, model):
         price = ports.prices.get(settings.provider, model) if model else None
-        estimate = cost_millicents(price, *tokens) if price else None
+        estimate = estimate_millicents(price, *tokens)  # None: no price, or too long for its price (prompt 12)
 
         def before_call():
             return gate.check_before_read(context, ports, estimate).refusal
@@ -102,7 +102,7 @@ def read_file(context, ports, provider, key_provider, file_bytes, mime_type, typ
             rows.append(gate.record_usage(context, ports, provider=settings.provider, model=model,
                                           form_code=FORM_CODES[type_hint], input_tokens=tokens_in,
                                           output_tokens=tokens_out,
-                                          cost_millicents=cost_millicents(price, tokens_in, tokens_out),
+                                          cost_millicents=usage_millicents(price, tokens_in, tokens_out),
                                           outcome=outcome_word))
 
         return read_document(reader, bytes(file_bytes), mime_type, today=context.today, type_hint=type_hint,
