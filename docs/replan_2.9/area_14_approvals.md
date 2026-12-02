@@ -595,3 +595,6 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
   'Agent' entry with source Payment). "The assistant never approves or pays" reads the writer's origin from
   `audit_context`, which `tx.py` sets. Example: a $240.00 vendor bill whose checks all pass posts by itself; a $610.00
   bill waits in the Capture inbox for a person.
+- **Amendment 2026-12-02 (owner 07:15):** `journal_entry_post_agent_bank_account` and
+  `bank_statement_match_never_agent` refuse only the assistant's own (automatic) post or match; a person posting a
+  reviewed 'Agent' entry is not refused by them.

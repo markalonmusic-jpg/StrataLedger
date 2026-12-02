@@ -160,9 +160,12 @@ class World:
 
     # --- contexts ----------------------------------------------------------------
     def ctx(self, user_id, company, origin="Human"):
+        # An 'Agent' context carries a run id, as ServiceContext.as_agent gives one (owner 2026-12-02 07:15: an 'Agent'
+        # row names its run); run 1 stands in for the assistant's run in the test world.
         return ServiceContext(
             user_id=user_id, company_id=self.company_id(company), origin=origin,
             company_db_path=str(self.path(company)), master_db_path=str(self.master),
+            agent_run_id=1 if origin == "Agent" else None,
         )
 
 

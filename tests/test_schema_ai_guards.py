@@ -239,8 +239,15 @@ def test_an_assistant_entry_never_posts_to_a_bank_or_card_account(conn):
     _, card = bank(conn)
     entry_id = entry(conn, amount=3812, credit=card)  # SHELL OIL 5521, $38.12, coded Fuel by a guess
     assert BANK in auto_post_error(conn, entry_id)
-    assert BANK in post_error(conn, entry_id)  # by a person too: the guess becomes the person's own entry or a rule
     assert is_posted(conn, entry_id) == 0
+
+
+def test_a_person_may_post_a_reviewed_assistant_entry_to_a_bank_or_card_account(conn):
+    """Owner 12/02 07:15: only an automatic 'Agent' post is refused."""
+    _, card = bank(conn)
+    entry_id = entry(conn, amount=3812, credit=card)
+    assert post_error(conn, entry_id) is None
+    assert is_posted(conn, entry_id) == 1
 
 
 def test_a_person_or_a_rule_may_still_post_the_same_line(conn):
@@ -260,9 +267,9 @@ def matched(conn, origin):
                                 amount_cents=-3812, matched_by=1, matched_at=AT)
 
 
-def test_a_bank_line_is_never_matched_to_an_assistant_entry(conn):
-    _, sql = matched(conn, "Agent")
-    assert refusal(conn, *sql) == BANK
+def test_a_person_may_match_a_bank_line_to_a_reviewed_assistant_entry(conn):
+    _, sql = matched(conn, "Agent")  # owner 12/02 07:15: only the assistant's own match is refused
+    assert refusal(conn, *sql) is None
 
 
 def test_the_assistant_never_matches_a_bank_line(conn):

@@ -103,3 +103,7 @@ The General chart template omits Project Manager, General Manager, Warehouse and
    `project.manage`, as exact extra codes (section 2).
 7. Added on 2026-12-01 15:20: Project Manager gets `project.create`, so a PM can create jobs (section 2). Project
    scope stays Assigned. `project.create` is not sensitive, so section 3 does not change.
+
+- **Amendment 2026-12-02 (owner 07:15):** every starter role holds `capture.draft` (the assistant's Capture inbox
+  draft code), Viewer included; posting rights are unchanged. Roles an Admin creates later get it from the role
+  service (a planning reading for when that service is built).

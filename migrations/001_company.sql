@@ -167,7 +167,9 @@ CREATE TABLE "audit_log" (
     reason TEXT,
     -- "AI and vendor enablers" (Area 18 section 1.2; owner 01:05): who wrote it, copied from audit_context.
     origin TEXT CHECK (origin IS NULL OR origin IN ('Human', 'Agent', 'Import', 'System')),
-    agent_run_id INTEGER
+    agent_run_id INTEGER,
+    -- Owner 12/02 07:15: a row with origin 'Agent' carries its agent run id.
+    CHECK (origin IS NOT 'Agent' OR agent_run_id IS NOT NULL)
 );
 
 CREATE TABLE "change_order_line" (
@@ -357,7 +359,9 @@ CREATE TABLE audit_context (
     set_at DATETIME,
     -- Set by tx.py for a write to the company file (H4); the audit triggers copy them.
     origin TEXT CHECK (origin IS NULL OR origin IN ('Human', 'Agent', 'Import', 'System')),
-    agent_run_id INTEGER
+    agent_run_id INTEGER,
+    -- Owner 12/02 07:15: a row with origin 'Agent' carries its agent run id.
+    CHECK (origin IS NOT 'Agent' OR agent_run_id IS NOT NULL)
 );
 
 CREATE TABLE invoice_series (
@@ -955,10 +959,7 @@ CREATE TABLE "company_settings" (
     -- own bank rules fully code, may post by themselves, per account, up to the account's limit.
     rules_based_posting INTEGER NOT NULL DEFAULT 0 CHECK (rules_based_posting IN (0, 1)),
     -- Area 12 (Q9 A): the optional suggested offset of a Reconciliation adjustment.
-    reconciliation_discrepancies_acct_id INTEGER REFERENCES account(account_id),
-    -- "AI and vendor enablers" part 3 (owner 2026-12-02 00:10): the 1099 reporting threshold, in cents; NULL until set.
-    form_1099_threshold_cents INTEGER CHECK (form_1099_threshold_cents IS NULL
-        OR (typeof(form_1099_threshold_cents) = 'integer' AND form_1099_threshold_cents >= 0)));
+    reconciliation_discrepancies_acct_id INTEGER REFERENCES account(account_id));
 
 CREATE TABLE "change_order" (
 	co_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3893,8 +3894,7 @@ BEGIN
             'close_target_bd', NEW.close_target_bd,
             'work_week', NEW.work_week,
             'rules_based_posting', NEW.rules_based_posting,
-            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id,
-            'form_1099_threshold_cents', NEW.form_1099_threshold_cents),
+            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3961,8 +3961,7 @@ BEGIN
             'close_target_bd', OLD.close_target_bd,
             'work_week', OLD.work_week,
             'rules_based_posting', OLD.rules_based_posting,
-            'reconciliation_discrepancies_acct_id', OLD.reconciliation_discrepancies_acct_id,
-            'form_1099_threshold_cents', OLD.form_1099_threshold_cents),
+            'reconciliation_discrepancies_acct_id', OLD.reconciliation_discrepancies_acct_id),
         json_object(
             'id', NEW.id,
             'company_name', NEW.company_name,
@@ -4018,8 +4017,7 @@ BEGIN
             'close_target_bd', NEW.close_target_bd,
             'work_week', NEW.work_week,
             'rules_based_posting', NEW.rules_based_posting,
-            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id,
-            'form_1099_threshold_cents', NEW.form_1099_threshold_cents),
+            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -4977,6 +4975,16 @@ CREATE TABLE merchant_lookup (
     looked_up_by INTEGER
 );
 
+-- The 1099 threshold by tax year (owner 12/02 07:15): payments made in that year; an Admin adds later years and every
+-- change is audited. No row for a year means 1099 prep says the year's threshold is missing.
+CREATE TABLE form_1099_threshold (
+    tax_year INTEGER PRIMARY KEY CHECK (typeof(tax_year) = 'integer' AND tax_year BETWEEN 2000 AND 2999),
+    threshold_cents INTEGER NOT NULL CHECK (typeof(threshold_cents) = 'integer' AND threshold_cents >= 0),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+INSERT INTO form_1099_threshold (tax_year, threshold_cents) VALUES (2025, 60000), (2026, 200000);
+
 -- Capture inbox (Area 20 section 5, built in this slice; owner 01:05: one tray for Email, Upload and Chat).
 CREATE TABLE capture_address (
     address_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5026,8 +5034,10 @@ CREATE TABLE capture_message (
 -- An email is booked once per address; an upload or chat file once by its content (owner 01:05).
 CREATE UNIQUE INDEX capture_message_provider_unique ON capture_message (address_id, provider_message_id)
     WHERE source = 'Email';
+-- Owner 12/02 07:15: unique only among messages that are not Discarded (a Purged message was discarded first), so
+-- a file whose earlier draft was discarded can be uploaded again, like the Area 12 duplicate-file rule.
 CREATE UNIQUE INDEX capture_message_fingerprint_unique ON capture_message (content_fingerprint)
-    WHERE source IN ('Upload', 'Chat');
+    WHERE source IN ('Upload', 'Chat') AND status NOT IN ('Discarded', 'Purged');
 
 -- A draft read from a message (or typed by a person). 'Vendor' is the W-9 target: a New vendor (owner 01:05).
 CREATE TABLE capture_draft (
@@ -8984,6 +8994,7 @@ END;
 CREATE TRIGGER journal_entry_post_agent_bank_account
 BEFORE UPDATE OF is_posted ON journal_entry
 WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND OLD.origin = 'Agent'
+ AND (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'   -- automatic only (owner 12/02 07:15)
  AND EXISTS (SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id
              WHERE l.entry_id = NEW.entry_id)
 BEGIN
@@ -9047,11 +9058,10 @@ BEGIN
     SELECT RAISE(ABORT, 'The assistant never approves');
 END;
 
+-- Owner 12/02 07:15: only the assistant's own match is refused; a person may match a line to a reviewed 'Agent' entry.
 CREATE TRIGGER bank_statement_match_never_agent
 BEFORE INSERT ON bank_statement_match
 WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
-  OR EXISTS (SELECT 1 FROM journal_line AS l JOIN journal_entry AS e ON e.entry_id = l.entry_id
-             WHERE l.line_id = NEW.journal_line_id AND e.origin = 'Agent')
 BEGIN
     SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s');
 END;
@@ -9607,6 +9617,58 @@ BEGIN
             'quantity', OLD.quantity,
             'unit_cost_hundredth_cents', OLD.unit_cost_hundredth_cents,
             'amount_cents', OLD.amount_cents),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+-- Audit triggers for form_1099_threshold (owner 12/02 07:15).
+CREATE TRIGGER audit_form_1099_threshold_insert
+AFTER INSERT ON form_1099_threshold
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'form_1099_threshold', NEW.tax_year,
+        'Insert',
+        NULL,
+        json_object(
+            'tax_year', NEW.tax_year,
+            'threshold_cents', NEW.threshold_cents,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_form_1099_threshold_update
+AFTER UPDATE ON form_1099_threshold
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'form_1099_threshold', NEW.tax_year,
+        'Update',
+        json_object(
+            'tax_year', OLD.tax_year,
+            'threshold_cents', OLD.threshold_cents,
+            'row_version', OLD.row_version),
+        json_object(
+            'tax_year', NEW.tax_year,
+            'threshold_cents', NEW.threshold_cents,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_form_1099_threshold_delete
+AFTER DELETE ON form_1099_threshold
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'form_1099_threshold', OLD.tax_year,
+        'Delete',
+        json_object(
+            'tax_year', OLD.tax_year,
+            'threshold_cents', OLD.threshold_cents,
+            'row_version', OLD.row_version),
         NULL,
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;

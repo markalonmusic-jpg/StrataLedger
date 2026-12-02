@@ -48,7 +48,9 @@ def test_the_capture_draft_code_is_narrow_and_agent_allowed():
     perm = p.PERMISSIONS["capture.draft"]
     assert not perm.is_sensitive and perm.description == "Write Capture inbox drafts"
     assert "capture.draft" in p.AGENT_ALLOWED
-    assert not [role for role in rt.ROLES if "capture.draft" in rt.permissions_for(role)]  # which roles: an owner question
+    # owner 12/02 07:15: every role that can sign in holds it, Viewer included; posting rights are unchanged
+    assert [role for role in rt.ROLES if "capture.draft" not in rt.permissions_for(role)] == []
+    assert "capture.draft" in rt.permissions_for("Viewer") and "je.post" not in rt.permissions_for("Viewer")
 
 
 @pytest.mark.parametrize("code", ["invoice.create", "bill.create", "je.create", "credit_memo.create"])

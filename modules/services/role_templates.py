@@ -138,9 +138,13 @@ def codes_for_level(module, level):
     return codes
 
 
+# Owner 2026-12-02 07:15: every role that can sign in holds the assistant's Capture inbox draft code, Viewer included.
+EVERY_ROLE = ("capture.draft",)
+
+
 def permissions_for(role_code):
     role = ROLES[role_code]
-    codes = set(role["extra"]) | set(role["sensitive"])
+    codes = set(role["extra"]) | set(role["sensitive"]) | set(EVERY_ROLE)
     for module, level in role["levels"].items():
         codes |= set(codes_for_level(module, level))
     return codes

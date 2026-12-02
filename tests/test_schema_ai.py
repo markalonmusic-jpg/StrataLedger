@@ -194,6 +194,19 @@ def test_an_email_is_booked_once_per_address(conn):
     assert not rejects(conn, *email(other))  # the same mail to two addresses is two rows
 
 
+@pytest.mark.parametrize("status", ["Discarded", "Purged"])
+def test_a_discarded_upload_can_be_uploaded_again(conn, status):
+    """Owner 12/02 07:15: the fingerprint is unique only among messages that are not Discarded (a purged message was
+    discarded first), like the Area 12 duplicate-file rule."""
+    first = conn.execute(*upload()).lastrowid
+    conn.execute("UPDATE capture_message SET status = ?, discard_reason_code = 'Wrong company' WHERE message_id = ?",
+                 (status, first))
+    again = conn.execute(*upload(uploaded_by_user_id=4)).lastrowid
+    assert rejects(conn, *upload(source="Chat", uploaded_by_user_id=5))  # but only once more while that one is live
+    assert rejects(conn, "UPDATE capture_message SET status = 'Needs review' WHERE message_id = ?", (first,))
+    assert again != first
+
+
 def test_an_upload_is_booked_once_by_its_content(conn):
     conn.execute(*upload())
     assert rejects(conn, *upload(source="Chat", uploaded_by_user_id=4))  # the same file again, from chat
@@ -333,5 +346,32 @@ def test_a_master_only_actor_still_writes_with_no_origin(fresh_company):
     check = database.get_connection(fresh_company)
     try:
         assert check.execute("SELECT user_id, origin, agent_run_id FROM audit_log").fetchone()[:] == (5, None, None)
+    finally:
+        check.close()
+
+
+# --- an 'Agent' row names its run (owner 12/02 07:15) ---------------------------------------------------------------
+
+def test_the_audit_context_never_holds_an_agent_without_a_run(conn):
+    assert rejects(conn, "UPDATE audit_context SET origin = 'Agent', agent_run_id = NULL WHERE id = 1")
+    assert not rejects(conn, "UPDATE audit_context SET origin = 'Agent', agent_run_id = 7 WHERE id = 1")
+    assert not rejects(conn, "UPDATE audit_context SET origin = 'Human', agent_run_id = NULL WHERE id = 1")
+
+
+def test_an_audit_row_never_holds_an_agent_without_a_run(conn):
+    row = dict(table_name="account", record_id=1, action="Insert", origin="Agent")
+    assert rejects(conn, *insert_sql("audit_log", **row))
+    assert not rejects(conn, *insert_sql("audit_log", **{**row, "agent_run_id": 7}))
+    assert not rejects(conn, *insert_sql("audit_log", **{**row, "origin": "Human"}))
+
+
+def test_an_agent_write_without_a_run_is_refused_and_writes_nothing(fresh_company):
+    from modules.services.errors import SaveFailedError
+    with pytest.raises(SaveFailedError):
+        with write_transaction(fresh_company, context(fresh_company, "Agent", None)) as connection:
+            connection.execute("INSERT INTO account (code, name, type_id) VALUES ('1000', 'Cash', 1)")
+    check = database.get_connection(fresh_company)
+    try:
+        assert check.execute("SELECT COUNT(*) FROM account").fetchone()[0] == 0
     finally:
         check.close()

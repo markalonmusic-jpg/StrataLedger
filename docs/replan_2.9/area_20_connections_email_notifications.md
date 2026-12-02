@@ -420,3 +420,6 @@ connections, with a reason; a document is marked sent only by a recorded send re
     message (the run that read it) as well as on the draft; `item_type` 'W-9'; the draft target 'Vendor' (a W-9 makes a
     New vendor). `capture_review_setting` and the rest of section 5's services stay with this area. The audit trigger
     stores `from_address` as "(removed)".
+- **Amendment 2026-12-02 (owner 07:15):** an upload's content fingerprint is unique only among messages that are not
+  Discarded (a Purged message was discarded first, so it counts as Discarded); a file whose earlier draft was discarded
+  can be uploaded again, like the Area 12 duplicate-file rule.

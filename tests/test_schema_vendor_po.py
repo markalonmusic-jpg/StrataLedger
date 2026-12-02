@@ -62,13 +62,19 @@ def test_the_contact_audit_names_the_new_columns(conn):
     assert missing_audit(conn, {"contact": ALL}) == []
 
 
-def test_the_1099_threshold_is_a_company_setting_in_cents(conn):
-    conn.execute("INSERT OR IGNORE INTO company_settings (id, company_name, fiscal_year_start) VALUES (1, 'Co', '01-01')")
-    assert conn.execute("SELECT form_1099_threshold_cents FROM company_settings").fetchone()[0] is None  # owner sets it
-    assert not rejects(conn, "UPDATE company_settings SET form_1099_threshold_cents = 60000 WHERE id = 1")
-    for value in (-1, 600.5, "six hundred"):  # "600" would be stored as the whole number 600
-        assert rejects(conn, "UPDATE company_settings SET form_1099_threshold_cents = ? WHERE id = 1", (value,)), value
-    assert missing_audit(conn, {"company_settings": ("insert", "update")}) == []
+def test_the_1099_threshold_is_kept_by_tax_year(conn):
+    """Owner 12/02 07:15: one row per tax year (payments made in that year), seeded 2025 $600 and 2026 $2,000."""
+    rows = conn.execute("SELECT tax_year, threshold_cents FROM form_1099_threshold ORDER BY tax_year").fetchall()
+    assert [r[:] for r in rows] == [(2025, 60000), (2026, 200000)]
+    assert "form_1099_threshold_cents" not in set(columns(conn, "company_settings"))
+    assert not rejects(conn, *insert_sql("form_1099_threshold", tax_year=2027, threshold_cents=200000))
+    assert rejects(conn, *insert_sql("form_1099_threshold", tax_year=2027, threshold_cents=250000))  # one row a year
+    for column, value in (("threshold_cents", -1), ("threshold_cents", 600.5), ("threshold_cents", "six hundred"),
+                          ("threshold_cents", None), ("tax_year", 1999), ("tax_year", 2026.5), ("tax_year", "FY26")):
+        row = {"tax_year": 2030, "threshold_cents": 60000, column: value}
+        assert rejects(conn, *insert_sql("form_1099_threshold", **row)), (column, value)
+    assert conn.execute("SELECT COUNT(*) FROM form_1099_threshold WHERE tax_year = 2031").fetchone()[0] == 0  # missing
+    assert missing_audit(conn, {"form_1099_threshold": ALL}) == []
 
 
 # --- bill lines: unit price to 4 decimals --------------------------------------------------------------------------

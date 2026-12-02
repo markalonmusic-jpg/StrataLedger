@@ -1581,3 +1581,8 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
   come off `AGENT_ALLOWED`. `ServiceContext.as_agent(agent_run_id)` makes a person's context for one assistant run
   (origin Agent, the run id on every audit row); only a Human context starts a run, and a static rule lets only the
   `modules/ai/` package name it. Which role templates hold `capture.draft` is an owner question (only Admin today).
+- **Amendment 2026-12-02 (owner 07:15, after the "AI and vendor enablers" slice):** every starter role holds
+  `capture.draft`, Viewer included (`role_templates.EVERY_ROLE`). A row with origin 'Agent' carries its agent run id:
+  `audit_context` and `audit_log` refuse origin 'Agent' with no `agent_run_id` (a CHECK), so an assistant write
+  without a run is refused and writes nothing. `journal_entry` and `purchase_order` carry an origin but no run id
+  column; their run is on the audit rows of each write. `capture_draft` already requires `run_id` for origin 'Agent'.

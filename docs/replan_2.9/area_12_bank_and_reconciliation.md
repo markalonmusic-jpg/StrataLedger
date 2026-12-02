@@ -901,3 +901,6 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   (`journal_entry_post_agent_bank_account`), and no statement line is matched to an 'Agent' entry or matched by the
   assistant (`bank_statement_match_never_agent`). Example: a $38.12 card line "SHELL OIL 5521" with no rule, which the
   assistant would code as Fuel, waits for a person.
+- **Amended 2026-12-02 (owner 07:15):** only an automatic 'Agent' post is refused: the assistant posting an 'Agent'
+  entry to a bank or card account by itself, or matching a statement line itself. A person posting an 'Agent' entry
+  after review may post it to a bank or card account, and may match a statement line to it.
