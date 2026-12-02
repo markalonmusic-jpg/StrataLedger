@@ -217,8 +217,8 @@ def test_lock_trigger_compares_reversal_reason(conn):
 def test_draft_invoice_is_editable_and_deletable(conn):
     invoice_id = make_invoice(conn)
     conn.execute("UPDATE invoice SET total_cents = 5, due_date = '2026-04-30' WHERE invoice_id = ?", (invoice_id,))
-    conn.execute("UPDATE invoice_line SET unit_price_cents = 5 WHERE invoice_id = ?", (invoice_id,))
-    conn.execute("INSERT INTO invoice_line (invoice_id, unit_price_cents) VALUES (?, 1)", (invoice_id,))
+    conn.execute("UPDATE invoice_line SET unit_price_hundredth_cents = 500 WHERE invoice_id = ?", (invoice_id,))
+    conn.execute("INSERT INTO invoice_line (invoice_id, unit_price_hundredth_cents) VALUES (?, 100)", (invoice_id,))
     conn.execute("DELETE FROM invoice WHERE invoice_id = ?", (invoice_id,))
 
 
@@ -231,11 +231,11 @@ def test_non_draft_invoice_cannot_be_deleted_or_edited(conn, status):
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE invoice SET total_cents = 1 WHERE invoice_id = ?", (invoice_id,))
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("UPDATE invoice_line SET unit_price_cents = 1 WHERE line_id = ?", (line_id,))
+        conn.execute("UPDATE invoice_line SET unit_price_hundredth_cents = 100 WHERE line_id = ?", (line_id,))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("DELETE FROM invoice_line WHERE line_id = ?", (line_id,))
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO invoice_line (invoice_id, unit_price_cents) VALUES (?, 1)", (invoice_id,))
+        conn.execute("INSERT INTO invoice_line (invoice_id, unit_price_hundredth_cents) VALUES (?, 100)", (invoice_id,))
     draft = make_invoice(conn)
     draft_line = conn.execute("SELECT line_id FROM invoice_line WHERE invoice_id = ?", (draft,)).fetchone()[0]
     with pytest.raises(sqlite3.IntegrityError):
@@ -448,8 +448,8 @@ def test_credit_memo_spelling(conn):
     "VALUES ('Invoice', 'Sales', 'NEG', '2026-03-01', '2026-03-31', -1)",
     "INSERT INTO invoice (invoice_type, ledger_side, invoice_number, issue_date, due_date, tax_cents) "
     "VALUES ('Invoice', 'Sales', 'NEG', '2026-03-01', '2026-03-31', -1)",
-    "INSERT INTO invoice_line (unit_price_cents) VALUES (-100)",
-    "INSERT INTO invoice_line (quantity, unit_price_cents) VALUES (-1, 100)",
+    "INSERT INTO invoice_line (unit_price_hundredth_cents) VALUES (-10000)",
+    "INSERT INTO invoice_line (quantity, unit_price_hundredth_cents) VALUES (-1, 10000)",
     "INSERT INTO payment (payment_date, amount_cents) VALUES ('2026-03-01', -500)",
     "INSERT INTO payment (payment_date, amount_cents) VALUES ('2026-03-01', 0)",
 ])

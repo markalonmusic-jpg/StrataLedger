@@ -650,3 +650,14 @@ the "serial tracking out of scope" lines in §17 and in the Area 20 pointer abov
 - **Amendment 2026-11-25 (pointer, Area 19; owner A19-Q3b): material accruals are visible as Accrued.** A job-site delivery ticket's Dr Job cost / Cr GRNI carries `journal_line.cost_nature` 'Accrued' until the matched bill's own entry posts the actual (the owner: material accruals "need to be visible", separate from actuals). Planning proposal for the mechanics, owner may revise: Area 9 is the producer of material accruals.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): row version and setup.** `row_version` and the stale-save refusal are Area 21 §3 (`tx.update_versioned`, `StaleVersionError`, mapped to `conflict`; insert-only tables exempt). Setup of units and material codes is a setup task in Area 21 §6.
+- **Amendment 2026-12-02 ("AI and vendor enablers" part 3; owner 2026-12-01: wire at 0.3850 a foot; owner 12/02: build the
+  PO line and receipt tables now):** built now from sections 3, 4, 6.1 and 7: `unit_of_measure` (the ten shipped units,
+  unique ignoring case, never deleted), `material_code` (never deleted), `purchase_order`, `purchase_order_line`,
+  `goods_receipt` and `goods_receipt_line`, all audited. Unit costs carry 4 decimals as integer hundredths of a cent:
+  `purchase_order_line.unit_cost_hundredth_cents` and `goods_receipt_line.unit_cost_hundredth_cents` replace
+  `unit_cost_cents`; `amount_cents` stays whole cents (amount = quantity x unit cost, rounded, is a service rule, not
+  built yet; the schema checks only that it is whole cents). `material_code.default_unit_cost_cents` stays cents (it only
+  prices new lines; the owner's rule names PO lines, bill lines and receipts). Not built yet (their targets don't exist):
+  `goods_receipt.location_id` (stock locations), `delivery_ticket_attachment_id` (Area 18 attachments),
+  `purchase_order_line.request_line_id` (material requests), and the rest of section 13's tables, settings and
+  `po_number_sequence`, which stay with this area.

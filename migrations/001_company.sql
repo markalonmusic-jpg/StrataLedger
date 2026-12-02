@@ -758,7 +758,8 @@ CREATE TABLE "invoice_line" (
     invoice_id INTEGER REFERENCES invoice(invoice_id) ON DELETE CASCADE,
     description TEXT,
     quantity REAL DEFAULT 1.0,
-    unit_price_cents INTEGER DEFAULT 0,
+    -- Part 3 (owner 2026-12-01): to 4 decimals, in integer hundredths of a cent ($0.3850 = 3850).
+    unit_price_hundredth_cents INTEGER DEFAULT 0,
     account_id INTEGER REFERENCES account(account_id),
     tax_rate_id INTEGER REFERENCES tax_rate(tax_rate_id),
     service_start_date TEXT CHECK (service_start_date IS date(service_start_date)),
@@ -767,8 +768,8 @@ CREATE TABLE "invoice_line" (
     cost_code_id INTEGER REFERENCES cost_code(cost_code_id),
     department_tag TEXT DEFAULT NULL,
     sort_order INTEGER DEFAULT 0,
-    CHECK (unit_price_cents IS NULL OR typeof(unit_price_cents) = 'integer'),
-    CONSTRAINT invoice_line_amounts_positive CHECK (unit_price_cents >= 0 AND quantity >= 0)
+    CHECK (unit_price_hundredth_cents IS NULL OR typeof(unit_price_hundredth_cents) = 'integer'),
+    CONSTRAINT invoice_line_amounts_positive CHECK (unit_price_hundredth_cents >= 0 AND quantity >= 0)
 );
 
 CREATE TABLE "payment" (
@@ -954,7 +955,10 @@ CREATE TABLE "company_settings" (
     -- own bank rules fully code, may post by themselves, per account, up to the account's limit.
     rules_based_posting INTEGER NOT NULL DEFAULT 0 CHECK (rules_based_posting IN (0, 1)),
     -- Area 12 (Q9 A): the optional suggested offset of a Reconciliation adjustment.
-    reconciliation_discrepancies_acct_id INTEGER REFERENCES account(account_id));
+    reconciliation_discrepancies_acct_id INTEGER REFERENCES account(account_id),
+    -- "AI and vendor enablers" part 3 (owner 2026-12-02 00:10): the 1099 reporting threshold, in cents; NULL until set.
+    form_1099_threshold_cents INTEGER CHECK (form_1099_threshold_cents IS NULL
+        OR (typeof(form_1099_threshold_cents) = 'integer' AND form_1099_threshold_cents >= 0)));
 
 CREATE TABLE "change_order" (
 	co_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1002,6 +1006,14 @@ CREATE TABLE "contact" (
     , bank_payee_id TEXT
     , memo TEXT
     , payment_term_id INTEGER REFERENCES payment_term(term_id)
+    -- "AI and vendor enablers" part 3 (Area 3; owner 2026-12-01): the W-9 fields of a New vendor. The seven W-9 tax
+    -- classifications (entity_type stays the legal form); is_1099 is Area 3's flag, suggested from the classification
+    -- and always marked "Check this" (a service rule); legal_name is the 1099 and remittance name.
+    , tax_classification TEXT CHECK (tax_classification IS NULL OR tax_classification IN ('Individual or sole proprietor', 'C corporation', 'S corporation', 'Partnership', 'Trust or estate', 'LLC', 'Other'))
+    , is_1099 INTEGER NOT NULL DEFAULT 0 CHECK (is_1099 IN (0, 1))
+    , legal_name TEXT
+    , remit_to_address TEXT
+    , contact_name TEXT
     -- 004: ISO dates and 0/1 flags
     , CHECK (is_customer IN (0, 1))
     , CHECK (is_vendor IN (0, 1))
@@ -2275,7 +2287,8 @@ BEGIN
     SELECT CASE WHEN NEW.invoice_number IS NULL
         THEN RAISE(ABORT, 'An invoice needs a number before it leaves Draft') END;
     SELECT CASE WHEN NEW.subtotal_cents IS NOT (
-        SELECT COALESCE(SUM(CAST(ROUND(COALESCE(quantity, 0) * COALESCE(unit_price_cents, 0)) AS INTEGER)), 0)
+        SELECT COALESCE(SUM(CAST(ROUND(COALESCE(quantity, 0) * COALESCE(unit_price_hundredth_cents, 0) / 100.0)
+                         AS INTEGER)), 0)
         FROM invoice_line WHERE invoice_id = NEW.invoice_id
     ) THEN RAISE(ABORT, 'subtotal_cents must equal the sum of the invoice lines') END;
     SELECT CASE WHEN NEW.ledger_side = 'Sales' AND NOT EXISTS (
@@ -3878,7 +3891,8 @@ BEGIN
             'close_target_bd', NEW.close_target_bd,
             'work_week', NEW.work_week,
             'rules_based_posting', NEW.rules_based_posting,
-            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
+            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id,
+            'form_1099_threshold_cents', NEW.form_1099_threshold_cents),
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -3945,7 +3959,8 @@ BEGIN
             'close_target_bd', OLD.close_target_bd,
             'work_week', OLD.work_week,
             'rules_based_posting', OLD.rules_based_posting,
-            'reconciliation_discrepancies_acct_id', OLD.reconciliation_discrepancies_acct_id),
+            'reconciliation_discrepancies_acct_id', OLD.reconciliation_discrepancies_acct_id,
+            'form_1099_threshold_cents', OLD.form_1099_threshold_cents),
         json_object(
             'id', NEW.id,
             'company_name', NEW.company_name,
@@ -4001,7 +4016,8 @@ BEGIN
             'close_target_bd', NEW.close_target_bd,
             'work_week', NEW.work_week,
             'rules_based_posting', NEW.rules_based_posting,
-            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
+            'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id,
+            'form_1099_threshold_cents', NEW.form_1099_threshold_cents),
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -5039,6 +5055,150 @@ CREATE INDEX idx_capture_message_run_id ON capture_message (run_id);
 CREATE INDEX idx_capture_draft_message_id ON capture_draft (message_id);
 CREATE INDEX idx_capture_draft_run_id ON capture_draft (run_id);
 
+-- "AI and vendor enablers" part 3 (Areas 3 and 9; owner 2026-12-01, wire at 0.3850 a foot; owner 12/02 to build the
+-- PO line and receipt tables now). Unit prices and unit costs carry up to 4 decimals of a dollar, stored as integer
+-- hundredths of a cent (`*_hundredth_cents`: $0.3850 = 3850, $767.5000 = 7675000); amounts stay whole cents.
+-- Area 9 section 3: units. Codes are unique ignoring case; a unit is never deleted, only made inactive.
+CREATE TABLE unit_of_measure (
+    unit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL CHECK (length(trim(code)) BETWEEN 1 AND 10),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    is_shipped INTEGER NOT NULL DEFAULT 0 CHECK (is_shipped IN (0, 1)),
+    sort_order INTEGER,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+CREATE UNIQUE INDEX unit_of_measure_code_unique ON unit_of_measure (lower(trim(code)));
+
+INSERT INTO unit_of_measure (code, is_shipped, sort_order) VALUES
+    ('ea', 1, 1), ('ft', 1, 2), ('kW', 1, 3), ('hr', 1, 4), ('ls', 1, 5),
+    ('box', 1, 6), ('cnt', 1, 7), ('day', 1, 8), ('sf', 1, 9), ('kit', 1, 10);
+
+-- Area 9 section 4: material codes (service-assigned MAT- codes, never reused; never deleted, only made inactive).
+CREATE TABLE material_code (
+    material_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE CHECK (code GLOB 'MAT-[0-9][0-9][0-9]*' AND substr(code, 5) NOT GLOB '*[^0-9]*'),
+    description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+    vendor_id INTEGER REFERENCES contact(contact_id),
+    vendor_sku TEXT,
+    item_sku TEXT,
+    reorder_point REAL CHECK (reorder_point IS NULL OR reorder_point >= 0),
+    is_service INTEGER NOT NULL DEFAULT 0 CHECK (is_service IN (0, 1)),
+    unit_id INTEGER NOT NULL REFERENCES unit_of_measure(unit_id),
+    cost_code_id INTEGER NOT NULL REFERENCES cost_code(cost_code_id),
+    default_unit_cost_cents INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(default_unit_cost_cents) = 'integer' AND default_unit_cost_cents >= 0),
+    is_stocked INTEGER NOT NULL DEFAULT 0 CHECK (is_stocked IN (0, 1)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+CREATE UNIQUE INDEX material_code_item_sku_unique ON material_code (item_sku) WHERE item_sku IS NOT NULL;
+
+-- Area 9 section 6.1: one commitment record for materials and subcontracts.
+CREATE TABLE purchase_order (
+    po_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    po_number TEXT UNIQUE,
+    po_type TEXT NOT NULL CHECK (po_type IN ('Materials', 'Subcontract')),
+    vendor_id INTEGER NOT NULL REFERENCES contact(contact_id),
+    project_id INTEGER REFERENCES project(project_id),
+    contract_id INTEGER REFERENCES contract(contract_id),
+    issue_date TEXT CHECK (issue_date IS date(issue_date)),
+    expected_on TEXT CHECK (expected_on IS date(expected_on)),
+    status TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft', 'Pending approval', 'Approved', 'Sent',
+                                                           'Partially received', 'Received', 'Closed', 'Cancelled')),
+    committed_at TEXT,
+    sent_method TEXT CHECK (sent_method IS NULL OR sent_method IN ('Email', 'Printed', 'Marked as sent')),
+    sent_by INTEGER,
+    sent_at TEXT,
+    retainage_pct REAL CHECK (retainage_pct IS NULL OR (retainage_pct >= 0 AND retainage_pct <= 100)),
+    revision_no INTEGER NOT NULL DEFAULT 0 CHECK (revision_no >= 0),
+    approval_request_id INTEGER REFERENCES approval_request(request_id),
+    terms TEXT,
+    closed_at TEXT,
+    close_reason_code TEXT,
+    close_reason_text TEXT,
+    origin TEXT NOT NULL DEFAULT 'Human' CHECK (origin IN ('Human', 'Agent', 'Import', 'System')),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK (po_type = 'Subcontract' OR retainage_pct IS NULL),
+    CHECK ((sent_method IS NULL) = (sent_at IS NULL) AND (sent_at IS NULL) = (sent_by IS NULL)),
+    CHECK ((status = 'Closed') = (closed_at IS NOT NULL)),
+    CHECK (closed_at IS NULL OR close_reason_code IS NOT NULL),
+    CHECK (close_reason_code IS NOT 'Other' OR length(trim(close_reason_text)) >= 10)
+);
+
+-- Unit cost to 4 decimals (hundredths of a cent); the amount is whole cents (the service rounds half up).
+CREATE TABLE purchase_order_line (
+    po_line_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    po_id INTEGER NOT NULL REFERENCES purchase_order(po_id),
+    line_no INTEGER NOT NULL CHECK (line_no >= 1),
+    line_type TEXT NOT NULL CHECK (line_type IN ('Item', 'Subcontract work')),
+    material_id INTEGER REFERENCES material_code(material_id),
+    description TEXT,
+    quantity REAL NOT NULL CHECK (quantity >= 0),
+    unit_id INTEGER REFERENCES unit_of_measure(unit_id),
+    unit_cost_hundredth_cents INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(unit_cost_hundredth_cents) = 'integer' AND unit_cost_hundredth_cents >= 0),
+    amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (typeof(amount_cents) = 'integer' AND amount_cents >= 0),
+    project_id INTEGER REFERENCES project(project_id),
+    cost_code_id INTEGER NOT NULL REFERENCES cost_code(cost_code_id),
+    account_id INTEGER REFERENCES account(account_id),
+    expected_on TEXT CHECK (expected_on IS date(expected_on)),
+    match_type TEXT NOT NULL CHECK (match_type IN ('Two-way', 'Three-way')),
+    tax_rate_id INTEGER REFERENCES tax_rate(tax_rate_id),
+    scheduled_value_cents INTEGER CHECK (scheduled_value_cents IS NULL
+                                         OR (typeof(scheduled_value_cents) = 'integer' AND scheduled_value_cents >= 0)),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    UNIQUE (po_id, line_no),
+    CHECK ((line_type = 'Item') = (material_id IS NOT NULL))
+);
+
+-- Area 9 section 7: receipts. A posted receipt is voided by reversal, never edited (service).
+CREATE TABLE goods_receipt (
+    receipt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_no TEXT UNIQUE,
+    po_id INTEGER NOT NULL REFERENCES purchase_order(po_id),
+    kind TEXT NOT NULL CHECK (kind IN ('Warehouse', 'Job site')),
+    project_id INTEGER REFERENCES project(project_id),
+    received_on TEXT NOT NULL CHECK (received_on IS date(received_on)),
+    received_by INTEGER,
+    status TEXT NOT NULL DEFAULT 'Posted' CHECK (status IN ('Posted', 'Voided')),
+    entry_id INTEGER UNIQUE REFERENCES journal_entry(entry_id),
+    operation_id TEXT UNIQUE,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK (kind <> 'Job site' OR project_id IS NOT NULL)
+);
+
+-- The PO line's unit cost (stock and job cost at actual PO cost), to 4 decimals; the amount is whole cents.
+CREATE TABLE goods_receipt_line (
+    receipt_line_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id INTEGER NOT NULL REFERENCES goods_receipt(receipt_id),
+    po_line_id INTEGER NOT NULL REFERENCES purchase_order_line(po_line_id),
+    quantity REAL NOT NULL CHECK (quantity > 0),
+    unit_cost_hundredth_cents INTEGER NOT NULL
+        CHECK (typeof(unit_cost_hundredth_cents) = 'integer' AND unit_cost_hundredth_cents >= 0),
+    amount_cents INTEGER NOT NULL CHECK (typeof(amount_cents) = 'integer' AND amount_cents >= 0)
+);
+
+CREATE INDEX idx_material_code_vendor_id ON material_code (vendor_id);
+CREATE INDEX idx_material_code_unit_id ON material_code (unit_id);
+CREATE INDEX idx_material_code_cost_code_id ON material_code (cost_code_id);
+CREATE INDEX idx_purchase_order_vendor_id ON purchase_order (vendor_id);
+CREATE INDEX idx_purchase_order_project_id ON purchase_order (project_id);
+CREATE INDEX idx_purchase_order_contract_id ON purchase_order (contract_id);
+CREATE INDEX idx_purchase_order_approval_request_id ON purchase_order (approval_request_id);
+CREATE INDEX idx_purchase_order_line_po_id ON purchase_order_line (po_id);
+CREATE INDEX idx_purchase_order_line_material_id ON purchase_order_line (material_id);
+CREATE INDEX idx_purchase_order_line_unit_id ON purchase_order_line (unit_id);
+CREATE INDEX idx_purchase_order_line_project_id ON purchase_order_line (project_id);
+CREATE INDEX idx_purchase_order_line_cost_code_id ON purchase_order_line (cost_code_id);
+CREATE INDEX idx_purchase_order_line_account_id ON purchase_order_line (account_id);
+CREATE INDEX idx_purchase_order_line_tax_rate_id ON purchase_order_line (tax_rate_id);
+CREATE INDEX idx_goods_receipt_po_id ON goods_receipt (po_id);
+CREATE INDEX idx_goods_receipt_project_id ON goods_receipt (project_id);
+CREATE INDEX idx_goods_receipt_line_receipt_id ON goods_receipt_line (receipt_id);
+CREATE INDEX idx_goods_receipt_line_po_line_id ON goods_receipt_line (po_line_id);
+
 -- Area 12: foreign-key indexes (the schema test refuses an unindexed foreign key).
 CREATE INDEX idx_import_batch_bank_account_id ON import_batch (bank_account_id);
 -- Area 12 (owner 2026-12-01 08:45, 09:05): the same statement file is imported once per bank or card account. Undo
@@ -5196,7 +5356,12 @@ BEGIN
             'bank_details_on_file', NEW.bank_details_on_file,
             'bank_payee_id', NEW.bank_payee_id,
             'memo', NEW.memo,
-            'payment_term_id', NEW.payment_term_id),
+            'payment_term_id', NEW.payment_term_id,
+            'tax_classification', NEW.tax_classification,
+            'is_1099', NEW.is_1099,
+            'legal_name', NEW.legal_name,
+            'remit_to_address', NEW.remit_to_address,
+            'contact_name', NEW.contact_name),
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -5237,7 +5402,12 @@ BEGIN
             'bank_details_on_file', OLD.bank_details_on_file,
             'bank_payee_id', OLD.bank_payee_id,
             'memo', OLD.memo,
-            'payment_term_id', OLD.payment_term_id),
+            'payment_term_id', OLD.payment_term_id,
+            'tax_classification', OLD.tax_classification,
+            'is_1099', OLD.is_1099,
+            'legal_name', OLD.legal_name,
+            'remit_to_address', OLD.remit_to_address,
+            'contact_name', OLD.contact_name),
         json_object(
             'contact_id', NEW.contact_id,
             'name', NEW.name,
@@ -5267,7 +5437,12 @@ BEGIN
             'bank_details_on_file', NEW.bank_details_on_file,
             'bank_payee_id', NEW.bank_payee_id,
             'memo', NEW.memo,
-            'payment_term_id', NEW.payment_term_id),
+            'payment_term_id', NEW.payment_term_id,
+            'tax_classification', NEW.tax_classification,
+            'is_1099', NEW.is_1099,
+            'legal_name', NEW.legal_name,
+            'remit_to_address', NEW.remit_to_address,
+            'contact_name', NEW.contact_name),
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -5308,7 +5483,12 @@ BEGIN
             'bank_details_on_file', OLD.bank_details_on_file,
             'bank_payee_id', OLD.bank_payee_id,
             'memo', OLD.memo,
-            'payment_term_id', OLD.payment_term_id),
+            'payment_term_id', OLD.payment_term_id,
+            'tax_classification', OLD.tax_classification,
+            'is_1099', OLD.is_1099,
+            'legal_name', OLD.legal_name,
+            'remit_to_address', OLD.remit_to_address,
+            'contact_name', OLD.contact_name),
         NULL,
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
@@ -8872,4 +9052,560 @@ WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
              WHERE l.line_id = NEW.journal_line_id AND e.origin = 'Agent')
 BEGIN
     SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s');
+END;
+
+-- Area 9: units and material codes are never deleted, only made inactive (integrity, like approval_request's).
+CREATE TRIGGER unit_of_measure_no_delete
+BEFORE DELETE ON unit_of_measure
+BEGIN
+    SELECT RAISE(ABORT, 'A unit is never deleted; make it inactive');
+END;
+
+CREATE TRIGGER material_code_no_delete
+BEFORE DELETE ON material_code
+BEGIN
+    SELECT RAISE(ABORT, 'A material code is never deleted; make it inactive');
+END;
+
+-- Audit triggers for the part 3 tables (Area 18 section 1.2 pattern).
+CREATE TRIGGER audit_unit_of_measure_insert
+AFTER INSERT ON unit_of_measure
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'unit_of_measure', NEW.unit_id,
+        'Insert',
+        NULL,
+        json_object(
+            'unit_id', NEW.unit_id,
+            'code', NEW.code,
+            'is_active', NEW.is_active,
+            'is_shipped', NEW.is_shipped,
+            'sort_order', NEW.sort_order,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_unit_of_measure_update
+AFTER UPDATE ON unit_of_measure
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'unit_of_measure', NEW.unit_id,
+        'Update',
+        json_object(
+            'unit_id', OLD.unit_id,
+            'code', OLD.code,
+            'is_active', OLD.is_active,
+            'is_shipped', OLD.is_shipped,
+            'sort_order', OLD.sort_order,
+            'row_version', OLD.row_version),
+        json_object(
+            'unit_id', NEW.unit_id,
+            'code', NEW.code,
+            'is_active', NEW.is_active,
+            'is_shipped', NEW.is_shipped,
+            'sort_order', NEW.sort_order,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_unit_of_measure_delete
+AFTER DELETE ON unit_of_measure
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'unit_of_measure', OLD.unit_id,
+        'Delete',
+        json_object(
+            'unit_id', OLD.unit_id,
+            'code', OLD.code,
+            'is_active', OLD.is_active,
+            'is_shipped', OLD.is_shipped,
+            'sort_order', OLD.sort_order,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_material_code_insert
+AFTER INSERT ON material_code
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'material_code', NEW.material_id,
+        'Insert',
+        NULL,
+        json_object(
+            'material_id', NEW.material_id,
+            'code', NEW.code,
+            'description', NEW.description,
+            'vendor_id', NEW.vendor_id,
+            'vendor_sku', NEW.vendor_sku,
+            'item_sku', NEW.item_sku,
+            'reorder_point', NEW.reorder_point,
+            'is_service', NEW.is_service,
+            'unit_id', NEW.unit_id,
+            'cost_code_id', NEW.cost_code_id,
+            'default_unit_cost_cents', NEW.default_unit_cost_cents,
+            'is_stocked', NEW.is_stocked,
+            'is_active', NEW.is_active,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_material_code_update
+AFTER UPDATE ON material_code
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'material_code', NEW.material_id,
+        'Update',
+        json_object(
+            'material_id', OLD.material_id,
+            'code', OLD.code,
+            'description', OLD.description,
+            'vendor_id', OLD.vendor_id,
+            'vendor_sku', OLD.vendor_sku,
+            'item_sku', OLD.item_sku,
+            'reorder_point', OLD.reorder_point,
+            'is_service', OLD.is_service,
+            'unit_id', OLD.unit_id,
+            'cost_code_id', OLD.cost_code_id,
+            'default_unit_cost_cents', OLD.default_unit_cost_cents,
+            'is_stocked', OLD.is_stocked,
+            'is_active', OLD.is_active,
+            'row_version', OLD.row_version),
+        json_object(
+            'material_id', NEW.material_id,
+            'code', NEW.code,
+            'description', NEW.description,
+            'vendor_id', NEW.vendor_id,
+            'vendor_sku', NEW.vendor_sku,
+            'item_sku', NEW.item_sku,
+            'reorder_point', NEW.reorder_point,
+            'is_service', NEW.is_service,
+            'unit_id', NEW.unit_id,
+            'cost_code_id', NEW.cost_code_id,
+            'default_unit_cost_cents', NEW.default_unit_cost_cents,
+            'is_stocked', NEW.is_stocked,
+            'is_active', NEW.is_active,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_material_code_delete
+AFTER DELETE ON material_code
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'material_code', OLD.material_id,
+        'Delete',
+        json_object(
+            'material_id', OLD.material_id,
+            'code', OLD.code,
+            'description', OLD.description,
+            'vendor_id', OLD.vendor_id,
+            'vendor_sku', OLD.vendor_sku,
+            'item_sku', OLD.item_sku,
+            'reorder_point', OLD.reorder_point,
+            'is_service', OLD.is_service,
+            'unit_id', OLD.unit_id,
+            'cost_code_id', OLD.cost_code_id,
+            'default_unit_cost_cents', OLD.default_unit_cost_cents,
+            'is_stocked', OLD.is_stocked,
+            'is_active', OLD.is_active,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_purchase_order_insert
+AFTER INSERT ON purchase_order
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'purchase_order', NEW.po_id,
+        'Insert',
+        NULL,
+        json_object(
+            'po_id', NEW.po_id,
+            'po_number', NEW.po_number,
+            'po_type', NEW.po_type,
+            'vendor_id', NEW.vendor_id,
+            'project_id', NEW.project_id,
+            'contract_id', NEW.contract_id,
+            'issue_date', NEW.issue_date,
+            'expected_on', NEW.expected_on,
+            'status', NEW.status,
+            'committed_at', NEW.committed_at,
+            'sent_method', NEW.sent_method,
+            'sent_by', NEW.sent_by,
+            'sent_at', NEW.sent_at,
+            'retainage_pct', NEW.retainage_pct,
+            'revision_no', NEW.revision_no,
+            'approval_request_id', NEW.approval_request_id,
+            'terms', NEW.terms,
+            'closed_at', NEW.closed_at,
+            'close_reason_code', NEW.close_reason_code,
+            'close_reason_text', NEW.close_reason_text,
+            'origin', NEW.origin,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_purchase_order_update
+AFTER UPDATE ON purchase_order
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'purchase_order', NEW.po_id,
+        'Update',
+        json_object(
+            'po_id', OLD.po_id,
+            'po_number', OLD.po_number,
+            'po_type', OLD.po_type,
+            'vendor_id', OLD.vendor_id,
+            'project_id', OLD.project_id,
+            'contract_id', OLD.contract_id,
+            'issue_date', OLD.issue_date,
+            'expected_on', OLD.expected_on,
+            'status', OLD.status,
+            'committed_at', OLD.committed_at,
+            'sent_method', OLD.sent_method,
+            'sent_by', OLD.sent_by,
+            'sent_at', OLD.sent_at,
+            'retainage_pct', OLD.retainage_pct,
+            'revision_no', OLD.revision_no,
+            'approval_request_id', OLD.approval_request_id,
+            'terms', OLD.terms,
+            'closed_at', OLD.closed_at,
+            'close_reason_code', OLD.close_reason_code,
+            'close_reason_text', OLD.close_reason_text,
+            'origin', OLD.origin,
+            'row_version', OLD.row_version),
+        json_object(
+            'po_id', NEW.po_id,
+            'po_number', NEW.po_number,
+            'po_type', NEW.po_type,
+            'vendor_id', NEW.vendor_id,
+            'project_id', NEW.project_id,
+            'contract_id', NEW.contract_id,
+            'issue_date', NEW.issue_date,
+            'expected_on', NEW.expected_on,
+            'status', NEW.status,
+            'committed_at', NEW.committed_at,
+            'sent_method', NEW.sent_method,
+            'sent_by', NEW.sent_by,
+            'sent_at', NEW.sent_at,
+            'retainage_pct', NEW.retainage_pct,
+            'revision_no', NEW.revision_no,
+            'approval_request_id', NEW.approval_request_id,
+            'terms', NEW.terms,
+            'closed_at', NEW.closed_at,
+            'close_reason_code', NEW.close_reason_code,
+            'close_reason_text', NEW.close_reason_text,
+            'origin', NEW.origin,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_purchase_order_delete
+AFTER DELETE ON purchase_order
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'purchase_order', OLD.po_id,
+        'Delete',
+        json_object(
+            'po_id', OLD.po_id,
+            'po_number', OLD.po_number,
+            'po_type', OLD.po_type,
+            'vendor_id', OLD.vendor_id,
+            'project_id', OLD.project_id,
+            'contract_id', OLD.contract_id,
+            'issue_date', OLD.issue_date,
+            'expected_on', OLD.expected_on,
+            'status', OLD.status,
+            'committed_at', OLD.committed_at,
+            'sent_method', OLD.sent_method,
+            'sent_by', OLD.sent_by,
+            'sent_at', OLD.sent_at,
+            'retainage_pct', OLD.retainage_pct,
+            'revision_no', OLD.revision_no,
+            'approval_request_id', OLD.approval_request_id,
+            'terms', OLD.terms,
+            'closed_at', OLD.closed_at,
+            'close_reason_code', OLD.close_reason_code,
+            'close_reason_text', OLD.close_reason_text,
+            'origin', OLD.origin,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_purchase_order_line_insert
+AFTER INSERT ON purchase_order_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'purchase_order_line', NEW.po_line_id,
+        'Insert',
+        NULL,
+        json_object(
+            'po_line_id', NEW.po_line_id,
+            'po_id', NEW.po_id,
+            'line_no', NEW.line_no,
+            'line_type', NEW.line_type,
+            'material_id', NEW.material_id,
+            'description', NEW.description,
+            'quantity', NEW.quantity,
+            'unit_id', NEW.unit_id,
+            'unit_cost_hundredth_cents', NEW.unit_cost_hundredth_cents,
+            'amount_cents', NEW.amount_cents,
+            'project_id', NEW.project_id,
+            'cost_code_id', NEW.cost_code_id,
+            'account_id', NEW.account_id,
+            'expected_on', NEW.expected_on,
+            'match_type', NEW.match_type,
+            'tax_rate_id', NEW.tax_rate_id,
+            'scheduled_value_cents', NEW.scheduled_value_cents,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_purchase_order_line_update
+AFTER UPDATE ON purchase_order_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'purchase_order_line', NEW.po_line_id,
+        'Update',
+        json_object(
+            'po_line_id', OLD.po_line_id,
+            'po_id', OLD.po_id,
+            'line_no', OLD.line_no,
+            'line_type', OLD.line_type,
+            'material_id', OLD.material_id,
+            'description', OLD.description,
+            'quantity', OLD.quantity,
+            'unit_id', OLD.unit_id,
+            'unit_cost_hundredth_cents', OLD.unit_cost_hundredth_cents,
+            'amount_cents', OLD.amount_cents,
+            'project_id', OLD.project_id,
+            'cost_code_id', OLD.cost_code_id,
+            'account_id', OLD.account_id,
+            'expected_on', OLD.expected_on,
+            'match_type', OLD.match_type,
+            'tax_rate_id', OLD.tax_rate_id,
+            'scheduled_value_cents', OLD.scheduled_value_cents,
+            'row_version', OLD.row_version),
+        json_object(
+            'po_line_id', NEW.po_line_id,
+            'po_id', NEW.po_id,
+            'line_no', NEW.line_no,
+            'line_type', NEW.line_type,
+            'material_id', NEW.material_id,
+            'description', NEW.description,
+            'quantity', NEW.quantity,
+            'unit_id', NEW.unit_id,
+            'unit_cost_hundredth_cents', NEW.unit_cost_hundredth_cents,
+            'amount_cents', NEW.amount_cents,
+            'project_id', NEW.project_id,
+            'cost_code_id', NEW.cost_code_id,
+            'account_id', NEW.account_id,
+            'expected_on', NEW.expected_on,
+            'match_type', NEW.match_type,
+            'tax_rate_id', NEW.tax_rate_id,
+            'scheduled_value_cents', NEW.scheduled_value_cents,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_purchase_order_line_delete
+AFTER DELETE ON purchase_order_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'purchase_order_line', OLD.po_line_id,
+        'Delete',
+        json_object(
+            'po_line_id', OLD.po_line_id,
+            'po_id', OLD.po_id,
+            'line_no', OLD.line_no,
+            'line_type', OLD.line_type,
+            'material_id', OLD.material_id,
+            'description', OLD.description,
+            'quantity', OLD.quantity,
+            'unit_id', OLD.unit_id,
+            'unit_cost_hundredth_cents', OLD.unit_cost_hundredth_cents,
+            'amount_cents', OLD.amount_cents,
+            'project_id', OLD.project_id,
+            'cost_code_id', OLD.cost_code_id,
+            'account_id', OLD.account_id,
+            'expected_on', OLD.expected_on,
+            'match_type', OLD.match_type,
+            'tax_rate_id', OLD.tax_rate_id,
+            'scheduled_value_cents', OLD.scheduled_value_cents,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_goods_receipt_insert
+AFTER INSERT ON goods_receipt
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'goods_receipt', NEW.receipt_id,
+        'Insert',
+        NULL,
+        json_object(
+            'receipt_id', NEW.receipt_id,
+            'receipt_no', NEW.receipt_no,
+            'po_id', NEW.po_id,
+            'kind', NEW.kind,
+            'project_id', NEW.project_id,
+            'received_on', NEW.received_on,
+            'received_by', NEW.received_by,
+            'status', NEW.status,
+            'entry_id', NEW.entry_id,
+            'operation_id', NEW.operation_id,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_goods_receipt_update
+AFTER UPDATE ON goods_receipt
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'goods_receipt', NEW.receipt_id,
+        'Update',
+        json_object(
+            'receipt_id', OLD.receipt_id,
+            'receipt_no', OLD.receipt_no,
+            'po_id', OLD.po_id,
+            'kind', OLD.kind,
+            'project_id', OLD.project_id,
+            'received_on', OLD.received_on,
+            'received_by', OLD.received_by,
+            'status', OLD.status,
+            'entry_id', OLD.entry_id,
+            'operation_id', OLD.operation_id,
+            'row_version', OLD.row_version),
+        json_object(
+            'receipt_id', NEW.receipt_id,
+            'receipt_no', NEW.receipt_no,
+            'po_id', NEW.po_id,
+            'kind', NEW.kind,
+            'project_id', NEW.project_id,
+            'received_on', NEW.received_on,
+            'received_by', NEW.received_by,
+            'status', NEW.status,
+            'entry_id', NEW.entry_id,
+            'operation_id', NEW.operation_id,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_goods_receipt_delete
+AFTER DELETE ON goods_receipt
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'goods_receipt', OLD.receipt_id,
+        'Delete',
+        json_object(
+            'receipt_id', OLD.receipt_id,
+            'receipt_no', OLD.receipt_no,
+            'po_id', OLD.po_id,
+            'kind', OLD.kind,
+            'project_id', OLD.project_id,
+            'received_on', OLD.received_on,
+            'received_by', OLD.received_by,
+            'status', OLD.status,
+            'entry_id', OLD.entry_id,
+            'operation_id', OLD.operation_id,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_goods_receipt_line_insert
+AFTER INSERT ON goods_receipt_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'goods_receipt_line', NEW.receipt_line_id,
+        'Insert',
+        NULL,
+        json_object(
+            'receipt_line_id', NEW.receipt_line_id,
+            'receipt_id', NEW.receipt_id,
+            'po_line_id', NEW.po_line_id,
+            'quantity', NEW.quantity,
+            'unit_cost_hundredth_cents', NEW.unit_cost_hundredth_cents,
+            'amount_cents', NEW.amount_cents),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_goods_receipt_line_update
+AFTER UPDATE ON goods_receipt_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'goods_receipt_line', NEW.receipt_line_id,
+        'Update',
+        json_object(
+            'receipt_line_id', OLD.receipt_line_id,
+            'receipt_id', OLD.receipt_id,
+            'po_line_id', OLD.po_line_id,
+            'quantity', OLD.quantity,
+            'unit_cost_hundredth_cents', OLD.unit_cost_hundredth_cents,
+            'amount_cents', OLD.amount_cents),
+        json_object(
+            'receipt_line_id', NEW.receipt_line_id,
+            'receipt_id', NEW.receipt_id,
+            'po_line_id', NEW.po_line_id,
+            'quantity', NEW.quantity,
+            'unit_cost_hundredth_cents', NEW.unit_cost_hundredth_cents,
+            'amount_cents', NEW.amount_cents),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_goods_receipt_line_delete
+AFTER DELETE ON goods_receipt_line
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'goods_receipt_line', OLD.receipt_line_id,
+        'Delete',
+        json_object(
+            'receipt_line_id', OLD.receipt_line_id,
+            'receipt_id', OLD.receipt_id,
+            'po_line_id', OLD.po_line_id,
+            'quantity', OLD.quantity,
+            'unit_cost_hundredth_cents', OLD.unit_cost_hundredth_cents,
+            'amount_cents', OLD.amount_cents),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;

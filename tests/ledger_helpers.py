@@ -259,8 +259,8 @@ def make_invoice(conn, *, itype="Invoice", ledger_side=None, contact_id=None, li
     ).fetchone()[0]
     for quantity, price in lines:
         conn.execute(
-            "INSERT INTO invoice_line (invoice_id, quantity, unit_price_cents) VALUES (?, ?, ?)",
-            (invoice_id, quantity, price),
+            "INSERT INTO invoice_line (invoice_id, quantity, unit_price_hundredth_cents) VALUES (?, ?, ?)",
+            (invoice_id, quantity, price * 100),  # `price` is in cents; the column holds hundredths of a cent
         )
     path = {"Draft": [], "Sent": ["Sent"], "Paid": ["Sent", "Paid"], "Void": ["Sent", "Void"],
             "Covered by advance": ["Covered by advance"]}[status]
