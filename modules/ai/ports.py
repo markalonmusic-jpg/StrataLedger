@@ -36,6 +36,7 @@ class AiSettings:
 class Price:
     input_cents_per_million: int
     output_cents_per_million: int
+    web_search_cents_per_thousand: Optional[int] = None   # Claude's web search fee; None: no price, so no search
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class UsageRow:
     cost_millicents: int
     outcome: str
     month: str                # the company's local month, "YYYY-MM" (A4); the caps sum by it
+    web_searches: int = 0     # web searches the call made (build prompt 8, Part D); each has its own fee
 
 
 @dataclass(frozen=True)
@@ -63,10 +65,16 @@ class AiPorts:
     key: object               # .has_key() -> bool (an AiKeyStore for the company)
 
 
-def cost_millicents(price, input_tokens, output_tokens):
-    """Estimated cost, rounded up to the next millicent (an estimate errs high, so the cap errs safe)."""
+def cost_millicents(price, input_tokens, output_tokens, web_searches=0):
+    """Estimated cost, rounded up to the next millicent (an estimate errs high, so the cap errs safe). A web search
+    adds its fee: cents per thousand searches is millicents per search."""
     total = input_tokens * price.input_cents_per_million + output_tokens * price.output_cents_per_million
-    return -(-total * MILLICENTS_PER_CENT // 1_000_000)
+    tokens = -(-total * MILLICENTS_PER_CENT // 1_000_000)
+    if web_searches:
+        if price.web_search_cents_per_thousand is None:
+            raise ValueError("No web search price is set")
+        return tokens + web_searches * price.web_search_cents_per_thousand
+    return tokens
 
 
 # --- In-memory fakes ---------------------------------------------------------------------------------------------

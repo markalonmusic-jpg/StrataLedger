@@ -3,7 +3,8 @@
 Same contract as GeminiReader: one Messages API call per document, the file inline (a PDF as a `document` block, an
 image as an `image` block, base64), the reader's fixed instruction text as the system prompt, only the type hint and
 the file in the user's turn, the reply by JSON schema (`output_config.format`). No tools, no web search or fetch, no
-Files API storage, no prompt caching. 60-second limit. Files over 25 MB are refused before any call (the Messages API
+Files API storage, no prompt caching. The one exception is `search_merchant` (build prompt 8, Part D): a cleaned
+merchant name only, with the web search tool, one search at most, when the merchant was not known. 60-second limit. Files over 25 MB are refused before any call (the Messages API
 takes 128 MB; a 25 MB file is about 33.4 MB once base64-encoded). The model id is passed in, never written here.
 
 Anthropic's pages read 2026-12-01 (Strata_Teams/ai_design/ai_build_plan_step2.md section 7):
@@ -38,12 +39,14 @@ sentence. Failures are ProviderError with a fixed sentence: no URL, header, key,
 import base64
 import json
 
-from modules.ai.banklines import LOOKUP_MAX_TOKENS, category_from_reply, lookup_schema, merchant_name
+from modules.ai.banklines import (CATEGORIES, LOOKUP_MAX_TOKENS, category_from_reply, category_or_unknown,
+                                  lookup_schema, merchant_name)
 from modules.ai.fields import DOCUMENT_TYPES, OTHER, YES_NO, Field, GroupField, ListField
 from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_SECONDS, TOO_LONG, WRAPPER_KEY,
                               WRONG_KIND, count, grammar_too_large, load_json, model_id, require_file, require_https,
                               safe_token, status_error, https_transport, wrap)
 from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
+                                     LOOKUP_SEARCH_TEXT,
                                      PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT, STATEMENT_TEXT_NOTE,
                                      TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import _once as _once_or_refuse, accepted_form, form_reply_schema, to_contract
@@ -53,6 +56,9 @@ from modules.ai.statement_fields import LINES_CODE, STATEMENT
 BASE_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_VERSION = "2026-10-21"
 MAX_TOKENS = 16000                # planning figure: thinking tokens count toward it on models that think
+# The merchant search (build prompt 8, Part D): the basic web search tool (no dynamic filtering), one search at most.
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 1}
+SEARCH_MAX_TOKENS = 1024
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 _DROPPED_KEYWORDS = ("enum", "maxItems", "minimum", "maximum")
 _VALUE_KEYS = {"value", "as_printed", "page", "found", "alternatives"}
@@ -292,6 +298,33 @@ class ClaudeReader(ReaderProvider):
             raise status_error(status)
         reply = self._parse_reply(raw)
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
+
+    def build_search_request(self, name):
+        """(url, body) for the one search call (build prompt 8, Part D): the same fixed instruction, the category list
+        and the cleaned name, nothing else; the web search tool with max_uses 1. No reply schema: search results come
+        with citations, which a JSON-schema reply refuses, so the reply is one word from the list."""
+        text = LOOKUP_SEARCH_TEXT.format(categories=", ".join(CATEGORIES))
+        body = {"model": self._model, "max_tokens": SEARCH_MAX_TOKENS,
+                "system": [{"type": "text", "text": LOOKUP_INSTRUCTIONS}, {"type": "text", "text": text}],
+                "messages": [{"role": "user", "content": [{"type": "text", "text": merchant_name(name)}]}],
+                "tools": [dict(WEB_SEARCH_TOOL)]}
+        return f"{self._base_url}/messages", body
+
+    def search_merchant(self, name):
+        """(category, tokens in, tokens out, searches made). Only the reply's last text, as one listed word, counts;
+        anything else is `unknown`. A reply that did not finish (pause_turn, a cut) is a ProviderError."""
+        status, raw = self._post(*self.build_search_request(name))
+        if status != 200:
+            raise status_error(status)
+        data = load_json(raw)
+        if not isinstance(data, dict) or data.get("stop_reason") != "end_turn":
+            raise ProviderError(NO_REPLY)
+        blocks = [b for b in data.get("content") or [] if isinstance(b, dict) and b.get("type") == "text"
+                  and isinstance(b.get("text"), str)]
+        word = blocks[-1]["text"].strip().strip(".").lower() if blocks else None
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        server = usage.get("server_tool_use") if isinstance(usage.get("server_tool_use"), dict) else {}
+        return (category_or_unknown(word), *_tokens(data), count(server.get("web_search_requests")))
 
     def _send(self, url, body, doc_type, form=None):
         key = ("claude", self._model, doc_type)        # doc_type is None for a read with no hint

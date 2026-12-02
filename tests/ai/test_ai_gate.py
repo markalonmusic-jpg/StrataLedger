@@ -171,7 +171,7 @@ def test_a_read_writes_exactly_this_usage_row(setup):
     assert row.cost_millicents == 219              # (1834*30 + 652*250) / 1e6 cents = 0.21802 cents, rounded up
     assert set(UsageRow.__dataclass_fields__) == {"used_at", "company_id", "user_id", "provider", "model",
                                                   "form_code", "input_tokens", "output_tokens", "cost_millicents",
-                                                  "outcome", "month"}
+                                                  "outcome", "month", "web_searches"}
 
 
 def test_two_attempts_are_two_rows_each_with_what_it_used(setup):

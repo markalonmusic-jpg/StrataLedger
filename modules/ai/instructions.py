@@ -69,6 +69,13 @@ LOOKUP_INSTRUCTIONS = (
     "one category fits equally, reply unknown."
 )
 
+# The search call (build prompt 8, Part D): Claude only, when it did not know the business. Web search results come
+# with citations, which a JSON-schema reply refuses, so the list is in this text and the reply is one word.
+LOOKUP_SEARCH_TEXT = (
+    "You may search the web once for the business name. Reply with only one word from this list, exactly as "
+    "written, and nothing else: {categories}."
+)
+
 
 # The schema probe (build prompt 7, item 6): a tiny made-up text, no document, to see whether a provider accepts a
 # candidate reply schema. Nothing from a company is ever in it.
