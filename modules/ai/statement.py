@@ -5,7 +5,8 @@ cut off at the length limit is asked again on half the range, down to one page, 
 pages that follow. A part whose reply is refused gets one retry. Every call, retries included, counts toward the limit.
 All parts are joined before the tie-out; on any failure, nothing is returned but a fixed sentence.
 
-The whole file goes with each call (a PDF cannot be split without a library). `before_call(pages_of_file)` may return a
+A part whose pages all have usable text goes as that text, pulled out on this computer with pdfplumber (build prompt
+8, Part B); a part with a page without text (scanned) goes as the whole file, as before. `before_call(pages_of_file)` may return a
 refusal sentence, which stops the read with no call made; `after_call(tokens_in, tokens_out, outcome)` runs after every
 call. statement_file.py puts the gate and the usage rows there.
 """
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from modules.ai import validator as V
 from modules.ai.https import MAX_FILE_BYTES, TOO_BIG
 from modules.ai.pages import known_page_count, visible_page_count
+from modules.ai.pdf_text import page_texts, part_text
 from modules.ai.provider import CutOffError, ProviderError
 from modules.ai.statement_checks import statement_reasons, ties_out
 from modules.ai.statement_fields import STATEMENT_KINDS, header_schema, lines_schema
@@ -93,6 +95,7 @@ class _Reading:
         self.calls = 0
         self.pages = visible_page_count(file_bytes)
         self.known_pages = known_page_count(file_bytes, mime_type)
+        self.texts = page_texts(file_bytes)
 
     def part(self, schema, pages, validate):
         result = None
@@ -106,7 +109,7 @@ class _Reading:
             try:
                 note = result.retry_note if isinstance(result, V.ReadFailure) and result.retry_note else None
                 reply = self.provider.read_statement_part(schema, self.file_bytes, self.mime_type, pages,
-                                                          retry_note=note)
+                                                          retry_note=note, page_text=part_text(self.texts, pages))
             except CutOffError as error:
                 self.after_call(error.input_tokens, error.output_tokens, CUT_OFF)
                 raise

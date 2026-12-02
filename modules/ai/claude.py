@@ -44,7 +44,8 @@ from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_S
                               WRONG_KIND, count, grammar_too_large, load_json, model_id, require_file, require_https,
                               safe_token, status_error, https_transport, wrap)
 from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
-                                     PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT, TYPE_HINT_TEXT, statement_text)
+                                     PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT, STATEMENT_TEXT_NOTE,
+                                     TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import _once as _once_or_refuse, accepted_form, form_reply_schema, to_contract
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.statement_fields import LINES_CODE, STATEMENT
@@ -235,16 +236,11 @@ class ClaudeReader(ReaderProvider):
         text = None if type_hint is None else TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())
         return self._request(schema, file_bytes, mime_type, text)
 
-    def _request(self, schema, file_bytes, mime_type, text):
-        file_bytes = require_file(file_bytes)
-        data = base64.b64encode(file_bytes).decode("ascii")
-        if mime_type == "application/pdf":
-            block = {"type": "document", "source": {"type": "base64", "media_type": mime_type, "data": data}}
-        elif mime_type in IMAGE_TYPES:
-            block = {"type": "image", "source": {"type": "base64", "media_type": mime_type, "data": data}}
+    def _request(self, schema, file_bytes, mime_type, text, page_text=None):
+        if page_text is not None:                      # a statement part's text, pulled out on this computer
+            content = [{"type": "text", "text": STATEMENT_TEXT_NOTE}, {"type": "text", "text": page_text}]
         else:
-            raise ProviderError(WRONG_KIND)
-        content = [block]
+            content = [_file_block(require_file(file_bytes), mime_type)]
         if text is not None:
             content.append({"type": "text", "text": text})
         body = {"model": self._model, "max_tokens": self._max_tokens,
@@ -262,8 +258,9 @@ class ClaudeReader(ReaderProvider):
         _add_note(body, retry_note)
         return self._send(url, body, type_hint, form)
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
-        url, body = self._request(schema, file_bytes, mime_type, statement_text(pages))
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None, page_text=None):
+        """With `page_text`, the part's text goes in place of the file (build prompt 8, Part B)."""
+        url, body = self._request(schema, file_bytes, mime_type, statement_text(pages), page_text)
         _add_note(body, retry_note)
         return self._send(url, body, STATEMENT.code if pages is None else LINES_CODE)
 
@@ -368,6 +365,15 @@ class ClaudeReader(ReaderProvider):
         except ProviderError as error:
             return ("Invalid key" if str(error) in (KEY_REFUSED, NO_KEY) else "Offline"), False
         return "Connected", self._model in models
+
+
+def _file_block(file_bytes, mime_type):
+    data = base64.b64encode(file_bytes).decode("ascii")
+    if mime_type == "application/pdf":
+        return {"type": "document", "source": {"type": "base64", "media_type": mime_type, "data": data}}
+    if mime_type in IMAGE_TYPES:
+        return {"type": "image", "source": {"type": "base64", "media_type": mime_type, "data": data}}
+    raise ProviderError(WRONG_KIND)
 
 
 def _add_note(body, retry_note):

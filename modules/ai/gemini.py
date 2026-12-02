@@ -39,7 +39,7 @@ from modules.ai.https import (BUSY, KEY_REFUSED, MAX_FILE_BYTES, NO_KEY, NO_REPL
                               load_json, model_id, require_file, require_https, safe_token, status_error, unwrap,
                               wrap)
 from modules.ai.instructions import (LOOKUP_INSTRUCTIONS, PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT,
-                                     READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text)
+                                     READER_INSTRUCTIONS, STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 
@@ -97,10 +97,14 @@ class GeminiReader(ReaderProvider):
         text = None if type_hint is None else TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())
         return self._request(schema, file_bytes, mime_type, text)
 
-    def _request(self, schema, file_bytes, mime_type, text):
-        file_bytes = require_file(file_bytes)
+    def _request(self, schema, file_bytes, mime_type, text, page_text=None):
         parts = [] if text is None else [{"text": text}]
-        parts.append({"inlineData": {"mimeType": mime_type, "data": base64.b64encode(file_bytes).decode("ascii")}})
+        if page_text is not None:                      # a statement part's text, pulled out on this computer
+            parts += [{"text": STATEMENT_TEXT_NOTE}, {"text": page_text}]
+        else:
+            file_bytes = require_file(file_bytes)
+            parts.append({"inlineData": {"mimeType": mime_type,
+                                         "data": base64.b64encode(file_bytes).decode("ascii")}})
         config = self._schema_config(wrap(schema))
         config["maxOutputTokens"] = self._max_output_tokens
         if self._thinking_level is not None:
@@ -122,8 +126,9 @@ class GeminiReader(ReaderProvider):
         _add_note(body, retry_note)
         return self._send(url, body, form)
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
-        url, body = self._request(schema, file_bytes, mime_type, statement_text(pages))
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None, page_text=None):
+        """With `page_text`, the part's text goes in place of the file (build prompt 8, Part B)."""
+        url, body = self._request(schema, file_bytes, mime_type, statement_text(pages), page_text)
         _add_note(body, retry_note)
         return self._send(url, body)
     def build_lookup_request(self, name):

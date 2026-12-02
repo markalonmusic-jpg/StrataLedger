@@ -41,8 +41,9 @@ class ReaderProvider(ABC):
         """Send one document with the reply schema; return a ProviderReply. Raise ProviderError on failure.
         `retry_note` is one fixed sentence from validator.RETRY_NOTES on the retry, else None."""
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
-        """One part of a statement: the header when `pages` is None, else the lines on pages (first, last). Raise
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None, page_text=None):
+        """One part of a statement: the header when `pages` is None, else the lines on pages (first, last). With
+        `page_text` (the part's text, pulled out on this computer) that text is sent in place of the file. Raise
         CutOffError when the reply hit the output limit, ProviderError on any other failure."""
         raise NotImplementedError
 
@@ -56,6 +57,7 @@ class FakeCall:
     type_hint: object
     pages: object = None       # a statement part's page range
     retry_note: object = None  # the fixed sentence a retry adds
+    text_size: object = None   # a statement part sent as text: the text's length, never the text
 
 
 class FakeProvider(ReaderProvider):
@@ -72,8 +74,9 @@ class FakeProvider(ReaderProvider):
     def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
         return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, type_hint, None, retry_note))
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
-        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, None, pages, retry_note))
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None, page_text=None):
+        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, None, pages, retry_note,
+                                   None if page_text is None else len(page_text)))
 
     def _next(self, call):
         self.calls.append(call)

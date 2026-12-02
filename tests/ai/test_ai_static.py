@@ -7,7 +7,8 @@ that needs one has to change this list on purpose and be reviewed.
 Named exceptions: `https.py` is the ONLY module that may import network code (urllib, ssl; build prompt 4, one
 shared helper); the two adapters, `gemini.py` and `claude.py`, reach the network only through it and may import base64
 for the inline file; and `gate.py` is the only one that may import the real `authorize` (modules.services.authz) and
-its error type.
+its error type. `pdf_text.py` is the only one that may import pdfplumber (and io for its file object), to pull a
+statement's text out on this computer (build prompt 8, Part B; owner 12/01).
 """
 import ast
 from pathlib import Path
@@ -27,7 +28,7 @@ FORBIDDEN = {
 }
 NETWORK_MODULE = "https.py"
 EXTRA_IMPORTS = {"https.py": {"ssl", "urllib.error", "urllib.request"}, "gemini.py": {"base64"},
-                 "claude.py": {"base64"}}
+                 "claude.py": {"base64"}, "pdf_text.py": {"io", "pdfplumber"}}
 ADAPTERS = {"gemini.py": "generativelanguage.googleapis.com", "claude.py": "api.anthropic.com"}
 GATE_MODULE = "gate.py"
 GATE_IMPORTS = {"modules.services.authz", "modules.services.errors"}
