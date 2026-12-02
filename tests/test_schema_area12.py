@@ -786,9 +786,70 @@ def pdf(bank_id, begin=1000000, lines=-25075, end=974925, **values):
 
 def test_a_pdf_statement_line_has_its_own_source(conn):
     bank_id, _ = bank(conn)
-    assert not rejects(conn, *line(bank_id, source="PDF"))
+    pdf_batch = conn.execute(*pdf(bank_id)).lastrowid
+    assert not rejects(conn, *line(bank_id, source="PDF", import_batch_id=pdf_batch))
     for value in ("Pdf", "PDF, read by the assistant", "Agent"):
-        assert rejects(conn, *line(bank_id, source=value)), value
+        assert rejects(conn, *line(bank_id, source=value, import_batch_id=pdf_batch)), value
+
+
+# --- a statement line's source matches its batch's format (owner 2026-12-01 21:40) -------------------------------
+
+def batches(conn, bank_id):
+    """A PDF batch and a CSV batch for the same account."""
+    return conn.execute(*pdf(bank_id)).lastrowid, conn.execute(*batch(bank_id)).lastrowid
+
+
+def test_a_pdf_line_goes_only_in_a_pdf_batch(conn):
+    bank_id, _ = bank(conn)
+    pdf_batch, csv_batch = batches(conn, bank_id)
+    assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=pdf_batch)) is None
+    assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=csv_batch, fingerprint="fp-2")) == "A PDF statement line goes only in a PDF statement import, and a PDF import holds only PDF lines"
+    assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=None, fingerprint="fp-3")) == "A PDF statement line goes only in a PDF statement import, and a PDF import holds only PDF lines"
+
+
+@pytest.mark.parametrize("source", ["File", "Feed", "Manual"])
+def test_a_pdf_batch_holds_only_pdf_lines(conn, source):
+    bank_id, _ = bank(conn)
+    pdf_batch, csv_batch = batches(conn, bank_id)
+    assert refusal(conn, *line(bank_id, source=source, import_batch_id=csv_batch)) is None
+    assert refusal(conn, *line(bank_id, source=source, import_batch_id=None, fingerprint="fp-2")) is None
+    assert refusal(conn, *line(bank_id, source=source, import_batch_id=pdf_batch, fingerprint="fp-3")) == "A PDF statement line goes only in a PDF statement import, and a PDF import holds only PDF lines"
+
+
+def test_a_line_cannot_be_moved_or_relabelled_across_the_pdf_boundary(conn):
+    bank_id, _ = bank(conn)
+    pdf_batch, csv_batch = batches(conn, bank_id)
+    other_pdf = conn.execute(*pdf(bank_id, file_sha256="e" * 64)).lastrowid
+    pdf_line = conn.execute(*line(bank_id, source="PDF", import_batch_id=pdf_batch)).lastrowid
+    csv_line = conn.execute(*line(bank_id, source="File", import_batch_id=csv_batch, fingerprint="fp-2")).lastrowid
+    for sql, params in (("UPDATE bank_statement_line SET import_batch_id = ? WHERE statement_line_id = ?", (csv_batch, pdf_line)),
+                        ("UPDATE bank_statement_line SET import_batch_id = NULL WHERE statement_line_id = ?", (pdf_line,)),
+                        ("UPDATE bank_statement_line SET source = 'File' WHERE statement_line_id = ?", (pdf_line,)),
+                        ("UPDATE bank_statement_line SET import_batch_id = ? WHERE statement_line_id = ?", (pdf_batch, csv_line)),
+                        ("UPDATE bank_statement_line SET source = 'PDF' WHERE statement_line_id = ?", (csv_line,))):
+        assert refusal(conn, sql, params) == "A PDF statement line goes only in a PDF statement import, and a PDF import holds only PDF lines", sql
+    assert refusal(conn, "UPDATE bank_statement_line SET import_batch_id = ? WHERE statement_line_id = ?",
+                   (other_pdf, pdf_line)) is None  # PDF to PDF
+    assert refusal(conn, "UPDATE bank_statement_line SET source = 'Manual', description = 'x' WHERE statement_line_id = ?",
+                   (csv_line,)) is None
+    assert refusal(conn, "UPDATE bank_statement_line SET source = 'PDF', import_batch_id = ? WHERE statement_line_id = ?",
+                   (pdf_batch, csv_line)) is None  # both at once keeps the pair
+
+
+def test_a_batch_with_lines_keeps_its_side_of_the_pdf_boundary(conn):
+    bank_id, _ = bank(conn)
+    pdf_batch, csv_batch = batches(conn, bank_id)
+    conn.execute(*line(bank_id, source="PDF", import_batch_id=pdf_batch))
+    conn.execute(*line(bank_id, source="File", import_batch_id=csv_batch, fingerprint="fp-2"))
+    assert refusal(conn, "UPDATE import_batch SET file_format = 'CSV' WHERE batch_id = ?", (pdf_batch,)) == "A statement import with lines cannot change to or from PDF"
+    assert refusal(conn, "UPDATE import_batch SET file_format = 'PDF', statement_beginning_balance_cents = 0, "
+                         "statement_lines_total_cents = 0, statement_ending_balance_cents = 0 WHERE batch_id = ?",
+                   (csv_batch,)) == "A statement import with lines cannot change to or from PDF"
+    assert refusal(conn, "UPDATE import_batch SET file_format = 'OFX' WHERE batch_id = ?", (csv_batch,)) is None
+    empty = conn.execute(*batch(bank_id, file_sha256="f" * 64)).lastrowid
+    assert refusal(conn, "UPDATE import_batch SET file_format = 'PDF', statement_beginning_balance_cents = 0, "
+                         "statement_lines_total_cents = 0, statement_ending_balance_cents = 0 WHERE batch_id = ?",
+                   (empty,)) is None  # no lines yet
 
 
 def test_a_pdf_statement_that_ties_out_is_accepted(conn):
@@ -827,6 +888,104 @@ def test_statement_balances_are_integer_cents_on_any_format(conn, column):
     bank_id, _ = bank(conn)
     assert rejects(conn, *batch(bank_id, **{column: 10000.5}))  # a CSV batch, so only the column's own CHECK applies
     assert not rejects(conn, *batch(bank_id, **{column: 10000}))
+
+
+@pytest.mark.parametrize("batch_type", ["Bills", "Payroll run", "Card transactions", None])
+def test_only_a_bank_statement_batch_can_be_a_pdf(conn, batch_type):
+    bank_id, _ = bank(conn)
+    assert rejects(conn, *pdf(bank_id, batch_type=batch_type)), batch_type
+    assert not rejects(conn, *pdf(bank_id))  # the same batch as a Bank statement
+    assert not rejects(conn, *insert_sql("import_batch", batch_type=batch_type, file_format="CSV"))  # other formats as before
+
+
+# --- completion guard (owner 2026-12-01 21:45) -------------------------------------------------------------------
+
+def stated(conn, bank_id, *amounts, total=-25050, file_format="PDF"):
+    """A statement batch at Imported stating a lines total of `total`, holding lines of `amounts`."""
+    sha = format(conn.execute("SELECT COUNT(*) FROM import_batch").fetchone()[0] + 100, "064x")  # a new file each time
+    if file_format == "PDF":
+        batch_id = conn.execute(*pdf(bank_id, 1000000, total, 1000000 + total, status="Imported", file_sha256=sha)).lastrowid
+    else:
+        batch_id = conn.execute(*batch(bank_id, status="Imported", statement_lines_total_cents=total, file_sha256=sha)).lastrowid
+    for n, amount in enumerate(amounts):
+        conn.execute(*line(bank_id, source="PDF" if file_format == "PDF" else "File", import_batch_id=batch_id,
+                           amount_cents=amount, fingerprint=f"fp-{batch_id}-{n}"))
+    return batch_id
+
+
+def complete(conn, batch_id, status="Approved"):
+    return refusal(conn, "UPDATE import_batch SET status = ? WHERE batch_id = ?", (status, batch_id))
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_a_batch_whose_lines_do_not_add_up_cannot_be_completed(conn, status):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -1)  # a -$250.50 stated total with one -$0.01 line
+    assert complete(conn, batch_id, status) == "A statement import is complete only when its lines add up to its stated lines total"
+    assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == "Imported"
+    assert complete(conn, stated(conn, bank_id, total=-25050, file_format="CSV"), status) == "A statement import is complete only when its lines add up to its stated lines total"  # no lines at all
+    assert complete(conn, stated(conn, bank_id, 25050), status) == "A statement import is complete only when its lines add up to its stated lines total"  # money in where the statement says out
+
+
+def test_a_batch_whose_lines_add_up_completes(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25000, -50)
+    for status in ("In review", "Approved", "Posted"):
+        assert complete(conn, batch_id, status) is None, status
+    assert complete(conn, stated(conn, bank_id, total=0), "Approved") is None  # an empty statement ties out with no lines
+    assert complete(conn, stated(conn, bank_id, 2500, -2500, total=0), "Approved") is None  # in and out cancel
+    assert complete(conn, stated(conn, bank_id, -30000, file_format="CSV", total=-30000), "Approved") is None
+
+
+def test_a_batch_that_does_not_add_up_can_still_be_undone(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -1)
+    assert complete(conn, batch_id, "Voided") is None  # Undo import
+
+
+def test_a_batch_that_starts_past_imported_is_checked_too(conn):
+    bank_id, _ = bank(conn)
+    batch_id = conn.execute(*pdf(bank_id, 1000000, -25050, 974950)).lastrowid  # no status yet
+    conn.execute(*line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=-1))
+    assert complete(conn, batch_id, "In review") == "A statement import is complete only when its lines add up to its stated lines total"
+    conn.execute("UPDATE bank_statement_line SET amount_cents = -25050 WHERE import_batch_id = ?", (batch_id,))
+    assert complete(conn, batch_id, "In review") is None
+    conn.execute("UPDATE bank_statement_line SET amount_cents = -1 WHERE import_batch_id = ?", (batch_id,))
+    assert complete(conn, batch_id, "Approved") == "A statement import is complete only when its lines add up to its stated lines total"  # every move forward is checked, not only leaving Imported
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_a_batch_cannot_start_complete_unless_it_states_no_lines(conn, status):
+    bank_id, _ = bank(conn)
+    assert refusal(conn, *pdf(bank_id, status=status)) == "A statement import is complete only when its lines add up to its stated lines total"  # -$250.75 stated, and no lines exist yet
+    assert refusal(conn, *batch(bank_id, status=status, statement_lines_total_cents=-1)) == "A statement import is complete only when its lines add up to its stated lines total"
+    assert refusal(conn, *pdf(bank_id, 1000000, 0, 1000000, status=status)) is None  # an empty statement
+    assert refusal(conn, *batch(bank_id, status=status, file_sha256="b" * 64)) is None  # no stated total
+    assert refusal(conn, *insert_sql("import_batch", batch_type="Bills", status=status,
+                                     statement_lines_total_cents=-1)) is None  # not a bank statement
+
+
+def test_a_batch_cannot_drop_its_type_to_skip_the_guard(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -1, total=-25050, file_format="CSV")
+    assert refusal(conn, "UPDATE import_batch SET batch_type = 'Bills', status = 'Approved' WHERE batch_id = ?",
+                   (batch_id,)) == "A statement import is complete only when its lines add up to its stated lines total"
+
+
+def test_the_completion_guard_leaves_other_batches_alone(conn):
+    bank_id, _ = bank(conn)
+    bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Imported", total_cents=500)).lastrowid
+    assert complete(conn, bills, "Approved") is None
+    stray = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Imported",
+                                     statement_lines_total_cents=-25050)).lastrowid
+    assert complete(conn, stray, "Approved") is None  # only a bank statement batch is checked
+    no_total = conn.execute(*batch(bank_id, status="Imported")).lastrowid  # a CSV with no stated total
+    conn.execute(*line(bank_id, import_batch_id=no_total, amount_cents=-1))
+    assert complete(conn, no_total, "Approved") is None
+    other_lines = stated(conn, bank_id, -25050)
+    conn.execute(*line(bank_id, source="PDF", import_batch_id=stated(conn, bank_id, -25050), amount_cents=-1,
+                       fingerprint="fp-x"))  # a stray line in another batch is not counted here
+    assert complete(conn, other_lines, "Approved") is None
 
 
 def test_other_statement_formats_need_no_tie_out(conn):

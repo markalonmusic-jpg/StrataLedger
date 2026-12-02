@@ -820,5 +820,21 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   records the tie-out in `statement_beginning_balance_cents`, `statement_lines_total_cents` and
   `statement_ending_balance_cents`; a CHECK refuses a PDF batch unless all three are set and beginning plus lines equals
   ending to the penny. Example: $10,000.00 at the start, $250.75 out, $9,749.25 at the end is accepted; $9,749.24 is
-  refused. That the lines total matches the staged lines, and that a 'PDF' line belongs to a PDF batch (and a PDF batch has
-  only 'PDF' lines), are service rules: the import stages the batch and its lines in one transaction.
+  refused. That the lines total matches the staged lines is a service rule: the import stages the batch and its lines in one
+  transaction. **(Amended 21:40 below: the line and batch pairing is a database check.)**
+- **Amended 2026-12-01 (owner 21:40):** a statement line's source matches its batch's format. A 'PDF' line goes only in
+  a PDF batch, and a PDF batch holds only 'PDF' lines (a CSV or OFX line, or a Feed or Manual line, never goes in one);
+  `bank_statement_line_pdf_batch_insert` and `_update` refuse the rest, and `import_batch_pdf_format_kept` refuses
+  changing a batch with lines to or from PDF. Deleting a Rule draft stays allowed (no change).
+- **Amended 2026-12-01 (owner 21:45):**
+  - Only a 'Bank statement' batch can have `file_format = 'PDF'`; a Bills batch, or any other type, with PDF is refused.
+  - **Completion guard:** `import_batch_statement_lines_add_up` refuses moving a statement batch that states a lines total
+    to In review, Approved or Posted unless its lines really add up to that total. Example: a -$250.50 stated total with
+    one -$0.01 line cannot be completed; lines of -$250.00 and -$0.50 can. Undo import (Voided) is never refused. The
+    guard checks every move forward, not only leaving Imported, so a batch that starts at another status is checked too;
+    a statement batch inserted already forward may state only a zero lines total
+    (`import_batch_statement_lines_add_up_insert`), and changing `batch_type` in the same update does not skip it.
+    The check runs on the status move only: lines or the stated total changed after completion are not checked (an
+    owner question).
+  - **Service rule (bank service):** the import service computes the lines total from the lines it writes and refuses
+    a batch that does not tie out. Its test comes with the bank service.

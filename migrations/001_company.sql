@@ -1119,6 +1119,8 @@ CREATE TABLE "import_batch" (
         OR typeof(statement_lines_total_cents) = 'integer'),
     statement_ending_balance_cents INTEGER CHECK (statement_ending_balance_cents IS NULL
         OR typeof(statement_ending_balance_cents) = 'integer'),
+    -- Only a bank statement can be a PDF batch (owner 2026-12-01 21:45).
+    CHECK (file_format IS NOT 'PDF' OR batch_type IS 'Bank statement'),
     CHECK (file_format IS NOT 'PDF' OR (statement_beginning_balance_cents IS NOT NULL
         AND statement_lines_total_cents IS NOT NULL AND statement_ending_balance_cents IS NOT NULL
         AND statement_beginning_balance_cents + statement_lines_total_cents = statement_ending_balance_cents)),
@@ -4382,6 +4384,53 @@ CREATE TABLE bank_statement_line (
 );
 
 CREATE INDEX idx_bank_statement_line_fingerprint ON bank_statement_line (bank_account_id, fingerprint);
+
+-- Area 12 (owner 2026-12-01 21:40): a line's source matches its batch's format. A 'PDF' line goes only in a PDF batch,
+-- and a PDF batch holds only 'PDF' lines; a line with no batch is never 'PDF'.
+CREATE TRIGGER bank_statement_line_pdf_batch_insert
+BEFORE INSERT ON bank_statement_line
+WHEN (NEW.source = 'PDF') IS NOT (COALESCE((SELECT file_format FROM import_batch WHERE batch_id = NEW.import_batch_id), '') = 'PDF')
+BEGIN
+    SELECT RAISE(ABORT, 'A PDF statement line goes only in a PDF statement import, and a PDF import holds only PDF lines');
+END;
+
+CREATE TRIGGER bank_statement_line_pdf_batch_update
+BEFORE UPDATE OF source, import_batch_id ON bank_statement_line
+WHEN (NEW.source = 'PDF') IS NOT (COALESCE((SELECT file_format FROM import_batch WHERE batch_id = NEW.import_batch_id), '') = 'PDF')
+BEGIN
+    SELECT RAISE(ABORT, 'A PDF statement line goes only in a PDF statement import, and a PDF import holds only PDF lines');
+END;
+
+-- Area 12 (owner 2026-12-01 21:45): a statement batch that states a lines total moves forward (In review, Approved,
+-- Posted) only when its lines really add up to that total. Undo import (Voided) is never refused. The import service
+-- also computes the total from the lines it writes and refuses a batch that does not tie out.
+CREATE TRIGGER import_batch_statement_lines_add_up
+BEFORE UPDATE OF status ON import_batch
+WHEN NEW.status IN ('In review', 'Approved', 'Posted') AND NEW.status IS NOT OLD.status
+ AND (NEW.batch_type = 'Bank statement' OR OLD.batch_type = 'Bank statement')
+ AND NEW.statement_lines_total_cents IS NOT NULL
+ AND NEW.statement_lines_total_cents IS NOT (SELECT COALESCE(SUM(amount_cents), 0) FROM bank_statement_line
+                                             WHERE import_batch_id = NEW.batch_id)
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import is complete only when its lines add up to its stated lines total');
+END;
+
+-- A statement batch inserted already moved forward has no lines yet, so it may state only a zero lines total.
+CREATE TRIGGER import_batch_statement_lines_add_up_insert
+BEFORE INSERT ON import_batch
+WHEN NEW.status IN ('In review', 'Approved', 'Posted') AND NEW.batch_type = 'Bank statement'
+ AND NEW.statement_lines_total_cents IS NOT NULL AND NEW.statement_lines_total_cents <> 0
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import is complete only when its lines add up to its stated lines total');
+END;
+
+CREATE TRIGGER import_batch_pdf_format_kept
+BEFORE UPDATE OF file_format ON import_batch
+WHEN (OLD.file_format IS 'PDF') IS NOT (NEW.file_format IS 'PDF')
+ AND EXISTS (SELECT 1 FROM bank_statement_line WHERE import_batch_id = OLD.batch_id)
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import with lines cannot change to or from PDF');
+END;
 
 CREATE UNIQUE INDEX bank_statement_line_external_unique
     ON bank_statement_line (bank_account_id, external_id) WHERE external_id IS NOT NULL;
