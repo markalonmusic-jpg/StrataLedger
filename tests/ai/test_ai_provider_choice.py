@@ -23,7 +23,7 @@ API_CODES = tuple(p for p in PROVIDER_CODES if p not in LOCAL_PROVIDERS)   # the
 def test_no_provider_by_default():
     assert AiSettings().provider is None
     assert API_CODES == ("claude", "gemini", "openai") and set(PROVIDER_CODES) == set(PROVIDERS)
-    assert PROVIDER_CODES == API_CODES + ("claude_code_local",)                  # build prompt 11
+    assert PROVIDER_CODES == API_CODES + ("claude_code_local", "codex_local")    # build prompts 11 and 13
 
 
 @pytest.mark.parametrize("provider", [None, "", "Google Gemini", "mistral"])
@@ -121,4 +121,5 @@ def test_the_usage_row_and_the_cap_use_the_chosen_providers_price(setup, provide
 
 def test_display_names_for_all_three():
     assert DISPLAY_NAMES == {"claude": "Anthropic Claude", "gemini": "Google Gemini", "openai": "OpenAI",
-                             "claude_code_local": "Claude Code on this computer"}
+                             "claude_code_local": "Claude Code on this computer",
+                             "codex_local": "Codex on this computer"}

@@ -103,9 +103,9 @@ def test_this_computer_knows_no_other_local_agent():
 
 # --- The provider choice ----------------------------------------------------------------------------------------------
 
-def test_claude_code_on_this_computer_is_a_choice_and_codex_is_not():
-    assert LOCAL in PROVIDER_CODES and LOCAL_PROVIDERS == (LOCAL,)
-    assert "codex_local" not in PROVIDER_CODES and "codex_local" not in PROVIDERS
+def test_claude_code_on_this_computer_is_a_choice():
+    assert LOCAL in PROVIDER_CODES and LOCAL_PROVIDERS == (LOCAL, "codex_local")   # prompt 13 brought Codex back
+    assert set(PROVIDERS) == set(PROVIDER_CODES)
     assert AiSettings().provider is None                                    # still no default
     assert DISPLAY_NAMES[LOCAL] == "Claude Code on this computer"
     assert isinstance(reader_for(LOCAL, "claude-haiku-5-5", None), L.ClaudeCodeReader)

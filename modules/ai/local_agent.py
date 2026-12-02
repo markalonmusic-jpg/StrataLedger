@@ -2,7 +2,8 @@
 
     ClaudeCodeReader(model)   Claude Code in print mode, behind the ReaderProvider port
 
-Codex is NOT offered: see "Codex" below. The rule this keeps (prompt 11): the reader only reads, so the agent runs
+Codex is in codex_agent.py under its own rule (see "Codex" below). The rule this keeps (prompt 11): the reader only
+reads, so the agent runs
 with NO TOOLS AT ALL: no shell, no file reads or writes, no web, no MCP servers, no hooks, no settings files, no
 memory files. The document is not left for the agent to open: it goes in on stdin as a content block, the same
 `document` / `image` block the Claude API adapter sends, so no file tool is ever needed.
@@ -57,11 +58,12 @@ nothing on the command line turns them off, and on a home computer there are non
 
 Codex (codex-cli 0.173.0-alpha.4.1 found on this computer, inside the ChatGPT VS Code extension, not on the PATH;
 `codex exec --help` and `codex features list` read 2026-12-02; docs at https://learn.chatgpt.com/docs/non-interactive-mode,
-.../config-file/config-reference, .../sandboxing, read 2026-12-02): NOT OFFERED. There is no documented switch that
-turns every tool off: tools are separate feature flags, most on by default (shell_tool, unified_exec, view_image,
-apps, plugins, browser_use, computer_use, image_generation, multi_agent, ...), the docs name no way to turn off
-apply_patch or the plan tool, and the read-only sandbox still lets the shell read files. A deny-list that a new
-version can outgrow does not meet the rule, so `codex_local` is not a provider choice.
+.../config-file/config-reference, .../sandboxing, read 2026-12-02): it cannot meet this rule. There is no
+documented switch that turns every tool off: tools are separate feature flags, most on by default, unified_exec
+cannot be turned off, the docs name no way to turn off apply_patch or the plan tool, and the read-only sandbox still
+lets a command read files. Build prompt 13 (owner 12/02 12:55 PM, "Offer it anyway, with a warning") gave Codex its
+own rule: everything that can be turned off is, the rest is read-only, and the Admin ticks a warning first
+(codex_agent.py, providers.choice_warnings).
 """
 import json
 import re
@@ -101,9 +103,11 @@ _VERSION = re.compile(r"\b(\d+\.\d+\.\d+[0-9A-Za-z.\-]*)")
 @dataclass(frozen=True)
 class Detection:
     """What this computer has: one of ports.FOUND_SIGNED_IN, FOUND_NOT_SIGNED_IN, NOT_FOUND, and the version found.
-    Nothing else of the tool's answers is kept (the status command also names the account)."""
+    Nothing else of the tool's answers is kept (the status command also names the account). `still_on` (Codex only,
+    build prompt 13): the feature flags still on with every lock applied, for the warning's details."""
     status: str
     version: str = ""
+    still_on: tuple = ()
 
 
 def detect(*, runner=local_run.run, folder=local_run.empty_folder, environment=local_run.child_environment,
@@ -137,29 +141,36 @@ def detect(*, runner=local_run.run, folder=local_run.empty_folder, environment=l
 
 class ThisComputer:
     """The local_agents port (ports.AiPorts.local_agents): what THIS computer has. The provider choice is stored with
-    the company, but the answer comes from here, so a company file opened on a computer without Claude Code gets
-    "Not found" and the gate makes no call. A signed-in answer is kept for this run of the app; any other answer is
-    asked again next time, so signing in needs no restart. `refresh()` forgets it (the settings page, later)."""
+    the company, but the answer comes from here, so a company file opened on a computer without the tool gets
+    "Not found" and the gate makes no call. Each agent is asked separately (Claude Code, and Codex from build prompt
+    13). A signed-in answer is kept for this run of the app; any other answer is asked again next time, so signing in
+    needs no restart. `refresh()` forgets them (the settings page, later). `detector` alone is Claude Code's only."""
 
-    def __init__(self, detector=detect):
-        self._detector = detector
-        self._signed_in = None
+    def __init__(self, detector=None, *, detectors=None):
+        if detectors is None:
+            if detector is not None:
+                detectors = {"claude_code_local": detector}
+            else:
+                from modules.ai.codex_agent import detect as detect_codex
+                detectors = {"claude_code_local": detect, "codex_local": detect_codex}
+        self._detectors = dict(detectors)
+        self._signed_in = {}
 
     def status(self, provider):
         return self.detection(provider).status
 
     def detection(self, provider):
-        if provider != "claude_code_local":
+        if provider not in self._detectors:
             return Detection(NOT_FOUND)
-        if self._signed_in is not None:
-            return self._signed_in
-        found = self._detector()
+        if provider in self._signed_in:
+            return self._signed_in[provider]
+        found = self._detectors[provider]()
         if found.status == FOUND_SIGNED_IN:
-            self._signed_in = found
+            self._signed_in[provider] = found
         return found
 
     def refresh(self):
-        self._signed_in = None
+        self._signed_in.clear()
 
 
 class ClaudeCodeReader(ReaderProvider):

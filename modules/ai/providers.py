@@ -1,21 +1,59 @@
 """Choosing the reader for a provider (build prompt 4, section 2 item 4).
 
 `reader_for(provider, model, key_source, **options)` returns a GeminiReader, a ClaudeReader, an OpenAIReader (build
-prompt 10) or a ClaudeCodeReader (build prompt 11; it takes no key); an unknown name is a ValueError. Each provider has its own key entry per company: `key_ref(provider,
+prompt 10), a ClaudeCodeReader (build prompt 11) or a CodexReader (build prompt 13); the two on this computer take no
+key. An unknown name is a ValueError. Each provider has its own key entry per company: `key_ref(provider,
 company_ref)` names it, so one provider's key never replaces another's in the credential store.
+
+`choice_warnings(provider, detection)` is what the AI settings page shows when an Admin picks a provider (build
+prompt 13): for Codex the risk warning, whose "I understand" tick must be given before the choice is saved
+(ports.choose_provider), with the tools still on as its details; for both agents on this computer the plan-billing
+note.
 """
+from dataclasses import dataclass
+
 from modules.ai.ai_key import AiKeyStore
 from modules.ai.claude import ClaudeReader
+from modules.ai.codex_agent import CodexReader, still_on_details
 from modules.ai.gemini import GeminiReader
 from modules.ai.local_agent import ClaudeCodeReader
 from modules.ai.openai import OpenAIReader
 from modules.ai.ports import LOCAL_PROVIDERS, PROVIDER_CODES
 
 PROVIDERS = {"gemini": GeminiReader, "claude": ClaudeReader, "openai": OpenAIReader,
-             "claude_code_local": ClaudeCodeReader}
+             "claude_code_local": ClaudeCodeReader, "codex_local": CodexReader}
 assert set(PROVIDERS) == set(PROVIDER_CODES), "ports.PROVIDER_CODES and the readers must name the same providers"
 DISPLAY_NAMES = {"gemini": "Google Gemini", "claude": "Anthropic Claude", "openai": "OpenAI",
-                 "claude_code_local": "Claude Code on this computer"}
+                 "claude_code_local": "Claude Code on this computer", "codex_local": "Codex on this computer"}
+
+# The architect chat's wording (build prompt 13, Part B item 3); the owner may correct it.
+CODEX_WARNING = ("Codex can read files on this computer while it reads a document. A document with hidden instructions "
+                 "could make it copy text from another file into what it reads back. Claude Code and the API key "
+                 "options can't do this.")
+# The plan-billing note for an agent on this computer (prompt 11: "the person's plan is what really pays"). Prompt 11
+# named the rule but gave no wording; this wording is proposed.
+PLAN_BILLING_NOTE = ("{agent} on this computer reads files with the signed-in person's own plan, and the reads count "
+                     "against that plan's limits. The spending caps here are estimates at the API price.")
+AGENT_NAMES = {"claude_code_local": "Claude Code", "codex_local": "Codex"}
+
+
+@dataclass(frozen=True)
+class ChoiceWarning:
+    text: str
+    details: str = ""
+    needs_tick: bool = False       # the choice is saved only after "I understand" is ticked
+
+
+def choice_warnings(provider, detection):
+    """The warnings for this choice, in the order shown; () for an API provider. `detection` is this computer's
+    local_agent.Detection for the agent (its `still_on` fills Codex's details)."""
+    if provider not in LOCAL_PROVIDERS:
+        return ()
+    plan = ChoiceWarning(PLAN_BILLING_NOTE.format(agent=AGENT_NAMES[provider]))
+    if provider != "codex_local":
+        return (plan,)
+    still_on = detection.still_on if detection is not None and detection.still_on else ("unknown",)
+    return (ChoiceWarning(CODEX_WARNING, still_on_details(still_on), needs_tick=True), plan)
 
 
 def reader_for(provider, model, key_source, **options):

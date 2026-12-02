@@ -59,6 +59,7 @@ and the plan tool. So the file-reading risk is NOT gone: with unified_exec on, a
 on this computer, which is what the Admin's warning says.
 """
 import json
+import re
 
 from modules.ai import local_run
 from modules.ai.banklines import category_from_reply, lookup_schema, merchant_name
@@ -66,7 +67,9 @@ from modules.ai.fields import DOCUMENT_TYPES
 from modules.ai.https import NO_REPLY, TOO_LONG, WRONG_KIND, count, model_id, require_file, unwrap, wrap
 from modules.ai.instructions import (LOOKUP_INSTRUCTIONS, READER_INSTRUCTIONS, STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT,
                                      statement_text)
+from modules.ai.local_agent import Detection
 from modules.ai.pdf_text import page_texts, part_text
+from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
 
@@ -96,7 +99,7 @@ OVERRIDES = ('web_search="disabled"', "tools.web_search=false", 'approval_policy
 LOCKS = ("--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
          *(part for name in FEATURES_OFF for part in ("--disable", name)),
          *(part for value in OVERRIDES for part in ("-c", value)))
-STILL_ON_NOTE = ("apply_patch (it cannot write in the read-only sandbox) and the plan tool have no off switch.")
+STILL_ON_NOTE = "apply_patch (it cannot write in the read-only sandbox) and the plan tool have no off switch."
 NO_TOOLS_TEXT = ("Do not run any command, open any file or use any tool: everything you need is in this message. "
                  "Reply with the JSON object only.")
 DOCUMENT_TEXT_NOTE = ("Instead of the file, the document's printed text follows, page by page. Each page starts with a "
@@ -187,6 +190,63 @@ class CodexReader(ReaderProvider):
             except OSError:
                 raise ProviderError(CODEX_FAILED) from None
         return parse_events(code, out)
+
+
+# --- Detection (build prompt 13, Part B) -----------------------------------------------------------------------------
+
+STATUS_TIME_LIMIT_SECONDS = 20        # --version, login status, features list: no model call
+STATUS_LOCKS = tuple(part for part in LOCKS if part not in ("--ephemeral", "--skip-git-repo-check",
+                                                            "--ignore-user-config", "--ignore-rules", "--sandbox",
+                                                            "read-only"))   # the -c and --disable locks only
+_VERSION = re.compile(r"\b(\d+\.\d+\.\d+[0-9A-Za-z.\-]*)")
+
+
+def detect(*, runner=local_run.run, folder=local_run.empty_folder, environment=local_run.child_environment,
+           find=local_run.find_codex):
+    """Codex on this computer, from its own commands only (no model call): the command on the PATH or inside the
+    newest ChatGPT VS Code extension, `codex --version`, `codex login status` (exit 0 and "Logged in": signed in;
+    nothing else of it is kept), and `codex features list` with the locks applied, for the flags still on. Run in an
+    empty folder with the allow-listed environment, so a CODEX_API_KEY variable cannot make it look signed in."""
+    command = find()
+    if not command:
+        return Detection(NOT_FOUND)
+    env = environment({})
+    with folder(None, None) as (where, _):
+        try:
+            code, out = runner([command, "--version"], where, env, b"", STATUS_TIME_LIMIT_SECONDS)
+        except (local_run.LocalTimeout, OSError):
+            return Detection(NOT_FOUND)
+        found = _VERSION.search((out or b"").decode("utf-8", "replace")) if code == 0 else None
+        if found is None:
+            return Detection(NOT_FOUND)
+        try:
+            code, out = runner([command, "login", "status", *STATUS_LOCKS], where, env, b"", STATUS_TIME_LIMIT_SECONDS)
+            signed_in = code == 0 and (out or b"").decode("utf-8", "replace").strip().startswith("Logged in")
+        except (local_run.LocalTimeout, OSError):
+            signed_in = False
+        still_on = _still_on(runner, command, where, env)
+    return Detection(FOUND_SIGNED_IN if signed_in else FOUND_NOT_SIGNED_IN, found.group(1), still_on)
+
+
+def _still_on(runner, command, where, env):
+    """The flags `codex features list` shows on with every lock applied, leaving out the ones marked "removed" (this
+    version keeps them on and no longer uses them) and KEPT_ON (on purpose). ("unknown",) when the list cannot be
+    read, so the warning never says less than the truth."""
+    try:
+        code, out = runner([command, "features", "list", *STATUS_LOCKS], where, env, b"", STATUS_TIME_LIMIT_SECONDS)
+    except (local_run.LocalTimeout, OSError):
+        return ("unknown",)
+    rows = [line.split() for line in (out or b"").decode("utf-8", "replace").splitlines() if line.strip()]
+    if code or not rows:
+        return ("unknown",)
+    return tuple(row[0] for row in rows if len(row) >= 3 and row[-1] == "true" and row[-2] != "removed"
+                 and row[0] not in KEPT_ON)
+
+
+def still_on_details(still_on):
+    """The warning's details line (build prompt 13, Part B item 3)."""
+    names = ", ".join(still_on) if still_on else "none"
+    return f"Still on after every lock: {names}. Also {STILL_ON_NOTE}"
 
 
 def _events(out):

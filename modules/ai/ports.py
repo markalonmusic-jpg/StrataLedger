@@ -17,14 +17,16 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 MILLICENTS_PER_CENT = 1000
-PROVIDER_CODES = ("claude", "gemini", "openai", "claude_code_local")   # the Admin picks one; no default (prompts 10, 11)
-# Build prompt 11: a coding agent installed on this computer, using the person's own sign-in. The choice is stored
-# with the company, but whether it can be used is this computer's (the local_agents port): on a computer without
-# it the gate refuses with "not found". Codex is not offered (local_agent.py: its tools cannot all be turned off).
-LOCAL_PROVIDERS = ("claude_code_local",)
+PROVIDER_CODES = ("claude", "gemini", "openai", "claude_code_local", "codex_local")   # the Admin picks one; no default
+# Build prompts 11 and 13: a coding agent installed on this computer, using the person's own sign-in. The choice is
+# stored with the company, but whether it can be used is this computer's (the local_agents port): on a computer
+# without it the gate refuses with "not found". Claude Code runs with every tool off; Codex is locked down as far as
+# it goes and can still read files (owner 12/02 12:55 PM: "Offer it anyway, with a warning"), so choosing it needs
+# the Admin's tick on the warning (choose_provider; providers.choice_warnings).
+LOCAL_PROVIDERS = ("claude_code_local", "codex_local")
 # The API whose price rows and token figures a provider uses: a local agent is priced at its maker's API price, so the
 # company and per-person caps work the same way (the person's own plan is what really pays).
-API_PROVIDER = {"claude_code_local": "claude"}
+API_PROVIDER = {"claude_code_local": "claude", "codex_local": "openai"}
 # What the local_agents port answers for a local provider (shown on the AI settings page later).
 FOUND_SIGNED_IN, FOUND_NOT_SIGNED_IN, NOT_FOUND = "Found, signed in", "Found, not signed in", "Not found"
 
@@ -46,6 +48,10 @@ class AiSettings:
     secret_ref: Optional[str] = None
     date_order: str = "MDY"
     lookup_merchants: bool = False                 # "Look up merchants on the web" (build prompt 6, B3); off
+    # The Admin's tick on the Codex warning (build prompt 13): who (user id) and when (UTC ISO 8601). Stand-in only:
+    # the real columns go to the schema lane.
+    codex_risk_accepted_by: Optional[int] = None
+    codex_risk_accepted_at: Optional[str] = None
 
 
 # The read model and the fallback model per provider (build prompt 10, Part C; owner 12/02: "Haiku, Sonnet on failure").
@@ -55,17 +61,30 @@ MODEL_CHOICES = {
     "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
     "openai": ("gpt-6-luna", "gpt-6.1-sol"),
     "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5"),     # Claude Code's own --model flag (prompt 11)
+    "codex_local": ("gpt-6-luna", "gpt-6.1-sol"),                        # Codex's own -m flag (prompt 13)
 }
 assert set(MODEL_CHOICES) == set(PROVIDER_CODES)
 
 
-def choose_provider(settings, provider):
+class CodexRiskNotAccepted(ValueError):
+    """Codex was chosen without the Admin's tick on its warning (build prompt 13): the choice is not saved."""
+
+
+def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None):
     """The settings with this provider and its two models. The key is not touched: each provider keeps its own
-    credential entry (providers.key_store). An unknown provider is a ValueError."""
+    credential entry (providers.key_store). An unknown provider is a ValueError. Codex on this computer is saved only
+    with the Admin's tick on its warning, recorded with who (`accepted_by`) and when (`accepted_at`); without both,
+    CodexRiskNotAccepted. Choosing any other provider clears the tick, so changing back to Codex asks again."""
     if provider not in MODEL_CHOICES:
         raise ValueError("Unknown AI provider")
     read, fallback = MODEL_CHOICES[provider]
-    return replace(settings, provider=provider, model=read, fallback_model=fallback)
+    if provider == "codex_local":
+        if accepted_by is None or not accepted_at:
+            raise CodexRiskNotAccepted("Tick \"I understand\" on the Codex warning to choose Codex.")
+        tick = {"codex_risk_accepted_by": accepted_by, "codex_risk_accepted_at": accepted_at}
+    else:
+        tick = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None}
+    return replace(settings, provider=provider, model=read, fallback_model=fallback, **tick)
 
 
 @dataclass(frozen=True)

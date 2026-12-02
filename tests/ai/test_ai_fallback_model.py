@@ -44,13 +44,15 @@ def test_a_read_and_a_fallback_model_per_provider():
     assert MODEL_CHOICES == {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5"),
                              "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
                              "openai": ("gpt-6-luna", "gpt-6.1-sol"),
-                             "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5")}   # prompt 11
+                             "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5"),   # prompt 11
+                             "codex_local": ("gpt-6-luna", "gpt-6.1-sol")}                       # prompt 13
     assert AiSettings().fallback_model is None
 
 
 @pytest.mark.parametrize("provider", PROVIDER_CODES)
 def test_choosing_a_provider_sets_its_two_models(provider):
-    chosen = choose_provider(AiSettings(), provider)
+    tick = {"accepted_by": 1, "accepted_at": "2026-12-02T21:00:00+00:00"} if provider == "codex_local" else {}
+    chosen = choose_provider(AiSettings(), provider, **tick)            # Codex needs the tick (prompt 13)
     assert (chosen.provider, chosen.model, chosen.fallback_model) == (provider, *MODEL_CHOICES[provider])
 
 
