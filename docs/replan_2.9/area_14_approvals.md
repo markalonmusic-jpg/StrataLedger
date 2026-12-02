@@ -610,3 +610,10 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
   - The assistant never approves: its writer cannot change or remove an `approval_action`
     (`approval_action_never_by_agent_update`, `_delete`) or change an `approval_limit` (Area 18 amendment of the same
     date).
+- **Amendment 2026-12-02 (owner answers 10:15, the OWNER? items of ae25bcb):** an approval request's status changes
+  only by a person's decision. The assistant's writer submits a request only as 'Pending'
+  (`approval_request_pending_by_agent_insert`) and never approves, rejects or reopens one
+  (`approval_request_status_never_by_agent`). It may only cancel one: the service cancels the request when the
+  assistant edits its own entry after approval (R15), which only takes the OK away (OWNER? to confirm).
+  No request is replaced, by anyone (`approval_request_no_replace_insert`, `_update`): a replace would delete it
+  without `approval_request_no_delete` firing and could turn a decided request back into a pending one.

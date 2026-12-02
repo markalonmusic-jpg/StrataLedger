@@ -377,3 +377,5 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner approval of Ar
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q13e and Q13f; Planning reading, owner may correct): pay run with bills paid for another company.** "Available after pay run" subtracts the full run and adds one line per other company, "Includes $6,900 paid for WEC (Due from WEC)" (29,620,412 - 4,110,000 = 25,510,412 cents), hidden when none; the intercompany transfer posts with the payment as one unit, covered by "Pay runs need approval" when on, with no separate approval (Area 21 §7).
 
 - **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10; "the assistant never pays", already decided):** the assistant's writer never inserts, changes or removes a `pay_run_line` or a `payment_allocation` (`pay_run_line_never_by_agent_*`, `payment_allocation_never_by_agent_*`), as it already never writes a `payment` or `pay_run`.
+
+- **Amendment 2026-12-02 (owner answers 10:15):** the assistant's writer never deletes a `payment` or a `pay_run` (`payment_never_by_agent_delete`, `pay_run_never_by_agent_delete`); its insert and update guards already refuse its replace writes.

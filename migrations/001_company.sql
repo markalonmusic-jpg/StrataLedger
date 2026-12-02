@@ -9251,6 +9251,56 @@ BEGIN
     SELECT RAISE(ABORT, 'A model price cannot replace another; change the price in place');
 END;
 
+-- Owner answers 2026-12-02 10:15 (the three OWNER? items of ae25bcb). The assistant's insert and update guards on
+-- payment, pay_run and ai_removal_term also refuse its replace writes (a replace is an insert or an update first).
+-- 1. The assistant never deletes a payment or a pay run.
+CREATE TRIGGER payment_never_by_agent_delete
+BEFORE DELETE ON payment WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+CREATE TRIGGER pay_run_never_by_agent_delete
+BEFORE DELETE ON pay_run WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
+
+-- 2. An approval request's status changes only by a person's decision: the assistant submits a request only as
+-- 'Pending' and never approves, rejects or reopens one. It may only cancel one, as the service does when the
+-- assistant edits its own entry after approval (R15: an edit voids the approval; cancelling only takes an OK away).
+-- A request is never replaced (by anyone): a replace would delete it without approval_request_no_delete firing, and
+-- could turn a decided request back into a pending one.
+CREATE TRIGGER approval_request_pending_by_agent_insert
+BEFORE INSERT ON approval_request
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent' AND NEW.status IS NOT 'Pending'
+BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
+
+CREATE TRIGGER approval_request_status_never_by_agent
+BEFORE UPDATE OF status ON approval_request
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent' AND NEW.status IS NOT OLD.status
+ AND NEW.status IS NOT 'Cancelled'
+BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
+
+CREATE TRIGGER approval_request_no_replace_insert
+BEFORE INSERT ON approval_request
+WHEN EXISTS (SELECT 1 FROM approval_request WHERE request_id = NEW.request_id)
+BEGIN SELECT RAISE(ABORT, 'An approval request cannot replace another'); END;
+
+CREATE TRIGGER approval_request_no_replace_update
+BEFORE UPDATE OF request_id ON approval_request
+WHEN EXISTS (SELECT 1 FROM approval_request WHERE request_id = NEW.request_id AND request_id IS NOT OLD.request_id)
+BEGIN SELECT RAISE(ABORT, 'An approval request cannot replace another'); END;
+
+-- 3. Only people (admins, through the service) keep the AI removal terms.
+CREATE TRIGGER ai_removal_term_never_by_agent_insert
+BEFORE INSERT ON ai_removal_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER ai_removal_term_never_by_agent_update
+BEFORE UPDATE ON ai_removal_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
+CREATE TRIGGER ai_removal_term_never_by_agent_delete
+BEFORE DELETE ON ai_removal_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
+
 -- Area 9: units and material codes are never deleted, only made inactive (integrity, like approval_request's).
 CREATE TRIGGER unit_of_measure_no_delete
 BEFORE DELETE ON unit_of_measure

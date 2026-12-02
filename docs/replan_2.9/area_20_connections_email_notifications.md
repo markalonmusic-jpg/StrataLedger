@@ -426,3 +426,6 @@ connections, with a reason; a document is marked sent only by a recorded send re
 - **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10):** `ai_usage` stays insert-only against replace
   writes too: an INSERT OR REPLACE onto an existing usage row is refused (`ai_usage_no_replace`), as are updates and
   deletes. The assistant's writer never changes `ai_setting` (Area 18 amendment of the same date).
+- **Amendment 2026-12-02 (owner answers 10:15):** only people (admins, through the service) keep the AI removal terms:
+  the assistant's writer never inserts, updates or deletes an `ai_removal_term` row, replace writes included
+  (`ai_removal_term_never_by_agent_*`).
