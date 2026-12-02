@@ -8,7 +8,9 @@ Named exceptions: `https.py` is the ONLY module that may import network code (ur
 shared helper); the three adapters, `gemini.py`, `claude.py` and `openai.py` (build prompt 10), reach the network only through it and may import base64
 for the inline file; and `gate.py` is the only one that may import the real `authorize` (modules.services.authz) and
 its error type. `pdf_text.py` is the only one that may import pdfplumber (and io for its file object), to pull a
-statement's text out on this computer (build prompt 8, Part B; owner 12/01).
+statement's text out on this computer (build prompt 8, Part B; owner 12/01). `local_run.py` is the only one that may
+start a process (subprocess, os, shutil, tempfile; build prompt 11): it runs the Claude Code installed on this
+computer with every tool off, and `local_agent.py` reaches it only through that module.
 """
 import ast
 from pathlib import Path
@@ -28,7 +30,10 @@ FORBIDDEN = {
 }
 NETWORK_MODULE = "https.py"
 EXTRA_IMPORTS = {"https.py": {"ssl", "urllib.error", "urllib.request"}, "gemini.py": {"base64"},
-                 "claude.py": {"base64"}, "openai.py": {"base64"}, "pdf_text.py": {"io", "pdfplumber"}}
+                 "claude.py": {"base64"}, "openai.py": {"base64"}, "pdf_text.py": {"io", "pdfplumber"},
+                 "local_run.py": {"os", "shutil", "subprocess", "tempfile", "contextlib", "pathlib"}}
+PROCESS_MODULE = "local_run.py"
+PROCESS_WORDS = ("subprocess", "Popen", "os.system", "os.environ", "tempfile")
 ADAPTERS = {"gemini.py": "generativelanguage.googleapis.com", "claude.py": "api.anthropic.com",
             "openai.py": "api.openai.com"}
 GATE_MODULE = "gate.py"
@@ -126,6 +131,17 @@ def test_exactly_the_named_modules_use_the_network_and_only_the_gate_reaches_aut
                 assert host not in text, (path.name, host)
         if path.name != GATE_MODULE:
             assert "modules.services" not in {m for m, _ in _imports(path)} and                 not any(m.startswith("modules.services") for m, _ in _imports(path)), path.name
+
+
+def test_exactly_one_module_starts_a_process():
+    """Build prompt 11: only local_run.py starts a process or reads the environment; the network modules never do."""
+    names = {p.name for p in _sources()}
+    assert PROCESS_MODULE in names
+    for path in _sources():
+        if path.name != PROCESS_MODULE:
+            assert not any(w in path.read_text(encoding="utf-8") for w in PROCESS_WORDS), path.name
+    process_text = (PACKAGE / PROCESS_MODULE).read_text(encoding="utf-8")
+    assert not any(w in process_text for w in ("urllib", "ssl", "socket", "shell=True")), PROCESS_MODULE
 
 
 def test_no_module_imports_the_platform_module():

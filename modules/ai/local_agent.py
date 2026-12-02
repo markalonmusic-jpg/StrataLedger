@@ -1,0 +1,206 @@
+"""Reading through the coding agent installed on this computer, with the person's own sign-in (build prompt 11).
+
+    ClaudeCodeReader(model)   Claude Code in print mode, behind the ReaderProvider port
+
+Codex is NOT offered: see "Codex" below. The rule this keeps (prompt 11): the reader only reads, so the agent runs
+with NO TOOLS AT ALL: no shell, no file reads or writes, no web, no MCP servers, no hooks, no settings files, no
+memory files. The document is not left for the agent to open: it goes in on stdin as a content block, the same
+`document` / `image` block the Claude API adapter sends, so no file tool is ever needed.
+
+Each call (local_run.py, injected so tests start no process):
+* runs `claude` once, non-interactively, in a NEW EMPTY temporary folder that holds only a copy of the document and
+  is deleted afterwards, failure or not (never the repo, the home folder or the company folder);
+* with an allow-listed environment: ANTHROPIC_API_KEY, OPENAI_API_KEY and every other variable not on the list are
+  left out, so the tool uses the person's own sign-in and nothing else;
+* with a 120-second limit (planning figure), after which the process is killed and the read is refused with
+  LOCAL_TIMED_OUT.
+The instruction and the reply schema are the Claude adapter's own (claude.py: CLAUDE_INSTRUCTIONS, the reply guide,
+the small schema), and the reply is mapped back and goes through the same validator, with its one retry. The reply
+is plain JSON with the schema as text (CLAUDE_SCHEMA_TEXT), not `--json-schema`: the docs say that output appears
+"after the agent completes its workflow" and do not say whether it needs a tool that the tools-off flags remove, so
+the plain form (the Claude adapter's own fallback form) is used until a hand-run smoke test shows otherwise. Usage: the tokens the tool reports in its result line (input, cache
+creation and cache read counted as input); the cost is computed at the price table's API price for the model
+(ports.PRICE_PROVIDER), so the caps work the same way.
+
+Claude Code: documentation read 2026-12-02; version found on this computer: 2.1.332 (`claude --version`), flags
+checked against `claude --help` on this computer the same day.
+    https://code.claude.com/docs/en/cli-reference   https://code.claude.com/docs/en/headless
+    https://code.claude.com/docs/en/env-vars        https://code.claude.com/docs/en/memory
+    https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode   (the stdin message shape)
+The flags that turn every tool off, and why each is needed:
+    -p                                   print mode: one non-interactive run, then exit
+    --tools ""                           "Use "" to disable all" built-in tools (Bash, Read, Edit, Write, WebFetch...)
+    --disallowedTools *                  "* removes every tool", MCP tools included (--tools does not touch MCP)
+    --strict-mcp-config --mcp-config {"mcpServers":{}}
+                                         skip every configured MCP server (.mcp.json, ~/.claude.json, plugins) and
+                                         load only those passed: none
+    --restricted                         ignores user, project and local settings files (so none of their hooks,
+                                         permissions or plugins); removes the command-running tools and WebFetch
+    --safe-mode                          all customizations off: CLAUDE.md, skills, installed plugins, hooks, MCP
+                                         servers, custom commands and agents, output styles
+    --disable-slash-commands             no skills or commands
+    --permission-mode dontAsk            "denies every call that would otherwise prompt"
+    --permission-prompts none            nobody answers a prompt: anything that would prompt is denied
+    --max-turns 1                        one model turn: no tool loop even if a tool were somehow left
+    --no-session-persistence             nothing of the read is saved to disk as a session
+    --no-chrome                          Claude in Chrome off
+    --system-prompt <text>               replaces the whole default prompt (its tool guidance included)
+    --model <id>                         the read model or the fallback model (prompt 10 rule)
+    --input-format stream-json --output-format stream-json --verbose
+                                         the document in as a content block on stdin; one JSON line per event out,
+                                         the last a `result` line with usage (stream-json output needs --verbose)
+    environment CLAUDE_CODE_DISABLE_CLAUDE_MDS=1, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+                                         no CLAUDE.md or memory file, auto memory off
+Not used: --bare (it never reads the OAuth sign-in, so it would need an API key) and --fallback-model (Claude Code's
+own switch when a model is busy, not the prompt 10 rule). Admin-managed (policy) settings and their hooks still apply:
+nothing on the command line turns them off, and on a home computer there are none.
+
+Codex (codex-cli 0.173.0-alpha.4.1 found on this computer, inside the ChatGPT VS Code extension, not on the PATH;
+`codex exec --help` and `codex features list` read 2026-12-02; docs at https://learn.chatgpt.com/docs/non-interactive-mode,
+.../config-file/config-reference, .../sandboxing, read 2026-12-02): NOT OFFERED. There is no documented switch that
+turns every tool off: tools are separate feature flags, most on by default (shell_tool, unified_exec, view_image,
+apps, plugins, browser_use, computer_use, image_generation, multi_agent, ...), the docs name no way to turn off
+apply_patch or the plan tool, and the read-only sandbox still lets the shell read files. A deny-list that a new
+version can outgrow does not meet the rule, so `codex_local` is not a provider choice.
+"""
+import json
+import re
+from dataclasses import dataclass
+
+from modules.ai import local_run
+from modules.ai.banklines import category_from_reply, lookup_schema, merchant_name
+from modules.ai.claude import _file_block, claude_reply_schema, map_reply, reply_guide
+from modules.ai.fields import DOCUMENT_TYPES
+from modules.ai.https import DECLINED, NO_REPLY, TOO_LONG, count, model_id, require_file
+from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
+                                     STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
+from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+
+COMMAND = "claude"
+TIME_LIMIT_SECONDS = 120              # planning figure (prompt 11, Part A item 5)
+STATUS_TIME_LIMIT_SECONDS = 20        # --version and auth status: no model call
+NO_MCP = json.dumps({"mcpServers": {}}, separators=(",", ":"))
+TOOLS_OFF = ("--tools", "", "--disallowedTools", "*", "--strict-mcp-config", "--mcp-config", NO_MCP, "--restricted",
+             "--safe-mode", "--disable-slash-commands", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+             "--max-turns", "1", "--no-session-persistence", "--no-chrome")
+STREAM = ("--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+CHILD_ENVIRONMENT = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+LOCAL_NOT_FOUND = "Claude Code was not found on this computer. Install it here, or choose another AI provider on " \
+                  "the AI settings page."
+LOCAL_NOT_SIGNED_IN = "Claude Code on this computer is not signed in. Sign in to Claude Code, then try again."
+LOCAL_TIMED_OUT = "Claude Code did not finish within 120 seconds, so the read was stopped."
+LOCAL_FAILED = "Claude Code on this computer could not read the file. Try again later."
+_FENCE = re.compile(r"\A```(?:json)?\s*\n(.*)\n```\s*\Z", re.DOTALL)
+
+
+class ClaudeCodeReader(ReaderProvider):
+    """`key_source` is ignored: no key is used or passed; the person's own Claude Code sign-in reads the file."""
+
+    def __init__(self, model, key_source=None, *, command=None, runner=local_run.run, folder=local_run.empty_folder,
+                 environment=local_run.child_environment, find=local_run.find_command,
+                 time_limit=TIME_LIMIT_SECONDS):
+        if model_id(model) is None:
+            raise ValueError("A model id is letters, digits, dot, dash and underscore")
+        self._model = model_id(model)
+        self._command, self._find = command, find
+        self._runner, self._folder, self._environment = runner, folder, environment
+        self._time_limit = time_limit
+
+    def __repr__(self):
+        return f"ClaudeCodeReader(model={self._model!r})"
+
+    def command_line(self, system_text):
+        """The argv for one call, without the document (it goes on stdin)."""
+        command = self._command or self._find(COMMAND)
+        if not command:
+            raise ProviderError(LOCAL_NOT_FOUND)
+        return [command, "-p", *STREAM, "--model", self._model, "--system-prompt", system_text, *TOOLS_OFF]
+
+    def build_message(self, content):
+        """The one stdin line: a user message with the content blocks (the SDK's streaming-input shape)."""
+        message = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+        return (json.dumps(message, separators=(",", ":")) + "\n").encode("utf-8")
+
+    def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
+        text = None if type_hint is None else TYPE_HINT_TEXT.format(label=DOCUMENT_TYPES[type_hint].label.lower())
+        block = _file_block(require_file(file_bytes), mime_type)
+        return self._read(schema, [block], text, retry_note, file_bytes, mime_type)
+
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None, page_text=None):
+        if page_text is not None:                      # a statement part's text, pulled out on this computer
+            content = [{"type": "text", "text": STATEMENT_TEXT_NOTE}, {"type": "text", "text": page_text}]
+        else:
+            content = [_file_block(require_file(file_bytes), mime_type)]
+        return self._read(schema, content, statement_text(pages), retry_note, file_bytes, mime_type)
+
+    def categorize_merchant(self, name):
+        """(category, tokens in, tokens out) from model knowledge only: no tools, so no web search."""
+        system = LOOKUP_INSTRUCTIONS + "\n\n" + CLAUDE_SCHEMA_TEXT + json.dumps(lookup_schema(), separators=(",", ":"))
+        reply = self._call(system, [{"type": "text", "text": merchant_name(name)}], None, None)
+        return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
+
+    def _read(self, schema, content, text, retry_note, file_bytes, mime_type):
+        small = claude_reply_schema(schema)
+        system = "\n\n".join([CLAUDE_INSTRUCTIONS, reply_guide(schema),
+                              CLAUDE_SCHEMA_TEXT + json.dumps(small, separators=(",", ":"))])
+        content = list(content) + ([{"type": "text", "text": text}] if text else []) \
+            + ([{"type": "text", "text": retry_note}] if retry_note else [])
+        reply = self._call(system, content, file_bytes, mime_type)
+        return ProviderReply(map_reply(reply.text), reply.input_tokens, reply.output_tokens)
+
+    def _call(self, system, content, file_bytes, mime_type):
+        argv = self.command_line(system)
+        stdin = self.build_message(content)
+        with self._folder(mime_type, file_bytes) as (folder, _document):
+            try:
+                code, out = self._runner(argv, folder, self._environment(CHILD_ENVIRONMENT), stdin,
+                                         self._time_limit)
+            except local_run.LocalTimeout:
+                raise ProviderError(LOCAL_TIMED_OUT) from None
+            except OSError:
+                raise ProviderError(LOCAL_FAILED) from None
+        return parse_output(code, out)
+
+
+def _events(out):
+    for line in (out or b"").decode("utf-8", "replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+def parse_output(code, out):
+    """The tool's stdout (stream-json lines) as a ProviderReply, or a ProviderError with a fixed sentence. Only the
+    last `result` line and the last assistant message's stop reason are read; nothing of the output is kept."""
+    result, stop = None, None
+    for event in _events(out):
+        if event.get("type") == "result":
+            result = event
+        elif event.get("type") == "assistant" and isinstance(event.get("message"), dict):
+            stop = event["message"].get("stop_reason") or stop
+    if result is None:
+        raise ProviderError(LOCAL_FAILED if code else NO_REPLY)
+    tokens = _tokens(result)
+    stop = result.get("stop_reason") or stop
+    if stop == "max_tokens":
+        raise CutOffError(TOO_LONG, *tokens)
+    if stop == "refusal":
+        raise ProviderError(DECLINED)
+    if code or result.get("is_error") or result.get("subtype") != "success":
+        raise ProviderError(LOCAL_FAILED)
+    text = result.get("result")
+    if not isinstance(text, str) or not text.strip():
+        raise ProviderError(NO_REPLY)
+    fenced = _FENCE.match(text.strip())
+    return ProviderReply(fenced.group(1) if fenced else text.strip(), *tokens)
+
+
+def _tokens(result):
+    usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    tokens_in = (count(usage.get("input_tokens")) + count(usage.get("cache_creation_input_tokens"))
+                 + count(usage.get("cache_read_input_tokens")))
+    return tokens_in, count(usage.get("output_tokens"))
