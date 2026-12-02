@@ -4424,6 +4424,46 @@ BEGIN
     SELECT RAISE(ABORT, 'A statement import is complete only when its lines add up to its stated lines total');
 END;
 
+-- Area 12 (owner 2026-12-01 22:45): a finished statement import (In review, Approved or Posted) is locked. Its lines
+-- gain no rows, lose none, and keep their amount, date, source and batch; no line moves in or out; its three balance
+-- figures stay. Matching and coding a line stay allowed. Undo import sets the batch to Voided first, which unlocks it,
+-- and then deletes its lines. An import moved back to Imported is editable again, and the completion guard above runs
+-- when it moves forward again.
+CREATE TRIGGER bank_statement_line_finished_import_insert
+BEFORE INSERT ON bank_statement_line
+WHEN EXISTS (SELECT 1 FROM import_batch WHERE batch_id = NEW.import_batch_id AND status IN ('In review', 'Approved', 'Posted'))
+BEGIN
+    SELECT RAISE(ABORT, 'A finished statement import is locked: its lines cannot be added, removed, moved or changed');
+END;
+
+CREATE TRIGGER bank_statement_line_finished_import_update
+BEFORE UPDATE OF amount_cents, posted_date, source, import_batch_id ON bank_statement_line
+WHEN (NEW.amount_cents IS NOT OLD.amount_cents OR NEW.posted_date IS NOT OLD.posted_date
+      OR NEW.source IS NOT OLD.source OR NEW.import_batch_id IS NOT OLD.import_batch_id)
+ AND EXISTS (SELECT 1 FROM import_batch
+             WHERE batch_id IN (OLD.import_batch_id, NEW.import_batch_id) AND status IN ('In review', 'Approved', 'Posted'))
+BEGIN
+    SELECT RAISE(ABORT, 'A finished statement import is locked: its lines cannot be added, removed, moved or changed');
+END;
+
+CREATE TRIGGER bank_statement_line_finished_import_delete
+BEFORE DELETE ON bank_statement_line
+WHEN EXISTS (SELECT 1 FROM import_batch WHERE batch_id = OLD.import_batch_id AND status IN ('In review', 'Approved', 'Posted'))
+BEGIN
+    SELECT RAISE(ABORT, 'A finished statement import is locked: its lines cannot be added, removed, moved or changed');
+END;
+
+CREATE TRIGGER import_batch_finished_figures_locked
+BEFORE UPDATE OF statement_beginning_balance_cents, statement_lines_total_cents, statement_ending_balance_cents
+    ON import_batch
+WHEN OLD.status IN ('In review', 'Approved', 'Posted')
+ AND (NEW.statement_beginning_balance_cents IS NOT OLD.statement_beginning_balance_cents
+      OR NEW.statement_lines_total_cents IS NOT OLD.statement_lines_total_cents
+      OR NEW.statement_ending_balance_cents IS NOT OLD.statement_ending_balance_cents)
+BEGIN
+    SELECT RAISE(ABORT, 'The balance figures of a finished statement import cannot be edited');
+END;
+
 CREATE TRIGGER import_batch_pdf_format_kept
 BEFORE UPDATE OF file_format ON import_batch
 WHEN (OLD.file_format IS 'PDF') IS NOT (NEW.file_format IS 'PDF')

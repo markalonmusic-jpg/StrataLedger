@@ -834,7 +834,17 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
     guard checks every move forward, not only leaving Imported, so a batch that starts at another status is checked too;
     a statement batch inserted already forward may state only a zero lines total
     (`import_batch_statement_lines_add_up_insert`), and changing `batch_type` in the same update does not skip it.
-    The check runs on the status move only: lines or the stated total changed after completion are not checked (an
-    owner question).
+    The check runs on the status move; after completion the import is locked (amended 22:45 below).
   - **Service rule (bank service):** the import service computes the lines total from the lines it writes and refuses
     a batch that does not tie out. Its test comes with the bank service.
+- **Amended 2026-12-01 (owner 22:45): a finished statement import is locked in the database.** While an import is
+  In review, Approved or Posted:
+  - its lines cannot be added or deleted, and no line's amount, date, source or batch changes; no line moves into or out
+    of it (`bank_statement_line_finished_import_insert`, `_update`, `_delete`). Example: the -$250.50 line changed to
+    -$25.05 is refused; the same change while the batch is Imported is allowed;
+  - its three balance figures cannot be edited (`import_batch_finished_figures_locked`);
+  - matching and coding a line (status, exclusion, posting fields, description, payee) stay allowed.
+  - **Undo import** works as before: the service sets the batch to Voided first, which unlocks it, and then deletes its
+    lines in the same transaction. Deleting the lines before setting Voided is refused.
+  - **Moving back:** this plan defines no move out of a finished status, and the schema does not forbid one. An import
+    moved back to Imported is editable again, and the completion guard runs when it moves forward again.

@@ -950,8 +950,8 @@ def test_a_batch_that_starts_past_imported_is_checked_too(conn):
     assert complete(conn, batch_id, "In review") == "A statement import is complete only when its lines add up to its stated lines total"
     conn.execute("UPDATE bank_statement_line SET amount_cents = -25050 WHERE import_batch_id = ?", (batch_id,))
     assert complete(conn, batch_id, "In review") is None
-    conn.execute("UPDATE bank_statement_line SET amount_cents = -1 WHERE import_batch_id = ?", (batch_id,))
-    assert complete(conn, batch_id, "Approved") == "A statement import is complete only when its lines add up to its stated lines total"  # every move forward is checked, not only leaving Imported
+    assert rejects(conn, "UPDATE bank_statement_line SET amount_cents = -1 WHERE import_batch_id = ?", (batch_id,))  # locked (22:45)
+    assert complete(conn, batch_id, "Approved") is None
 
 
 @pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
@@ -1023,3 +1023,123 @@ def test_voiding_a_statement_import_is_logged(conn):
     assert seen == [("Insert", None, "Imported", 7, "desk"), ("Update", "Imported", "Voided", 7, "desk"),
                     ("Delete", "Voided", None, 7, "desk")]
     assert json.loads(rows[1][2])["file_sha256"] == "a" * 64
+
+
+# --- a finished statement import is locked (owner 2026-12-01 22:45) ----------------------------------------------
+
+def finished(conn, status, file_format="PDF"):
+    """A statement import stating -$250.50, holding one -$250.50 line, moved to `status`; (bank, batch, line)."""
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050, file_format=file_format)
+    assert complete(conn, batch_id, status) is None
+    line_id = conn.execute("SELECT statement_line_id FROM bank_statement_line WHERE import_batch_id = ?",
+                           (batch_id,)).fetchone()[0]
+    return bank_id, batch_id, line_id
+
+
+def edit_line(conn, line_id, column, value):
+    return refusal(conn, f"UPDATE bank_statement_line SET {column} = ? WHERE statement_line_id = ?", (value, line_id))
+
+
+LINE_EDITS = [("amount_cents", -2505),  # the $250.50 line changed to $25.05
+              ("posted_date", "2026-03-04"), ("source", "Feed")]  # on a CSV import, so the PDF pairing does not refuse
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+@pytest.mark.parametrize("column, value", LINE_EDITS)
+def test_a_line_of_a_finished_import_cannot_change(conn, status, column, value):
+    _, _, line_id = finished(conn, status, file_format="CSV")
+    assert edit_line(conn, line_id, column, value) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"
+    assert conn.execute("SELECT amount_cents, posted_date, source FROM bank_statement_line WHERE statement_line_id = ?",
+                        (line_id,)).fetchone()[:] == (-25050, "2026-03-03", "File")
+
+
+@pytest.mark.parametrize("column, value", LINE_EDITS)
+def test_the_same_change_on_an_imported_batch_is_allowed(conn, column, value):
+    _, _, line_id = finished(conn, "Imported", file_format="CSV")
+    assert edit_line(conn, line_id, column, value) is None
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_a_finished_import_gains_and_loses_no_lines(conn, status):
+    bank_id, batch_id, line_id = finished(conn, status)
+    assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=0, fingerprint="fp-new")) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"
+    assert refusal(conn, "DELETE FROM bank_statement_line WHERE statement_line_id = ?", (line_id,)) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"
+    assert conn.execute("SELECT COUNT(*) FROM bank_statement_line WHERE import_batch_id = ?", (batch_id,)).fetchone()[0] == 1
+
+
+def test_an_imported_batch_gains_and_loses_lines(conn):
+    bank_id, batch_id, line_id = finished(conn, "Imported")
+    assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=0, fingerprint="fp-new")) is None
+    assert refusal(conn, "DELETE FROM bank_statement_line WHERE statement_line_id = ?", (line_id,)) is None
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_no_line_moves_into_or_out_of_a_finished_import(conn, status):
+    bank_id, batch_id, line_id = finished(conn, status)
+    open_batch = stated(conn, bank_id, total=0)  # another PDF import, still Imported
+    loose = conn.execute(*line(bank_id, source="PDF", import_batch_id=open_batch, fingerprint="fp-loose")).lastrowid
+    assert edit_line(conn, line_id, "import_batch_id", open_batch) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"  # out
+    assert edit_line(conn, loose, "import_batch_id", batch_id) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"  # in
+    other_open = stated(conn, bank_id, total=0)
+    assert edit_line(conn, loose, "import_batch_id", other_open) is None  # between two open imports
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_matching_and_coding_a_line_stay_allowed(conn, status):
+    _, _, line_id = finished(conn, status)
+    for sql in ("UPDATE bank_statement_line SET status = 'Excluded', excluded_by = 1, excluded_at = '2026-04-01', "
+                "exclude_reason = 'Duplicate' WHERE statement_line_id = ?",
+                "UPDATE bank_statement_line SET status = 'For review', excluded_by = NULL, excluded_at = NULL, "
+                "exclude_reason = NULL WHERE statement_line_id = ?",
+                "UPDATE bank_statement_line SET status = 'Posted', posted_by = 1, posted_at = '2026-04-01', "
+                "description = 'Card fee', payee_text = 'Bank', row_version = row_version + 1 WHERE statement_line_id = ?",
+                "UPDATE bank_statement_line SET amount_cents = -25050, posted_date = '2026-03-03', source = 'PDF' "
+                "WHERE statement_line_id = ?"):  # the locked columns written back unchanged
+        assert refusal(conn, sql, (line_id,)) is None, sql
+
+
+FIGURES = ["statement_beginning_balance_cents", "statement_lines_total_cents", "statement_ending_balance_cents"]
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+@pytest.mark.parametrize("column", FIGURES)
+def test_the_balance_figures_of_a_finished_import_are_locked(conn, status, column):
+    _, batch_id, _ = finished(conn, status, file_format="CSV")  # no tie-out CHECK, so only the lock can refuse
+    assert refusal(conn, f"UPDATE import_batch SET {column} = 777 WHERE batch_id = ?", (batch_id,)) == "The balance figures of a finished statement import cannot be edited"
+    assert refusal(conn, f"UPDATE import_batch SET {column} = {column} WHERE batch_id = ?", (batch_id,)) is None
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_a_finished_pdf_cannot_be_re_tied(conn, status):
+    _, batch_id, _ = finished(conn, status)  # beginning and ending moved together still tie out
+    assert refusal(conn, "UPDATE import_batch SET statement_beginning_balance_cents = 0, "
+                         "statement_ending_balance_cents = -25050 WHERE batch_id = ?", (batch_id,)) == "The balance figures of a finished statement import cannot be edited"
+
+
+@pytest.mark.parametrize("column", FIGURES)
+def test_an_imported_batchs_figures_can_be_edited(conn, column):
+    _, batch_id, _ = finished(conn, "Imported", file_format="CSV")
+    assert refusal(conn, f"UPDATE import_batch SET {column} = 777 WHERE batch_id = ?", (batch_id,)) is None
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_undo_import_works_on_a_finished_import(conn, status):
+    _, batch_id, line_id = finished(conn, status)
+    assert refusal(conn, "UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (batch_id,)) is None
+    assert refusal(conn, "DELETE FROM bank_statement_line WHERE import_batch_id = ?", (batch_id,)) is None  # then its lines
+    assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == "Voided"
+    assert conn.execute("SELECT COUNT(*) FROM bank_statement_line WHERE statement_line_id = ?", (line_id,)).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_an_import_moved_back_is_editable_and_checked_again(conn, status):
+    _, batch_id, line_id = finished(conn, status)
+    assert complete(conn, batch_id, "Imported") is None
+    assert edit_line(conn, line_id, "amount_cents", -2505) is None
+    assert refusal(conn, "UPDATE import_batch SET statement_beginning_balance_cents = 2000000, "
+                         "statement_ending_balance_cents = 1974950 WHERE batch_id = ?", (batch_id,)) is None
+    assert complete(conn, batch_id, status) == "A statement import is complete only when its lines add up to its stated lines total"
+    assert edit_line(conn, line_id, "amount_cents", -25050) is None
+    assert complete(conn, batch_id, status) is None
+    assert edit_line(conn, line_id, "amount_cents", -2505) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"  # locked again
