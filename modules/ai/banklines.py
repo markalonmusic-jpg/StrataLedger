@@ -2,7 +2,7 @@
 roadmap section 8). Pure functions over ports with in-memory fakes; no bank table, service or view exists yet.
 
 * `clean_merchant(description)`: a merchant name, or None for the kinds classified locally (checks, ATM, transfers,
-  person-to-person payments, payroll, tax, loans, interest, bank fees, wires). None means no look-up is ever made.
+  person-to-person payments, payroll, payroll-provider fees, tax, loans, interest, bank fees, wires). None means no look-up is ever made.
 * `CATEGORIES`: the fixed category list. `CATEGORY_ACCOUNT_ROLES`: category to account role (a proposal).
 * `propose_coding(line, ports)`: Match, Rule, History, Assistant, else "Not sure"; the first that answers wins.
 * `suggest_rule(merchant, accepted)`: a rule proposal for a person to save; nothing is saved here.
@@ -18,9 +18,13 @@ from datetime import date
 # The kinds classified locally, never looked up. A person-to-person payment carries a person's name.
 CHECK, ATM, TRANSFER, PERSON_TO_PERSON, PAYROLL, TAX, LOAN, INTEREST, BANK_FEE, WIRE = (
     "check", "atm", "transfer", "person_to_person", "payroll", "tax", "loan", "interest", "bank_fee", "wire")
-LOCAL_KINDS = (CHECK, ATM, TRANSFER, PERSON_TO_PERSON, PAYROLL, TAX, LOAN, INTEREST, BANK_FEE, WIRE)
+PAYROLL_SERVICE = "payroll_service"     # the payroll provider's own fee (build prompt 9, item 2)
+LOCAL_KINDS = (CHECK, ATM, TRANSFER, PERSON_TO_PERSON, PAYROLL, PAYROLL_SERVICE, TAX, LOAN, INTEREST, BANK_FEE, WIRE)
 
 _KIND_PATTERNS = (     # in this order: a Zelle "transfer" is person to person, a wire fee is a fee
+    # A Gusto, ADP or Paychex line that also says fee, invoice or service is the provider's fee, not a payroll debit
+    # (build prompt 9, item 2); first, so "GUSTO SERVICE FEE" is not a bank fee either.
+    (PAYROLL_SERVICE, r"(?=.*\b(GUSTO|ADP|PAYCHEX)\b)(?=.*\b(FEES?|INVOICES?|INV|SERVICES?)\b)"),
     (PERSON_TO_PERSON, r"\b(ZELLE|VENMO|CASH ?APP|SQUARE ?CASH|APPLE ?CASH|PAYPAL ?(INST ?)?XFER|PAYPAL ?TRANSFER|"
                        r"POPMONEY|REMITLY|WESTERN ?UNION|MONEYGRAM)\b"),
     (BANK_FEE, r"\b(SERVICE ?(CHARGE|FEE)|MONTHLY ?(MAINTENANCE ?)?FEE|MAINTENANCE ?FEE|OVERDRAFT|NSF|"
@@ -135,7 +139,7 @@ CATEGORY_ACCOUNT_ROLES = {
 
 # PROPOSAL, OWNER TO CONFIRM: the local kinds with an obvious category. The others (checks, ATM, transfers,
 # person-to-person, payroll, loans, interest, wires) get no proposal: a person codes them.
-LOCAL_KIND_CATEGORIES = {BANK_FEE: "bank_fees", TAX: "taxes"}
+LOCAL_KIND_CATEGORIES = {BANK_FEE: "bank_fees", TAX: "taxes", PAYROLL_SERVICE: "payroll_service"}
 
 
 def category_or_unknown(reply):

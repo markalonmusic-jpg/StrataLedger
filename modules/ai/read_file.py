@@ -5,7 +5,8 @@
 The gate, the read (with its one retry), the usage rows, the checks, the result. The gate runs before every call,
 the retry included (owner 12/01 21:30, build prompt 8 A2): a refusal makes no call and writes no row, and a refusal
 before the retry stops the read there with the cap's sentence. Every call that was made writes its own row with what
-it used, whatever its outcome. Today's date comes from the context (H2). Nothing here writes a draft: that is the
+it used, whatever its outcome; a cut-off reply with no count is recorded at the estimate, as statements are (build
+prompt 9, item 3). Today's date comes from the context (H2). Nothing here writes a draft: that is the
 capture service's job, with `serialize.to_fields_json`.
 
 The estimate for one call is sized from the file (planning figures, statement_file.py's per-page tokens): a PDF's
@@ -18,7 +19,7 @@ from modules.ai import gate
 from modules.ai.gemini import MAX_FILE_BYTES, TOO_BIG
 from modules.ai.pages import visible_page_count
 from modules.ai.ports import cost_millicents
-from modules.ai.reader import STOPPED, read_document, summary_for
+from modules.ai.reader import CUT_OFF, STOPPED, read_document, summary_for
 from modules.ai.statement_file import FIXED_INPUT_TOKENS, TOKENS_PER_PAGE, TOKENS_PER_PAGE_DEFAULT
 
 ESTIMATE_OUTPUT_TOKENS = 4_000
@@ -60,13 +61,16 @@ def read_file(context, ports, provider, key_provider, file_bytes, mime_type, typ
     ports = replace(ports, key=key_provider)
     settings = ports.settings.get(context.company_id)
     price = ports.prices.get(settings.provider, settings.model) if settings.model else None
-    estimate = cost_millicents(price, *estimate_tokens(settings.provider, file_bytes, mime_type)) if price else None
+    tokens = estimate_tokens(settings.provider, file_bytes, mime_type)
+    estimate = cost_millicents(price, *tokens) if price else None
     rows = []
 
     def before_call():
         return gate.check_before_read(context, ports, estimate).refusal
 
     def after_call(tokens_in, tokens_out, outcome_word):
+        if outcome_word == CUT_OFF:             # no count from the provider: the estimate, never zero (prompt 9, 3)
+            tokens_in, tokens_out = tokens_in or tokens[0], tokens_out or tokens[1]
         rows.append(gate.record_usage(context, ports, provider=settings.provider, model=settings.model,
                                       form_code=FORM_CODES[type_hint], input_tokens=tokens_in, output_tokens=tokens_out,
                                       cost_millicents=cost_millicents(price, tokens_in, tokens_out),

@@ -13,11 +13,12 @@ from modules.ai import checks as C
 from modules.ai import fields as F
 from modules.ai import validator as V
 from modules.ai.pages import known_page_count
-from modules.ai.provider import ProviderError
+from modules.ai.provider import CutOffError, ProviderError
 from modules.ai.vendor_intake import intake_checks
 
 MAX_ATTEMPTS = 2
 STOPPED = "stopped"           # the kind of a read stopped before a call by `before_call` (build prompt 8, A2)
+CUT_OFF = "failed: cut_off"   # the outcome word of a cut-off call, as statement.CUT_OFF (build prompt 9, item 3)
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, dat
             failure = V.ReadFailure(V.PROVIDER, retry_allowed=False, detail="the provider did not answer",
                                     message=str(error), status=error.status)
             used_in, used_out = int(getattr(error, "input_tokens", 0) or 0), int(getattr(error, "output_tokens", 0) or 0)
-            after_call(used_in, used_out, outcome_word(failure))
+            after_call(used_in, used_out, CUT_OFF if isinstance(error, CutOffError) else outcome_word(failure))
             return ReadOutcome(failure, attempt, tokens_in + used_in, tokens_out + used_out)
         tokens_in += int(reply.input_tokens or 0)
         tokens_out += int(reply.output_tokens or 0)

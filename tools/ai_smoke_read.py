@@ -15,7 +15,9 @@ The owner runs it by hand with MADE-UP documents only:
 * It prints the checked fields (tax ID masked), the "All match / N to check" label with reasons, the token counts and,
   when --price-in and --price-out are given (cents per million tokens, from Google's current price page), the cost.
 * --categorize "RAW BANK DESCRIPTION" prints the cleaned merchant; with --test-data-only, a stored key and --model it
-  also asks the model for its category (the name and the category list only; no web search). It never asks for a key.
+  also asks the model for its category (the name and the category list only). It prints whether the knowledge step
+  answered, whether a search ran, and the category. Only with --search, and only on Claude, does a merchant the model
+  did not know get one web search for the cleaned name (build prompt 9). It never asks for a key.
 * --batch <folder> --out <folder> reads every .pdf, .png and .jpg in the folder, the type taken from the file name's
   first word (bill, ticket, intake or w9, statement), and writes one result file per document and summary.csv. For
   statements, --account-last4-map "card=9031,default=4417" gives the last 4 digits by a word in the file name. It
@@ -53,11 +55,11 @@ if str(ROOT) not in sys.path:
 from modules import platform_support  # noqa: E402
 from modules.ai import fields, https, statement_fields  # noqa: E402
 from modules.ai.ai_key import AiKeyStore  # noqa: E402
-from modules.ai.banklines import clean_merchant, local_kind  # noqa: E402
+from modules.ai.banklines import UNKNOWN, clean_merchant, local_kind  # noqa: E402
 from modules.ai.gemini import SCHEMA_STYLES  # noqa: E402
 from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
 from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
-from modules.ai.ports import Price, cost_millicents  # noqa: E402
+from modules.ai.ports import SEARCH_PRICE_DEFAULTS, Price, cost_millicents  # noqa: E402
 from modules.ai.provider import ProviderError  # noqa: E402
 from modules.ai.reader import read_document, summary_for  # noqa: E402
 from modules.ai.schema_forms import FORMS, FORM_TYPES, form_reply_schema  # noqa: E402
@@ -101,7 +103,10 @@ def _arguments(argv):
                         help="send each candidate reply schema for --type with a tiny made-up text; no document")
     parser.add_argument("--categorize", metavar="DESCRIPTION",
                         help="print the cleaned merchant of one bank description; with a stored key, --model and "
-                             "--test-data-only, also its category (no web search)")
+                             "--test-data-only, also its category")
+    parser.add_argument("--search", action="store_true",
+                        help="with --categorize: allow one web search when the model does not know the merchant "
+                             "(Claude only; the app's switch, for this tool only)")
     return parser.parse_args(argv)
 
 
@@ -393,18 +398,40 @@ def _categorize(args):
     store = _store(args)
     if not store.has_key():
         return 0
+    reader = _reader(args, store, args.model)
     try:
-        category, tokens_in, tokens_out = _reader(args, store, args.model).categorize_merchant(merchant)
+        category, tokens_in, tokens_out = reader.categorize_merchant(merchant)
     except ProviderError as error:
         print(f"Not looked up: {error}")
         if error.status is not None:
             print(f"HTTP status {error.status}.")
         return 1
-    print(f"Category: {category}. Tokens: {tokens_in} in, {tokens_out} out.")
-    if args.price_in is not None and args.price_out is not None:
-        cost = cost_millicents(Price(args.price_in, args.price_out), tokens_in, tokens_out)
+    known = category != UNKNOWN
+    print(f"Knowledge step: {'answered' if known else 'did not know'}. Tokens: {tokens_in} in, {tokens_out} out.")
+    price = Price(args.price_in, args.price_out, SEARCH_PRICE_DEFAULTS.get(DISPLAY_NAMES[args.provider])) \
+        if args.price_in is not None and args.price_out is not None else None
+    cost = cost_millicents(price, tokens_in, tokens_out) if price else 0
+    search = getattr(reader, "search_merchant", None)
+    code = 0
+    if known:
+        print("Search: not needed.")
+    elif not args.search:
+        print("Search: not run (add --search to allow one).")
+    elif not callable(search):
+        print(f"Search: not run ({DISPLAY_NAMES[args.provider]} makes no search call).")
+    else:
+        try:
+            category, tokens_in, tokens_out, searches = search(merchant)
+        except ProviderError as error:
+            print(f"Search: failed: {error}" + (f" (HTTP status {error.status})." if error.status is not None else ""))
+            code = 1
+        else:
+            print(f"Search: ran ({searches} searches). Tokens: {tokens_in} in, {tokens_out} out.")
+            cost += cost_millicents(price, tokens_in, tokens_out, web_searches=searches) if price else 0
+    print(f"Category: {category}.")
+    if price:
         print(f"Estimated cost: {cost / 1000:.3f} cents.")
-    return 0
+    return code
 
 
 def main(argv=None):

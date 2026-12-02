@@ -5,14 +5,15 @@ gate needs; the database-backed versions come with the 2.9 baseline and must kee
 
 Costs are estimates in integer **millicents** (1/1000 of a cent): one reader call costs a fraction of a cent, so whole
 cents would overstate it several times. Caps are set in cents (Area 20: `monthly_cap_cents`, default 2500) and compared
-in millicents. Prices are cents per million tokens, from the price table, never written into code.
+in millicents. Prices are cents per million tokens, from the price table, never written into code; the one exception is the stand-in default for Claude's web search fee
+(SEARCH_PRICE_DEFAULTS, build prompt 9 item 5), which the real table seeds and an Admin may edit.
 
 One month for usage (build prompt 8, A4): a row's `month` is the company's local month ("YYYY-MM" of the context's
 `today`), and the caps sum by it; `used_at` stays the UTC time. Note for the real `ai_usage` table (Area 20): store
 the same local month on each row (or the company's local date) and sum by it, never by the UTC month of `used_at`,
 so a call late on the last evening of a month counts in the month the company sees.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 MILLICENTS_PER_CENT = 1000
@@ -103,9 +104,19 @@ class InMemoryUsage:
         self.rows.append(row)
 
 
+SEARCH_PRICE_DEFAULTS = {"Anthropic Claude": 1_000}  # planning figure, Admin-editable: Anthropic's listed $10 per
+#                                                     1,000 web searches (build prompt 9, item 5); Gemini makes none
+
+
 @dataclass
 class InMemoryPrices:
+    """(provider, model) -> Price. A Claude price with no search fee of its own gets the default above; a price that
+    names one keeps it. No price at all is still None, so no call and no search."""
     by_model: dict = field(default_factory=dict)        # (provider, model) -> Price
 
     def get(self, provider, model):
-        return self.by_model.get((provider, model))
+        price = self.by_model.get((provider, model))
+        default = SEARCH_PRICE_DEFAULTS.get(provider)
+        if price is not None and price.web_search_cents_per_thousand is None and default is not None:
+            return replace(price, web_search_cents_per_thousand=default)
+        return price

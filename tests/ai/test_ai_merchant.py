@@ -284,7 +284,8 @@ def test_the_tool_with_a_key_prints_the_category(offline, monkeypatch, capsys, p
     assert ai_smoke_read.main(["--categorize", "SQ *JOES SUPPLY TACOMA WA 1234", "--test-data-only", "--model", "m-1",
                                "--provider", provider]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("Merchant: Joes Supply\nCategory: building_materials. Tokens: ")
+    assert out.startswith("Merchant: Joes Supply\nKnowledge step: answered. Tokens: ")
+    assert out.endswith("Search: not needed.\nCategory: building_materials.\n")
     assert json.loads(wire.bodies[0]) == expected_body(ClaudeReader if provider == "claude" else GeminiReader,
                                                        "Joes Supply")
     assert "k-1" not in out

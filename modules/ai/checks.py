@@ -145,6 +145,9 @@ def bill_checks(read):
 def ticket_checks(read):
     """Notes on the ticket and on a line become a question to the PM (contract 3.3). The PO is never changed."""
     found = []
+    yards = (read.fields.get("ready_mix") or {}).get("yards")
+    if not read.fields["lines"] and (yards is None or yards.value is None):     # build prompt 9, item 1
+        found.append(Check("no_quantities", None, "No quantities were read."))
     if read.fields["notes_on_ticket"].value:
         found.append(Check("ticket_note", "notes_on_ticket",
                            "The ticket has a note (damage or shortage); ask the PM."))

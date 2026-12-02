@@ -15,7 +15,8 @@ the cache is asked first, so each merchant is asked once per company; then the g
 gate as a reader call: authorize ai.use, the switches, the key, the paid plan, the model, the price and the caps); then
 one call and its usage row, and the search call when it applies (form `lookup.merchant_search`). A failed call is
 recorded and gives None; a search that fails or is not allowed by the gate gives `unknown` and is not cached, so a
-later line asks again.
+later line asks again. The knowledge step's own `unknown` is cached on its own (build prompt 9, item 4), so that later
+line retries only the search, not the knowledge call.
 """
 from dataclasses import dataclass, field
 
@@ -37,14 +38,23 @@ SEARCH_OUTPUT_TOKENS = 1_024
 
 @dataclass
 class InMemoryMerchantCache:
-    """(company id, merchant) -> category. The database-backed one comes with the bank tables."""
+    """(company id, merchant) -> category. The database-backed one comes with the bank tables. `model_unknown` holds,
+    on its own, the merchants the knowledge step could not place (build prompt 9, item 4): a later line for one of
+    them retries only the search, never the knowledge call."""
     entries: dict = field(default_factory=dict)
+    model_unknown: set = field(default_factory=set)
 
     def get(self, company_id, merchant):
         return self.entries.get((company_id, merchant.casefold()))
 
     def put(self, company_id, merchant, category):
         self.entries[(company_id, merchant.casefold())] = category
+
+    def model_knew_nothing(self, company_id, merchant):
+        return (company_id, merchant.casefold()) in self.model_unknown
+
+    def put_model_unknown(self, company_id, merchant):
+        self.model_unknown.add((company_id, merchant.casefold()))
 
 
 class FakeMerchantProvider:
@@ -86,6 +96,25 @@ def lookup_merchant(context, ports, provider, name, *, cache):
     if cached is not None:
         return cached
     price = ports.prices.get(settings.provider, settings.model) if settings.model else None
+    search = getattr(provider, "search_merchant", None)
+    if cache.model_knew_nothing(context.company_id, name):
+        category = UNKNOWN                             # asked before: only the search is retried (prompt 9, item 4)
+    else:
+        category = _ask_model(context, ports, settings, price, provider, name)
+        if category is None:
+            return None
+        if category == UNKNOWN and callable(search):
+            cache.put_model_unknown(context.company_id, name)
+    if category == UNKNOWN and callable(search):
+        category = _search(context, ports, settings, price, search, name)
+        if category is None:
+            return UNKNOWN                             # the search did not happen or failed: not cached
+    cache.put(context.company_id, name, category)
+    return category
+
+
+def _ask_model(context, ports, settings, price, provider, name):
+    """The knowledge call: a category, or None when the gate refuses it or it fails."""
     estimate = cost_millicents(price, INPUT_TOKENS, OUTPUT_TOKENS) if price else None
     if not gate.check_before_read(context, ports, estimate).ok:
         return None
@@ -95,15 +124,8 @@ def lookup_merchant(context, ports, provider, name, *, cache):
         word = "failed: provider" + (f" {error.status}" if error.status is not None else "")
         _record(context, ports, settings, price, 0, 0, word)
         return None
-    category = category_or_unknown(category)
     _record(context, ports, settings, price, tokens_in, tokens_out, "read")
-    search = getattr(provider, "search_merchant", None)
-    if category == UNKNOWN and callable(search):
-        category = _search(context, ports, settings, price, search, name)
-        if category is None:
-            return UNKNOWN                             # the search did not happen or failed: not cached
-    cache.put(context.company_id, name, category)
-    return category
+    return category_or_unknown(category)
 
 
 def _search(context, ports, settings, price, search, name):
