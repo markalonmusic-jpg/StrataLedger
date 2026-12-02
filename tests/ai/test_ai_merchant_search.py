@@ -25,7 +25,7 @@ PRICE = Price(input_cents_per_million=100, output_cents_per_million=500, web_sea
 @pytest.fixture
 def priced(setup):
     context, ports, company = setup
-    return context, replace(ports, prices=InMemoryPrices({("Google Gemini", "m-1"): PRICE})), company
+    return context, replace(ports, prices=InMemoryPrices({("gemini", "m-1"): PRICE})), company
 
 
 def look(setup, provider, name="Joes Supply", cache=None, settings=None):
@@ -68,7 +68,7 @@ def test_with_the_cap_reached_before_the_search_no_search(priced, monkeypatch):
     seen, real = [], gate.check_before_read
     monkeypatch.setattr(gate, "check_before_read", lambda c, p, e: seen.append(e) or real(c, p, e))
     knowledge = cost_millicents(PRICE, 400, 20)
-    ports.usage.append(UsageRow(context.now, context.company_id, 999, "Google Gemini", "m-1", "read.any", 1, 1,
+    ports.usage.append(UsageRow(context.now, context.company_id, 999, "gemini", "m-1", "read.any", 1, 1,
                                 2_500_000 - knowledge - estimate + 1, "read", "2026-12"))    # room for one call only
     fake, cache = M.FakeMerchantProvider({}, search={"Joes Supply": "fuel"}), M.InMemoryMerchantCache()
     assert look(priced, fake, cache=cache) == B.UNKNOWN

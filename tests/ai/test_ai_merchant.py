@@ -22,7 +22,7 @@ from tools import ai_smoke_read
 
 TODAY = "2026-12-01"
 PRICE = Price(input_cents_per_million=100, output_cents_per_million=500)
-ON = AiSettings(assistant_on=True, paid_plan_confirmed=True, model="m-1", secret_ref="c1", lookup_merchants=True)
+ON = AiSettings(provider="gemini", assistant_on=True, paid_plan_confirmed=True, model="m-1", secret_ref="c1", lookup_merchants=True)
 COMPANY_NAME = "Made-Up Builders LLC"
 
 
@@ -34,7 +34,7 @@ def setup(world):
     context = replace(world.ctx(user, "PARENT", origin="Agent"), now=TODAY + "T15:04:05+00:00", today=TODAY)
     company = world.company_id("PARENT")
     ports = AiPorts(settings=InMemorySettings({company: ON}), usage=InMemoryUsage(),
-                    prices=InMemoryPrices({("Google Gemini", "m-1"): PRICE}), key=FakeKeyStore("k-1"))
+                    prices=InMemoryPrices({("gemini", "m-1"): PRICE}), key=FakeKeyStore("k-1"))
     return context, ports, company
 
 
@@ -88,7 +88,7 @@ def test_a_role_without_ai_use_is_refused(world):
     user = world.user("bo")
     context = replace(world.ctx(user, "PARENT", origin="Agent"), now=TODAY + "T15:04:05+00:00", today=TODAY)
     ports = AiPorts(settings=InMemorySettings({world.company_id("PARENT"): ON}), usage=InMemoryUsage(),
-                    prices=InMemoryPrices({("Google Gemini", "m-1"): PRICE}), key=FakeKeyStore("k-1"))
+                    prices=InMemoryPrices({("gemini", "m-1"): PRICE}), key=FakeKeyStore("k-1"))
     fake = M.FakeMerchantProvider({"Joes Supply": "fuel"})
     assert M.lookup_merchant(context, ports, fake, "Joes Supply", cache=M.InMemoryMerchantCache()) is None
     assert fake.asked == []

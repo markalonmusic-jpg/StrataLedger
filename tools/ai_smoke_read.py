@@ -408,7 +408,7 @@ def _categorize(args):
         return 1
     known = category != UNKNOWN
     print(f"Knowledge step: {'answered' if known else 'did not know'}. Tokens: {tokens_in} in, {tokens_out} out.")
-    price = Price(args.price_in, args.price_out, SEARCH_PRICE_DEFAULTS.get(DISPLAY_NAMES[args.provider])) \
+    price = Price(args.price_in, args.price_out, SEARCH_PRICE_DEFAULTS.get(args.provider)) \
         if args.price_in is not None and args.price_out is not None else None
     cost = cost_millicents(price, tokens_in, tokens_out) if price else 0
     search = getattr(reader, "search_merchant", None)

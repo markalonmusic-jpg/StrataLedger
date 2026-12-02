@@ -139,7 +139,7 @@ def test_the_reader_names_a_cut_off_call_as_statements_do():
 
 def test_a_cut_off_reply_with_no_count_is_recorded_at_the_estimate(gate_setup):
     _, context, ports = gate_setup
-    tokens = RF.estimate_tokens("Google Gemini", PDF, "application/pdf")
+    tokens = RF.estimate_tokens("gemini", PDF, "application/pdf")
     result = RF.read_file(context, ports, FakeProvider([CutOffError("cut")]), ports.key, PDF, "application/pdf",
                           "vendor_bill")
     (row,) = result.rows
@@ -149,7 +149,7 @@ def test_a_cut_off_reply_with_no_count_is_recorded_at_the_estimate(gate_setup):
 
 def test_a_cut_off_reply_with_counts_keeps_them_and_fills_only_a_missing_one(gate_setup):
     _, context, ports = gate_setup
-    tokens = RF.estimate_tokens("Google Gemini", PDF, "application/pdf")
+    tokens = RF.estimate_tokens("gemini", PDF, "application/pdf")
     result = RF.read_file(context, ports, FakeProvider([CutOffError("cut", 700, 0)]), ports.key, PDF,
                           "application/pdf", "vendor_bill")
     assert (result.rows[0].input_tokens, result.rows[0].output_tokens) == (700, tokens[1])
@@ -173,7 +173,7 @@ SEARCH_PRICE = Price(input_cents_per_million=100, output_cents_per_million=500, 
 @pytest.fixture
 def priced(setup):
     context, ports, company = setup
-    return context, replace(ports, prices=InMemoryPrices({("Google Gemini", "m-1"): SEARCH_PRICE})), company
+    return context, replace(ports, prices=InMemoryPrices({("gemini", "m-1"): SEARCH_PRICE})), company
 
 
 def look(setup, provider, cache, name="Joes Supply"):
@@ -205,7 +205,7 @@ def test_after_the_cap_stopped_the_search_a_later_line_retries_only_the_search(p
     context, ports, company = priced
     estimate = cost_millicents(SEARCH_PRICE, M.SEARCH_INPUT_TOKENS, M.SEARCH_OUTPUT_TOKENS, web_searches=1)
     knowledge = cost_millicents(SEARCH_PRICE, 400, 20)
-    ports.usage.append(UsageRow(context.now, company, 999, "Google Gemini", "m-1", "read.any", 1, 1,
+    ports.usage.append(UsageRow(context.now, company, 999, "gemini", "m-1", "read.any", 1, 1,
                                 2_500_000 - knowledge - estimate + 1, "read", "2026-12"))
     fake, cache = M.FakeMerchantProvider({}, search={"Joes Supply": "fuel"}), M.InMemoryMerchantCache()
     assert look(priced, fake, cache) == B.UNKNOWN and fake.searched == []
@@ -249,20 +249,20 @@ def test_a_failed_knowledge_call_is_not_cached_either_way(priced):
 # --- 5. The search price -----------------------------------------------------------------------------------------------
 
 def test_claude_gets_the_search_fee_by_default_and_a_set_one_is_kept():
-    assert SEARCH_PRICE_DEFAULTS == {"Anthropic Claude": 1_000}
-    prices = InMemoryPrices({("Anthropic Claude", "m-1"): Price(100, 500), ("Anthropic Claude", "m-2"): Price(1, 1, 700),
-                             ("Google Gemini", "g-1"): Price(100, 500)})
-    assert prices.get("Anthropic Claude", "m-1").web_search_cents_per_thousand == 1_000
-    assert cost_millicents(prices.get("Anthropic Claude", "m-1"), 0, 0, web_searches=1) == 1_000   # $10 / 1,000 = 1 cent
-    assert prices.get("Anthropic Claude", "m-2").web_search_cents_per_thousand == 700
-    assert prices.get("Google Gemini", "g-1").web_search_cents_per_thousand is None
-    assert prices.get("Anthropic Claude", "unknown-model") is None                       # no price: no call, no search
+    assert SEARCH_PRICE_DEFAULTS == {"claude": 1_000}
+    prices = InMemoryPrices({("claude", "m-1"): Price(100, 500), ("claude", "m-2"): Price(1, 1, 700),
+                             ("gemini", "g-1"): Price(100, 500)})
+    assert prices.get("claude", "m-1").web_search_cents_per_thousand == 1_000
+    assert cost_millicents(prices.get("claude", "m-1"), 0, 0, web_searches=1) == 1_000   # $10 / 1,000 = 1 cent
+    assert prices.get("claude", "m-2").web_search_cents_per_thousand == 700
+    assert prices.get("gemini", "g-1").web_search_cents_per_thousand is None
+    assert prices.get("claude", "unknown-model") is None                       # no price: no call, no search
 
 
 def test_with_no_price_at_all_there_is_still_no_search(setup):
     context, ports, company = setup
     claude = replace(ports, prices=InMemoryPrices({}),
-                     settings=type(ports.settings)({company: replace(ON, provider="Anthropic Claude")}))
+                     settings=type(ports.settings)({company: replace(ON, provider="claude")}))
     fake = M.FakeMerchantProvider({}, search={"Joes Supply": "fuel"})
     assert M.lookup_merchant(context, claude, fake, "Joes Supply", cache=M.InMemoryMerchantCache()) is None
     assert fake.asked == fake.searched == []
@@ -270,8 +270,8 @@ def test_with_no_price_at_all_there_is_still_no_search(setup):
 
 def test_a_claude_price_with_no_search_fee_of_its_own_can_search(setup):
     context, ports, company = setup
-    claude = replace(ports, prices=InMemoryPrices({("Anthropic Claude", "m-1"): Price(100, 500)}),
-                     settings=type(ports.settings)({company: replace(ON, provider="Anthropic Claude")}))
+    claude = replace(ports, prices=InMemoryPrices({("claude", "m-1"): Price(100, 500)}),
+                     settings=type(ports.settings)({company: replace(ON, provider="claude")}))
     fake = M.FakeMerchantProvider({}, search={"Joes Supply": "fuel"})
     assert M.lookup_merchant(context, claude, fake, "Joes Supply", cache=M.InMemoryMerchantCache()) == "fuel"
     assert claude.usage.rows[-1].web_searches == 1 and claude.usage.rows[-1].cost_millicents >= 1_000

@@ -71,16 +71,16 @@ def test_no_printed_subtotal_is_not_marked():
 
 def test_the_fixed_estimate_is_gone_and_the_estimate_is_sized_from_the_file():
     assert not hasattr(RF, "ESTIMATE_INPUT_TOKENS")
-    per_page = TOKENS_PER_PAGE["Anthropic Claude"]
+    per_page = TOKENS_PER_PAGE["claude"]
     three = b"%PDF-1.4 << /Type /Pages /Kids [] /Count 3 >>"
-    assert RF.estimate_tokens("Anthropic Claude", three, "application/pdf")[0] == FIXED_INPUT_TOKENS + 3 * per_page
+    assert RF.estimate_tokens("claude", three, "application/pdf")[0] == FIXED_INPUT_TOKENS + 3 * per_page
     unknown = b"%PDF-1.4 " + b"x" * 250_000                   # no page tree shown: a page per started 100 KB
-    assert RF.estimate_tokens("Anthropic Claude", unknown, "application/pdf")[0] == FIXED_INPUT_TOKENS + 3 * per_page
+    assert RF.estimate_tokens("claude", unknown, "application/pdf")[0] == FIXED_INPUT_TOKENS + 3 * per_page
     image = b"x" * 1_500_000                                    # a page per started MB
-    assert RF.estimate_tokens("Google Gemini", image, "image/jpeg")[0] == \
-        FIXED_INPUT_TOKENS + 2 * TOKENS_PER_PAGE["Google Gemini"]
-    assert RF.estimate_tokens("Google Gemini", b"x", "image/png")[0] < \
-        RF.estimate_tokens("Google Gemini", image, "image/png")[0]
+    assert RF.estimate_tokens("gemini", image, "image/jpeg")[0] == \
+        FIXED_INPUT_TOKENS + 2 * TOKENS_PER_PAGE["gemini"]
+    assert RF.estimate_tokens("gemini", b"x", "image/png")[0] < \
+        RF.estimate_tokens("gemini", image, "image/png")[0]
 
 
 def test_the_gate_sees_the_estimate_for_this_file(setup, monkeypatch):
@@ -89,15 +89,15 @@ def test_the_gate_sees_the_estimate_for_this_file(setup, monkeypatch):
     monkeypatch.setattr(gate, "check_before_read", lambda c, p, e: seen.append(e) or real(c, p, e))
     big = b"%PDF-1.4 << /Type /Pages /Kids [] /Count 9 >>"
     RF.read_file(context, ports, FakeProvider([good_reply()]), ports.key, big, "application/pdf", "vendor_bill")
-    assert seen == [cost_millicents(PRICE, *RF.estimate_tokens("Google Gemini", big, "application/pdf"))]
+    assert seen == [cost_millicents(PRICE, *RF.estimate_tokens("gemini", big, "application/pdf"))]
 
 
 def test_a_retry_that_would_go_over_the_cap_is_stopped_before_it_is_sent(setup):
     _, context, ports = setup
-    estimate = cost_millicents(PRICE, *RF.estimate_tokens("Google Gemini", PDF, "application/pdf"))
+    estimate = cost_millicents(PRICE, *RF.estimate_tokens("gemini", PDF, "application/pdf"))
     first_call = ProviderReply("not json", 100_000, 10_000)             # refused; its own cost is 5,500 millicents
     used = cost_millicents(PRICE, 100_000, 10_000)
-    ports.usage.append(UsageRow(NOW, context.company_id, 999, "Google Gemini", "m", "read.any", 1, 1,
+    ports.usage.append(UsageRow(NOW, context.company_id, 999, "gemini", "m", "read.any", 1, 1,
                                 2_500_000 - estimate - used + 1, "read", "2026-12"))   # the first call fits, just
     fake = FakeProvider([first_call, good_reply()])
     result = RF.read_file(context, ports, fake, ports.key, PDF, "application/pdf", "vendor_bill")
@@ -173,7 +173,7 @@ def test_a_statement_lines_direction_too():
 def test_a_call_late_on_the_last_local_evening_counts_in_that_local_month(setup):
     _, context, ports = setup
     evening = replace(context, today="2026-11-30", now="2026-12-01T05:30:00+00:00")   # 9:30 PM Pacific
-    row = gate.record_usage(evening, ports, provider="Google Gemini", model="m", form_code="read.any",
+    row = gate.record_usage(evening, ports, provider="gemini", model="m", form_code="read.any",
                             input_tokens=1, output_tokens=1, cost_millicents=2_500_000, outcome="read")
     assert row.month == "2026-11" and row.used_at == "2026-12-01T05:30:00+00:00"
     assert ports.usage.month_to_date(context.company_id, "2026-11") == 2_500_000

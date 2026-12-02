@@ -16,8 +16,9 @@ from modules.ai.ports import cost_millicents
 from modules.ai.statement import CUT_OFF, read_statement
 
 FORM_CODE = "read.bank_statement"
-TOKENS_PER_PAGE = {"Google Gemini": 1_120, "Anthropic Claude": 4_568}
-TOKENS_PER_PAGE_DEFAULT = 4_568
+TOKENS_PER_PAGE = {"gemini": 1_120, "claude": 4_568}   # by provider code (build prompt 10)
+TOKENS_PER_PAGE_DEFAULT = 4_568     # OpenAI, and any other: OpenAI sends each PDF page as text and an image; no per-page
+#                                     figure was read, so the larger known one is used (errs high)
 FIXED_INPUT_TOKENS = 2_000          # the instruction, the schema and the request text
 OUTPUT_TOKENS = 16_000              # the larger of the two adapters' output limits
 

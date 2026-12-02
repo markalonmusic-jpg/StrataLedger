@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 MILLICENTS_PER_CENT = 1000
+PROVIDER_CODES = ("claude", "gemini", "openai")     # build prompt 10: the Admin picks one; there is no default
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ class AiSettings:
     read_company_records: bool = False             # the records switch (owner 11/30); not needed to read a file
     company_cap_cents: int = 2500
     person_cap_cents: Optional[int] = None         # optional per-person cap (owner O14)
-    provider: str = "Google Gemini"
+    provider: Optional[str] = None                 # claude, gemini or openai; none until the Admin chooses (prompt 10)
     model: Optional[str] = None
     secret_ref: Optional[str] = None
     date_order: str = "MDY"
@@ -104,15 +105,33 @@ class InMemoryUsage:
         self.rows.append(row)
 
 
-SEARCH_PRICE_DEFAULTS = {"Anthropic Claude": 1_000}  # planning figure, Admin-editable: Anthropic's listed $10 per
-#                                                     1,000 web searches (build prompt 9, item 5); Gemini makes none
+SEARCH_PRICE_DEFAULTS = {"claude": 1_000}  # planning figure, Admin-editable: Anthropic's listed $10 per 1,000 web
+#                                           searches (build prompt 9, item 5); Gemini and OpenAI make none
+
+# The price table's seed rows (build prompt 10): cents per million tokens, standard tier, the shortest-prompt tier where
+# a page lists tiers. PLANNING FIGURES, read 2026-12-02 from each provider's pricing page; Admin-editable later.
+#   Anthropic  https://platform.claude.com/docs/en/about-claude/pricing  (Haiku 5.5: prompts up to 100,000 tokens)
+#   Google     https://aistudio.google.com/docs/pricing                   (gemini-3.5-flash is not listed: no row)
+#   OpenAI     https://developers.openai.com/api/docs/pricing              (short context, up to 272K input tokens)
+SEED_PRICES = {
+    ("claude", "claude-haiku-5-5"): Price(10, 50),             # $0.10 / $0.50, read 2026-12-02
+    ("claude", "claude-sonnet-5-5"): Price(200, 1_000),        # $2 / $10, read 2026-12-02
+    ("gemini", "gemini-3.1-flash-lite"): Price(25, 150),       # $0.25 / $1.50, read 2026-12-02
+    ("openai", "gpt-6-luna"): Price(10, 50),                   # $0.10 / $0.50, read 2026-12-02
+    ("openai", "gpt-6.1-sol"): Price(200, 1_000),              # $2.00 / $10.00, read 2026-12-02
+}
 
 
 @dataclass
 class InMemoryPrices:
-    """(provider, model) -> Price. A Claude price with no search fee of its own gets the default above; a price that
-    names one keeps it. No price at all is still None, so no call and no search."""
-    by_model: dict = field(default_factory=dict)        # (provider, model) -> Price
+    """(provider code, model) -> Price. A Claude price with no search fee of its own gets the default above; a price
+    that names one keeps it. No price at all is still None, so no call and no search."""
+    by_model: dict = field(default_factory=dict)        # (provider code, model) -> Price
+
+    @classmethod
+    def seeded(cls):
+        """The stand-in table with the seed rows above."""
+        return cls(dict(SEED_PRICES))
 
     def get(self, provider, model):
         price = self.by_model.get((provider, model))

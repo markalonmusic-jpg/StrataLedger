@@ -366,10 +366,10 @@ def setup(world):
     world.role("PARENT", "USES_AI", ["ai.use"])
     world.grant(user, "PARENT", "USES_AI")
     context = replace(world.ctx(user, "PARENT", origin="Agent"), now=TODAY + "T15:04:05+00:00", today=TODAY)
-    on = AiSettings(assistant_on=True, paid_plan_confirmed=True, company_cap_cents=2500, model="m-1", secret_ref="c1")
+    on = AiSettings(provider="gemini", assistant_on=True, paid_plan_confirmed=True, company_cap_cents=2500, model="m-1", secret_ref="c1")
     company = world.company_id("PARENT")
     ports = AiPorts(settings=InMemorySettings({company: on}), usage=InMemoryUsage(),
-                    prices=InMemoryPrices({("Google Gemini", "m-1"): PRICE}), key=FakeKeyStore("k-1"))
+                    prices=InMemoryPrices({("gemini", "m-1"): PRICE}), key=FakeKeyStore("k-1"))
     return context, ports, company
 
 
@@ -436,8 +436,8 @@ def test_a_model_with_no_price_is_refused(setup):
 
 
 def test_the_claude_estimate_is_per_page_of_the_whole_file():
-    assert SFILE.estimate_tokens("Anthropic Claude", 10) == (2000 + 45_680, 16_000)
-    assert SFILE.estimate_tokens("another", 10) == SFILE.estimate_tokens("Anthropic Claude", 10)
+    assert SFILE.estimate_tokens("claude", 10) == (2000 + 45_680, 16_000)
+    assert SFILE.estimate_tokens("another", 10) == SFILE.estimate_tokens("claude", 10)
 
 
 # --- The two adapters --------------------------------------------------------------------------------------------

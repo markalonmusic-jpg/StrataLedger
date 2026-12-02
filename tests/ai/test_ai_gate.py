@@ -19,7 +19,7 @@ from tests.authz_world import world  # noqa: F401  (fixture)
 FIXTURES = Path(__file__).resolve().parent / "provider_fixtures"
 NOW = "2026-12-01T15:04:05+00:00"
 PRICE = Price(input_cents_per_million=30, output_cents_per_million=250)   # made-up test prices
-ON = AiSettings(assistant_on=True, paid_plan_confirmed=True, company_cap_cents=2500, model="model-under-test",
+ON = AiSettings(provider="gemini", assistant_on=True, paid_plan_confirmed=True, company_cap_cents=2500, model="model-under-test",
                 secret_ref="c1")
 
 
@@ -31,7 +31,7 @@ def setup(world):
     context = replace(world.ctx(user, "PARENT", origin="Agent"), now=NOW, today="2026-12-01")
     company = world.company_id("PARENT")
     ports = AiPorts(settings=InMemorySettings({company: ON}), usage=InMemoryUsage(),
-                    prices=InMemoryPrices({("Google Gemini", "model-under-test"): PRICE}), key=FakeKeyStore("k-1234"))
+                    prices=InMemoryPrices({("gemini", "model-under-test"): PRICE}), key=FakeKeyStore("k-1234"))
     return world, context, ports
 
 
@@ -117,7 +117,7 @@ def test_no_price_means_the_cap_cannot_be_checked(setup):
 
 
 def _row(context, cost, user_id=None, used_at=NOW, month="2026-12"):
-    return UsageRow(used_at, context.company_id, user_id or context.user_id, "Google Gemini", "m", "read.any", 1, 1,
+    return UsageRow(used_at, context.company_id, user_id or context.user_id, "gemini", "m", "read.any", 1, 1,
                     cost, "read", month)
 
 
@@ -165,7 +165,7 @@ def test_a_read_writes_exactly_this_usage_row(setup):
     assert [c.code for c in result.summary.checks] == ["total_unchecked"]     # the recorded bill has no lines
     (row,) = ports.usage.rows
     assert row == UsageRow(used_at=NOW, company_id=context.company_id, user_id=context.user_id,
-                           provider="Google Gemini", model="model-under-test", form_code="read.vendor_bill",
+                           provider="gemini", model="model-under-test", form_code="read.vendor_bill",
                            input_tokens=1834, output_tokens=652,
                            cost_millicents=cost_millicents(PRICE, 1834, 652), outcome="read", month="2026-12")
     assert row.cost_millicents == 219              # (1834*30 + 652*250) / 1e6 cents = 0.21802 cents, rounded up

@@ -1,8 +1,8 @@
 """The gate before every reader call, and the usage row after it (build prompt 2, B4; AG3, AG8, owner O14).
 
 `check_before_read(context, ports, estimated_cost)` returns GateResult(ok=True) or a refusal with one fixed
-sentence. Order: who may use it first (rule 10: the real `authorize` for `ai.use`, unchanged), then the company's
-switches, the key, the paid plan, the model and price, and the two caps. A refusal means no provider call is made.
+sentence. Order: who may use it first (rule 10: the real `authorize` for `ai.use`, unchanged), then the provider the
+Admin chose (none by default, build prompt 10), then the company's switches, the key, the paid plan, the model and price, and the two caps. A refusal means no provider call is made.
 
 The context must already have origin Agent (the person it acts for, limited to AGENT_ALLOWED). This module does not
 switch a context's origin: the repo allows that only through ServiceContext's own methods (static rule, section 13),
@@ -13,13 +13,14 @@ not checked here. Caps compare month-to-date usage plus this call's estimate wit
 """
 from dataclasses import dataclass
 
-from modules.ai.ports import MILLICENTS_PER_CENT, UsageRow
+from modules.ai.ports import MILLICENTS_PER_CENT, PROVIDER_CODES, UsageRow
 from modules.services.authz import authorize
 from modules.services.errors import PermissionDeniedError
 
 USE_PERMISSION = "ai.use"
 
 NOT_ALLOWED = "Your role cannot use the AI assistant in this company."
+NO_PROVIDER = "Choose an AI provider and enter its key on the AI settings page."
 ASSISTANT_OFF = "The AI assistant is off for this company. An Admin can turn it on in Company controls."
 NO_KEY = "No AI key is saved on this computer. An Admin can add one in Settings > Connections."
 NOT_PAID = "The AI key is not confirmed as a paid plan, so no company files are sent. An Admin can confirm it in " \
@@ -45,6 +46,8 @@ def check_before_read(context, ports, estimated_cost):
     except PermissionDeniedError:
         return GateResult(False, NOT_ALLOWED)
     settings = ports.settings.get(context.company_id)
+    if settings.provider not in PROVIDER_CODES:      # none chosen: no default provider (build prompt 10, Part B)
+        return GateResult(False, NO_PROVIDER)
     if not settings.assistant_on:
         return GateResult(False, ASSISTANT_OFF)
     if not ports.key.has_key():
