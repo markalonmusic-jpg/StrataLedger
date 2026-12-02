@@ -42,17 +42,33 @@ def write_transaction(db_path, context):
     # Only the company file stamps origin and agent_run_id (the agent never writes the master).
     company_path = getattr(context, "company_db_path", None)   # a master-only actor (auth) carries none
     stamp = AuditStamp(context, company=company_path is not None and _same_file(db_path, company_path))
+    # An assistant write runs on its own locked connection (owner 2026-12-02 14:16, decisions v177).
+    assistant = stamp.company and context.origin == "Agent"
+    finished = False
     try:
-        conn = database.get_connection(db_path)
-        conn.isolation_level = None  # explicit transaction control
-        conn.execute("BEGIN IMMEDIATE")
+        if assistant:
+            conn = open_assistant_connection(db_path, user_id=context.user_id, agent_run_id=context.agent_run_id,
+                                             now=context.now)
+        else:
+            conn = database.get_connection(db_path)
+            conn.isolation_level = None  # explicit transaction control
+            conn.execute("BEGIN IMMEDIATE")
         try:
-            stamp.begin(conn)
-            yield conn
-            stamp.end(conn)
-            conn.execute("COMMIT")
+            if assistant:
+                yield conn
+                finished = True
+                finish_assistant_connection(conn, commit=True)
+            else:
+                stamp.begin(conn)
+                yield conn
+                stamp.end(conn)
+                conn.execute("COMMIT")
         except BaseException as error:
-            if conn.in_transaction:
+            if assistant:
+                if not finished:
+                    finished = True
+                    finish_assistant_connection(conn, commit=False)
+            elif conn.in_transaction:
                 conn.execute("ROLLBACK")
             if isinstance(error, DeferredDenialError):
                 deferred = error
@@ -78,6 +94,54 @@ def _same_file(a, b):
     return os.path.normcase(os.path.abspath(os.fspath(a))) == os.path.normcase(os.path.abspath(os.fspath(b)))
 
 
+_STAMP_TABLE = "audit_context"
+_CLEAR_STAMP = ("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_version_tag = NULL, "
+                "origin = NULL, agent_run_id = NULL WHERE id = 1")
+
+
+def open_assistant_connection(db_path, *, user_id, agent_run_id, now):
+    """The one way an assistant write gets a connection (owner 2026-12-02 14:16, decisions v177): a fresh connection,
+    one transaction, stamped 'Agent' once and then locked (database.lock_assistant_connection), so nothing sent through
+    it can change or clear the stamp, change the schema, attach a file, write a PRAGMA or end the transaction. One
+    assistant write transaction = one fresh connection, never shared with a person's work. The caller ends it with
+    finish_assistant_connection; write_transaction does this for every Agent context in the company file."""
+    conn = database.get_assistant_connection(db_path)
+    try:
+        conn.isolation_level = None   # explicit transaction control; Python opens no transaction of its own
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE audit_context SET user_id = ?, terminal_id = ?, software_version_tag = ?, set_at = ?, "
+                     "origin = 'Agent', agent_run_id = ? WHERE id = 1",
+                     (user_id, socket.gethostname(), config.APP_VERSION, now, agent_run_id))
+        database.lock_assistant_connection(conn, _STAMP_TABLE)
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        conn.close()
+        raise
+    return conn
+
+
+def finish_assistant_connection(conn, *, commit):
+    """End an assistant transaction and close its connection; only tx.py does this. The stamp is a row in the shared
+    file, so it is removed before COMMIT (a stamp left behind would block the next person, or be cleared by them and
+    leave a later assistant write unstamped). The removal is tx.py's own step, run unlocked; no statement sent
+    through the connection can do it. A roll-back removes it with everything else."""
+    try:
+        with conn._unlocked():
+            if commit:
+                conn.execute(_CLEAR_STAMP)
+                conn.execute("COMMIT")
+            elif conn.in_transaction:
+                conn.execute("ROLLBACK")
+    except BaseException:
+        with conn._unlocked():
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
 class AuditStamp:
     """Sets audit_context for one transaction so the audit triggers name who is writing (H4: only here). Used by
     write_transaction and by the add-on migration runner (HA9)."""
@@ -87,6 +151,8 @@ class AuditStamp:
         self.company = company   # True for the company file, whose audit_context also holds origin and agent_run_id
 
     def begin(self, conn):
+        if isinstance(conn, database.AssistantConnection):   # stamped once when opened; never restamped (v177)
+            return
         conn.execute(
             "UPDATE audit_context SET user_id = ?, terminal_id = ?, "
             "software_version_tag = ?, set_at = ? WHERE id = 1",
@@ -99,7 +165,10 @@ class AuditStamp:
     def end(self, conn):
         """Cleared before COMMIT, so a user never leaks into a later write. In the company file every stamp column is
         cleared in one statement: while the origin is 'Agent' that is the only change the schema allows
-        (audit_context_agent_stamp_locked, owner 2026-12-02 12:35)."""
+        (audit_context_agent_stamp_locked, owner 2026-12-02 12:35). Skipped on an assistant connection, whose stamp
+        only finish_assistant_connection removes (v177)."""
+        if isinstance(conn, database.AssistantConnection):
+            return
         if self.company:
             conn.execute("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_version_tag = NULL, "
                          "origin = NULL, agent_run_id = NULL WHERE id = 1")

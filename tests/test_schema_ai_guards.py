@@ -10,6 +10,7 @@ import sqlite3
 import pytest
 
 import modules.database as database
+from modules.services import tx
 from tests.ledger_helpers import (ensure_period, ensure_test_chain_key, make_account, make_contact, post,
                                   set_period_closed)
 from tests.test_schema_area12 import bank, line, stated
@@ -26,17 +27,52 @@ CLEAR = ("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_
          "origin = NULL, agent_run_id = NULL WHERE id = 1")   # tx.py's clear before COMMIT
 
 
+NOT_AUTHORIZED = "not authorized"   # the assistant connection's authorizer refused the statement (v177)
+
+
+class Writer:
+    """The test's connection. A person's connection by default; after as_agent, an assistant connection from
+    tx.open_assistant_connection, the only way an assistant write gets one (owner 2026-12-02 14:16, decisions v177).
+    as_human ends the assistant's transaction the way tx.py does (finish_assistant_connection) and returns to the
+    person's connection."""
+
+    def __init__(self, path):
+        self.path = path
+        self.person = database.get_connection(path)
+        self.assistant = None
+
+    def __getattr__(self, name):
+        return getattr(self.assistant if self.assistant is not None else self.person, name)
+
+    def to_assistant(self, user_id=3, agent_run_id=1):
+        if self.assistant is None:
+            self.person.commit()   # the assistant's connection waits for no one
+            self.assistant = tx.open_assistant_connection(self.path, user_id=user_id, agent_run_id=agent_run_id,
+                                                          now=AT)
+
+    def to_person(self, commit=True):
+        if self.assistant is not None:
+            assistant, self.assistant = self.assistant, None
+            tx.finish_assistant_connection(assistant, commit=commit)
+
+    def close(self):
+        self.to_person(commit=False)
+        self.person.close()
+
+
 @pytest.fixture
 def conn(fresh_company):
-    connection = database.get_connection(fresh_company)
+    connection = Writer(fresh_company)
     yield connection
     connection.close()
 
 
 def refusal(conn, sql, params=()):
+    """The refusal's message, or None when the statement ran. A trigger's refusal is an IntegrityError; the assistant
+    connection's authorizer raises a DatabaseError ('not authorized')."""
     try:
         conn.execute(sql, params)
-    except sqlite3.IntegrityError as error:
+    except sqlite3.DatabaseError as error:
         return str(error)
     return None
 
@@ -77,7 +113,7 @@ def auto_post_error(conn, entry_id):
     try:
         return post_error(conn, entry_id)
     finally:
-        conn.execute(CLEAR)
+        as_nobody(conn)
 
 
 def is_posted(conn, entry_id):
@@ -178,17 +214,34 @@ def test_posting_cannot_relabel_an_assistant_entry_to_skip_the_guards(conn):
 # --- never pays, never approves -------------------------------------------------------------------------------------
 
 def as_agent(conn):
-    """The assistant's writer, as tx.py stamps it. A company has its chain key from setup (companies.py); the test
-    company gets its key here, before the assistant writes, since the assistant never adds one."""
-    ensure_test_chain_key(conn)
+    """The assistant's writer: an assistant connection from tx.open_assistant_connection, stamped 'Agent' (user 3,
+    run 1) and locked. A company has its chain key from setup (companies.py); the test company gets its key here,
+    before the assistant writes, since the assistant never adds one."""
+    if conn.assistant is None:
+        ensure_test_chain_key(conn)
+        conn.execute(CLEAR)   # the person's own stamp, cleared as tx.py does before COMMIT
+    conn.to_assistant()
+
+
+def as_nobody(conn):
+    """No writer stamped: the assistant's transaction is finished (committed) and the person's stamp cleared."""
+    conn.to_person()
     conn.execute(CLEAR)
-    conn.execute("UPDATE audit_context SET user_id = 3, origin = 'Agent', agent_run_id = 1 WHERE id = 1")
 
 
 def as_human(conn):
-    """A person's writer: tx.py clears the assistant's stamp before COMMIT, and the next transaction stamps a person."""
-    conn.execute(CLEAR)
+    """A person's writer: the assistant's transaction ends as tx.py ends it, and the person's connection is stamped."""
+    as_nobody(conn)
     conn.execute("UPDATE audit_context SET user_id = 1, origin = 'Human' WHERE id = 1")
+
+
+def stamp_agent_by_hand(conn):
+    """The SQL layer underneath (2eb545f): a person's connection stamped 'Agent' directly, to test the triggers that
+    still guard the stamp row if the connection lock were ever bypassed."""
+    conn.to_person()
+    ensure_test_chain_key(conn)
+    conn.execute(CLEAR)
+    conn.execute("UPDATE audit_context SET user_id = 3, origin = 'Agent', agent_run_id = 1 WHERE id = 1")
 
 
 def payment_sql(conn):

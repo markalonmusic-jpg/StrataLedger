@@ -1603,3 +1603,19 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
   company setup, settings and key services) are unchanged; project scope and approval limits stay service checks.
   Limit, for the record: the schema cannot tell `tx.py`'s clear from the same statement run inside an assistant
   transaction; the agent runtime (Phase 6) never runs SQL itself, only services.
+- **Amendment 2026-12-02 (owner 14:16, owner_decisions v177: the assistant's connection is locked):** SQL cannot tell
+  `tx.py`'s clear from the same statement sent by the assistant, so the lock is on the connection. Every assistant
+  write gets its connection from `tx.open_assistant_connection`: a fresh connection per assistant write transaction,
+  stamped 'Agent' once, then locked by a SQLite authorizer (`modules/database.py`). Statements sent through it are
+  refused when they write `audit_context` (every form), create or drop a table, view, index, trigger or virtual table
+  (temp ones too), alter a table, ANALYZE or REINDEX, attach or detach a file, end or start the transaction (COMMIT,
+  ROLLBACK, BEGIN, END), write any PRAGMA, or write anything outside the stamped transaction. Statements a trigger
+  runs, reads, savepoints and the read-only PRAGMAs in `ASSISTANT_READ_PRAGMAS` / `ASSISTANT_ARGUMENT_PRAGMAS` still
+  work (the app sends none today). `tx.py`'s `AuditStamp` never restamps or clears an assistant connection. The stamp
+  is a row in the shared file, so `tx.finish_assistant_connection` removes it before COMMIT as its own unlocked step
+  (no statement sent through the connection can); left behind, it would block the next person, or be cleared by them
+  and leave a later assistant write unstamped. People's connections are unchanged. The 2eb545f stamp triggers stay as
+  the layer underneath.
+  Accepted residual (Phase 6): code running in the same Python process could still call `set_authorizer(None)`, use
+  the connection's private unlock, or open its own `sqlite3` connection. Phase 6's rule that the assistant only calls
+  services, never runs code or SQL, covers that; the schema and the connection do not try to.
