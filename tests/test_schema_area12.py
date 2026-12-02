@@ -707,7 +707,7 @@ def test_posting_a_rule_entry_under_another_origin_is_refused(conn, origin, amou
     _, account = bank(conn, rules_posting_enabled=1)
     settings(conn, 1)
     entry = rule_entry(conn, account, amount=amount)
-    assert post_as(conn, entry, origin) == "Cannot post: an entry made by a rule keeps its origin"
+    assert post_as(conn, entry, origin) == "An entry made by a rule keeps its origin"
     assert entry_state(conn, entry) == (0, "Rule")
 
 
@@ -735,6 +735,105 @@ def test_the_rule_guards_run_on_a_draft_relabelled_rule_as_it_posts(conn):
     settings(conn, 0)
     entry = rule_entry(conn, account, origin="Human")
     assert "turned off for the company" in post_as(conn, entry, "Rule")
+
+
+@pytest.mark.parametrize("origin", ["Human", "System", "Import", "Agent"])
+def test_a_rule_drafts_origin_never_changes(conn, origin):
+    _, account = bank(conn, rules_posting_enabled=1)
+    settings(conn, 1)
+    entry = rule_entry(conn, account, amount=90000)  # the $900.00 line, over the $500.00 limit
+    assert refusal(conn, "UPDATE journal_entry SET origin = ? WHERE entry_id = ?", (origin, entry)) == \
+        "An entry made by a rule keeps its origin"
+    assert refusal(conn, "UPDATE journal_entry SET origin = ?, description = 'x' WHERE entry_id = ?", (origin, entry)) == \
+        "An entry made by a rule keeps its origin"
+    assert entry_state(conn, entry) == (0, "Rule")
+    assert "over this account's limit" in post_error(conn, entry)  # refused at the relabel, so posting still waits
+
+
+def test_a_rule_draft_is_otherwise_editable(conn):
+    _, account = bank(conn, rules_posting_enabled=1)
+    settings(conn, 1)
+    entry = rule_entry(conn, account)
+    assert refusal(conn, "UPDATE journal_entry SET description = 'Card fee', origin = 'Rule' WHERE entry_id = ?",
+                   (entry,)) is None
+    assert post_error(conn, entry) is None
+    assert entry_state(conn, entry) == (1, "Rule")
+
+
+def test_a_human_draft_can_still_be_edited(conn):
+    _, account = bank(conn)
+    settings(conn, 0)
+    entry = rule_entry(conn, account, origin="Human")
+    for sql in ("UPDATE journal_entry SET description = 'Office chairs', reference = 'R-1' WHERE entry_id = ?",
+                "UPDATE journal_entry SET origin = 'System' WHERE entry_id = ?",
+                "UPDATE journal_entry SET origin = 'Human' WHERE entry_id = ?"):
+        assert refusal(conn, sql, (entry,)) is None, sql
+    assert post_error(conn, entry) is None
+    assert conn.execute("SELECT is_posted, origin, description FROM journal_entry WHERE entry_id = ?",
+                        (entry,)).fetchone()[:] == (1, "Human", "Office chairs")
+
+
+# --- PDF bank statements (owner 2026-12-01 16:35) ----------------------------------------------------------------
+
+def pdf(bank_id, begin=1000000, lines=-25075, end=974925, **values):
+    """A PDF statement batch: $10,000.00 at the start, $250.75 out in the lines, $9,749.25 at the end."""
+    row = {"file_name": "march.pdf", "file_format": "PDF", "file_sha256": "d" * 64,
+           "statement_beginning_balance_cents": begin, "statement_lines_total_cents": lines,
+           "statement_ending_balance_cents": end}
+    row.update(values)
+    return batch(bank_id, **row)
+
+
+def test_a_pdf_statement_line_has_its_own_source(conn):
+    bank_id, _ = bank(conn)
+    assert not rejects(conn, *line(bank_id, source="PDF"))
+    for value in ("Pdf", "PDF, read by the assistant", "Agent"):
+        assert rejects(conn, *line(bank_id, source=value)), value
+
+
+def test_a_pdf_statement_that_ties_out_is_accepted(conn):
+    bank_id, _ = bank(conn)
+    batch_id = conn.execute(*pdf(bank_id)).lastrowid
+    assert conn.execute("SELECT file_format, statement_beginning_balance_cents + statement_lines_total_cents, "
+                        "statement_ending_balance_cents FROM import_batch WHERE batch_id = ?",
+                        (batch_id,)).fetchone()[:] == ("PDF", 974925, 974925)
+    assert not rejects(conn, *pdf(bank_id, 0, 0, 0, file_sha256="e" * 64))  # an empty statement ties out too
+    assert not rejects(conn, *pdf(bank_id, -50000, 20000, -30000, file_sha256="f" * 64))  # a card balance owed
+
+
+@pytest.mark.parametrize("change", [
+    {"end": 974924}, {"end": 974926}, {"lines": 25075}, {"begin": 1000001},  # a penny out, or the sign of the lines
+    {"begin": None}, {"lines": None}, {"end": None},  # a missing figure is not a tie-out
+    {"begin": 10000.5, "end": -15074.5}, {"lines": -25074.5, "end": 974925.5}, {"lines": "a lot"},  # money is integer cents (10000.0 would be stored as 10000)
+])
+def test_a_pdf_statement_that_does_not_tie_out_is_refused(conn, change):
+    bank_id, _ = bank(conn)
+    assert rejects(conn, *pdf(bank_id, **change)), change
+    assert not rejects(conn, *pdf(bank_id))  # the same batch, tied out, is accepted
+
+
+def test_a_tied_out_pdf_batch_cannot_be_untied(conn):
+    bank_id, _ = bank(conn)
+    batch_id = conn.execute(*pdf(bank_id)).lastrowid
+    for sql in ("UPDATE import_batch SET statement_ending_balance_cents = 974900 WHERE batch_id = ?",
+                "UPDATE import_batch SET statement_lines_total_cents = NULL WHERE batch_id = ?"):
+        assert rejects(conn, sql, (batch_id,)), sql
+    assert not rejects(conn, "UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (batch_id,))
+
+
+@pytest.mark.parametrize("column", ["statement_beginning_balance_cents", "statement_lines_total_cents",
+                                    "statement_ending_balance_cents"])
+def test_statement_balances_are_integer_cents_on_any_format(conn, column):
+    bank_id, _ = bank(conn)
+    assert rejects(conn, *batch(bank_id, **{column: 10000.5}))  # a CSV batch, so only the column's own CHECK applies
+    assert not rejects(conn, *batch(bank_id, **{column: 10000}))
+
+
+def test_other_statement_formats_need_no_tie_out(conn):
+    bank_id, _ = bank(conn)
+    assert not rejects(conn, *batch(bank_id))  # CSV with no balances
+    assert not rejects(conn, *batch(bank_id, file_format="OFX", file_sha256="b" * 64,
+                                    statement_beginning_balance_cents=100, statement_ending_balance_cents=0))
 
 
 def test_every_area12_table_is_audited(conn):

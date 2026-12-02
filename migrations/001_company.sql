@@ -1108,9 +1108,20 @@ CREATE TABLE "import_batch" (
     storage_key TEXT,
     line_count INTEGER CHECK (line_count IS NULL OR (typeof(line_count) = 'integer' AND line_count >= 0)),
     -- Area 12 amendment (owner 2026-12-01 01:05): a CSV, OFX or QFX statement dropped anywhere goes to the statement
-    -- import, with no AI call; PDF statements are deferred. file_origin says where the file came from.
-    file_format TEXT CHECK (file_format IS NULL OR file_format IN ('CSV', 'OFX', 'QFX', 'QBO')),
+    -- import, with no AI call. file_origin says where the file came from.
+    file_format TEXT CHECK (file_format IS NULL OR file_format IN ('CSV', 'OFX', 'QFX', 'QBO', 'PDF')),
     file_origin TEXT CHECK (file_origin IS NULL OR file_origin IN ('Import screen', 'Dropped file')),
+    -- Area 12 amendment (owner 2026-12-01 16:35): a PDF statement is read by the assistant and kept only if it ties
+    -- out: the beginning balance plus the total of every line equals the ending balance to the penny.
+    statement_beginning_balance_cents INTEGER CHECK (statement_beginning_balance_cents IS NULL
+        OR typeof(statement_beginning_balance_cents) = 'integer'),
+    statement_lines_total_cents INTEGER CHECK (statement_lines_total_cents IS NULL
+        OR typeof(statement_lines_total_cents) = 'integer'),
+    statement_ending_balance_cents INTEGER CHECK (statement_ending_balance_cents IS NULL
+        OR typeof(statement_ending_balance_cents) = 'integer'),
+    CHECK (file_format IS NOT 'PDF' OR (statement_beginning_balance_cents IS NOT NULL
+        AND statement_lines_total_cents IS NOT NULL AND statement_ending_balance_cents IS NOT NULL
+        AND statement_beginning_balance_cents + statement_lines_total_cents = statement_ending_balance_cents)),
     CHECK (batch_type IS NOT 'Bank statement' OR (bank_account_id IS NOT NULL AND file_sha256 IS NOT NULL
         AND file_format IS NOT NULL AND file_origin IS NOT NULL)),
     CHECK (total_cents IS NULL OR typeof(total_cents) = 'integer')
@@ -2011,13 +2022,14 @@ END;
 -- (owner 2026-12-01 13:50), and an amount within each account's limit.
 -- Guards only. The open-period condition is Area 13's triggers; "never when the approval matrix would require
 -- approval" stays in the service, which does not offer a post that needs one.
--- The update that posts an entry cannot relabel it away from 'Rule' (owner 2026-12-01 15:10), so the guards below,
--- which read the new origin, run on it. An earlier update of the draft's origin is not covered.
-CREATE TRIGGER journal_entry_post_rule_keeps_origin
-BEFORE UPDATE OF is_posted ON journal_entry
-WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND OLD.origin = 'Rule' AND NEW.origin IS NOT 'Rule'
+-- An entry with origin 'Rule' keeps it for good, on a draft or as it posts (owner 2026-12-01 15:10, 20:05), so the
+-- guards below, which read the new origin, always run on it. An entry of another origin may still be relabelled; once
+-- it is 'Rule', it stays 'Rule'.
+CREATE TRIGGER journal_entry_rule_origin_frozen
+BEFORE UPDATE OF origin ON journal_entry
+WHEN OLD.origin = 'Rule' AND NEW.origin IS NOT 'Rule'
 BEGIN
-    SELECT RAISE(ABORT, 'Cannot post: an entry made by a rule keeps its origin');
+    SELECT RAISE(ABORT, 'An entry made by a rule keeps its origin');
 END;
 
 CREATE TRIGGER journal_entry_post_rule_control_off
@@ -4340,7 +4352,8 @@ BEGIN SELECT RAISE(ABORT, 'A pay run pays bills only'); END;
 CREATE TABLE bank_statement_line (
     statement_line_id INTEGER PRIMARY KEY AUTOINCREMENT,
     bank_account_id INTEGER NOT NULL REFERENCES bank_account(bank_account_id),
-    source TEXT NOT NULL CHECK (source IN ('File', 'Feed', 'Manual')),
+    -- 'PDF': a PDF statement read by the assistant (owner 2026-12-01 16:35).
+    source TEXT NOT NULL CHECK (source IN ('File', 'Feed', 'Manual', 'PDF')),
     import_batch_id INTEGER REFERENCES import_batch(batch_id),
     external_id TEXT,
     posted_date TEXT NOT NULL CHECK (posted_date IS date(posted_date)),
@@ -6357,7 +6370,10 @@ BEGIN
             'storage_key', NEW.storage_key,
             'line_count', NEW.line_count,
             'file_format', NEW.file_format,
-            'file_origin', NEW.file_origin),
+            'file_origin', NEW.file_origin,
+            'statement_beginning_balance_cents', NEW.statement_beginning_balance_cents,
+            'statement_lines_total_cents', NEW.statement_lines_total_cents,
+            'statement_ending_balance_cents', NEW.statement_ending_balance_cents),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -6387,7 +6403,10 @@ BEGIN
             'storage_key', OLD.storage_key,
             'line_count', OLD.line_count,
             'file_format', OLD.file_format,
-            'file_origin', OLD.file_origin),
+            'file_origin', OLD.file_origin,
+            'statement_beginning_balance_cents', OLD.statement_beginning_balance_cents,
+            'statement_lines_total_cents', OLD.statement_lines_total_cents,
+            'statement_ending_balance_cents', OLD.statement_ending_balance_cents),
         json_object(
             'batch_id', NEW.batch_id,
             'source_id', NEW.source_id,
@@ -6406,7 +6425,10 @@ BEGIN
             'storage_key', NEW.storage_key,
             'line_count', NEW.line_count,
             'file_format', NEW.file_format,
-            'file_origin', NEW.file_origin),
+            'file_origin', NEW.file_origin,
+            'statement_beginning_balance_cents', NEW.statement_beginning_balance_cents,
+            'statement_lines_total_cents', NEW.statement_lines_total_cents,
+            'statement_ending_balance_cents', NEW.statement_ending_balance_cents),
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
@@ -6436,7 +6458,10 @@ BEGIN
             'storage_key', OLD.storage_key,
             'line_count', OLD.line_count,
             'file_format', OLD.file_format,
-            'file_origin', OLD.file_origin),
+            'file_origin', OLD.file_origin,
+            'statement_beginning_balance_cents', OLD.statement_beginning_balance_cents,
+            'statement_lines_total_cents', OLD.statement_lines_total_cents,
+            'statement_ending_balance_cents', OLD.statement_ending_balance_cents),
         NULL,
         ctx.software_version_tag, ctx.terminal_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;

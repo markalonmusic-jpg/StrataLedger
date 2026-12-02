@@ -776,9 +776,9 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   and `journal_entry_post_rule_over_limit` **(amended 13:50 below: per entry, and an inactive account is refused)** refuse the post of an `origin = 'Rule'` entry when the control is off, the
   account's switch is off (or the entry touches no bank or card account), or a bank or card line is over the account's limit.
 - **Statement files.** A CSV, OFX or QFX statement dropped anywhere goes to the bank statement import, not the Capture inbox,
-  with no AI call; PDF statements are deferred (when added, accepted only if the beginning balance plus the lines equals the
+  with no AI call; PDF statements are deferred **(amended 16:35 below: added)** (when added, accepted only if the beginning balance plus the lines equals the
   ending balance to the penny). `import_batch` records the file: `bank_account_id`, `file_sha256`, `storage_key`,
-  `line_count`, `file_format` (CSV, OFX, QFX, QBO) and `file_origin` ('Import screen' or 'Dropped file'); a 'Bank
+  `line_count`, `file_format` (CSV, OFX, QFX, QBO; PDF added 16:35 below) and `file_origin` ('Import screen' or 'Dropped file'); a 'Bank
   statement' batch requires the account, hash, format and origin.
 - **Built as drafted in section 3.3 and 5.3 with these notes:** `bank_account.kind` has the default 'Checking' so today's
   callers keep working (the service sets the real kind); `bank_line_clearing`'s finished-reconciliation guard allows
@@ -810,3 +810,15 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
 - **Amended 2026-12-01 (owner 15:10):** the update that posts an entry cannot change its origin away from 'Rule'
   (`journal_entry_post_rule_keeps_origin`), so the rule guards run on that update. Example: a script posting a $900.00 card line
   by rule and relabelling it Human in the same step is refused.
+- **Amended 2026-12-01 (owner 20:05):** an entry with origin 'Rule' keeps it for good, on a draft or as it posts. The
+  trigger `journal_entry_rule_origin_frozen` (it replaces `journal_entry_post_rule_keeps_origin`) refuses any update that
+  changes 'Rule' to another origin (an update only; deleting a Rule draft and re-creating it, or `INSERT OR REPLACE`,
+  goes to the audit's final pass with finding 5). Example: relabelling a $900.00 rule draft 'Human' is refused at the relabel, so the
+  entry still waits for a person. An entry of another origin can still be edited and relabelled; once 'Rule', no update changes it.
+- **Amended 2026-12-01 (owner 16:35): PDF bank statements.** A PDF statement is read by the assistant; its lines have
+  `bank_statement_line.source = 'PDF'` beside File, Feed and Manual, and its batch has `file_format = 'PDF'`. The batch
+  records the tie-out in `statement_beginning_balance_cents`, `statement_lines_total_cents` and
+  `statement_ending_balance_cents`; a CHECK refuses a PDF batch unless all three are set and beginning plus lines equals
+  ending to the penny. Example: $10,000.00 at the start, $250.75 out, $9,749.25 at the end is accepted; $9,749.24 is
+  refused. That the lines total matches the staged lines, and that a 'PDF' line belongs to a PDF batch (and a PDF batch has
+  only 'PDF' lines), are service rules: the import stages the batch and its lines in one transaction.
