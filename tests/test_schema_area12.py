@@ -1156,8 +1156,8 @@ def test_undo_import_is_the_way_out_of_a_finished_import(conn, status):
 
 @pytest.mark.parametrize("start, to", [("Imported", "In review"), ("Imported", "Approved"), ("Imported", "Posted"),
                                        ("In review", "Approved"), ("Approved", "Posted"), ("In review", "Posted"),
-                                       ("Posted", "Approved"), ("Approved", "In review"), ("Posted", "In review"),
-                                       ("Imported", "Imported"), (None, "Imported"), (None, "Approved"),
+                                       ("Imported", "Imported"), ("In review", "In review"), ("Approved", "Approved"),
+                                       ("Posted", "Posted"), (None, "Imported"), (None, "Approved"),
                                        (None, None)])
 def test_other_status_moves_are_unchanged(conn, start, to):
     bank_id, _ = bank(conn)
@@ -1347,3 +1347,90 @@ def test_a_plain_insert_of_a_new_line_is_unaffected(conn):
     assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=batch_id, external_id="N-1")) is None
     other, _ = bank(conn, "1050")
     assert refusal(conn, *line(other, external_id="N-1", fingerprint="fp-o")) is None  # same key, other account
+
+
+# --- forward only (owner 2026-12-02 00:45) -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("start, to", [("Posted", "Approved"), ("Posted", "In review"), ("Approved", "In review")])
+def test_a_statement_import_moves_forward_only(conn, start, to):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    assert complete(conn, batch_id, start) is None
+    assert complete(conn, batch_id, to) == "A statement import moves forward only; undo the import and import it again"
+    assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == start
+    assert complete(conn, batch_id, "Voided") is None  # Undo import from any of them
+    bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=start)).lastrowid
+    assert complete(conn, bills, to) is None  # other batch types as before
+
+
+def test_the_whole_forward_path_works(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    for status in ("In review", "Approved", "Posted"):
+        assert complete(conn, batch_id, status) is None, status
+
+
+# --- import_batch replace writes (owner 2026-12-02 00:45) --------------------------------------------------------
+
+def batch_state(conn, batch_id):
+    return (conn.execute("SELECT status, file_sha256, statement_lines_total_cents FROM import_batch WHERE batch_id = ?",
+                         (batch_id,)).fetchone()[:],
+            [r[0] for r in conn.execute("SELECT action FROM audit_log WHERE table_name = 'import_batch' "
+                                        "AND record_id = ? ORDER BY log_id", (batch_id,))],
+            conn.execute("SELECT COUNT(*) FROM bank_statement_line WHERE import_batch_id = ?", (batch_id,)).fetchone()[0])
+
+
+def sha_of(conn, batch_id):
+    return conn.execute("SELECT file_sha256 FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0]
+
+
+def replace_sql(insert):
+    return insert[0].replace("INSERT INTO", "INSERT OR REPLACE INTO"), insert[1]
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_insert_or_replace_cannot_bring_a_finished_import_back(conn, status):
+    bank_id, batch_id, _ = finished(conn, status)
+    before = batch_state(conn, batch_id)
+    again = batch(bank_id, batch_id=batch_id, status="Imported", file_sha256="9" * 64)  # same id, as Imported
+    assert refusal(conn, *replace_sql(again)) == "A statement import cannot replace another import; undo it instead"
+    same_file = pdf(bank_id, status="Imported", file_sha256=sha_of(conn, batch_id))  # same account and file, so the duplicate-file index would replace it
+    assert refusal(conn, *replace_sql(same_file)) == "A statement import cannot replace another import; undo it instead"
+    assert batch_state(conn, batch_id) == before
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_update_or_replace_cannot_move_an_import_onto_a_finished_one(conn, status):
+    bank_id, batch_id, _ = finished(conn, status)
+    before = batch_state(conn, batch_id)
+    mover = conn.execute(*batch(bank_id, status="Imported", file_sha256="9" * 64)).lastrowid
+    for sql, params in (("UPDATE OR REPLACE import_batch SET batch_id = ? WHERE batch_id = ?", (batch_id, mover)),
+                        ("UPDATE OR REPLACE import_batch SET file_sha256 = ? WHERE batch_id = ?", (sha_of(conn, batch_id), mover))):
+        assert refusal(conn, sql, params) == "A statement import cannot replace another import; undo it instead", sql
+    assert batch_state(conn, batch_id) == before
+
+
+def test_no_import_is_replaced_by_its_id(conn):
+    bank_id, _ = bank(conn)
+    open_batch = stated(conn, bank_id, total=0)  # Imported: not locked, but a replace would still lose its audit row
+    assert refusal(conn, *replace_sql(batch(bank_id, batch_id=open_batch, file_sha256="9" * 64))) == "A statement import cannot replace another import; undo it instead"
+    bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Approved")).lastrowid
+    assert refusal(conn, *replace_sql(insert_sql("import_batch", batch_id=bills, batch_type="Bills"))) == "A statement import cannot replace another import; undo it instead"
+    other = conn.execute(*insert_sql("import_batch", batch_type="Bills")).lastrowid
+    assert refusal(conn, "UPDATE OR REPLACE import_batch SET batch_id = ? WHERE batch_id = ?", (bills, other)) == "A statement import cannot replace another import; undo it instead"
+
+
+def test_ordinary_import_writes_are_unaffected(conn):
+    done_bank, finished_id, _ = finished(conn, "Approved")
+    sha = sha_of(conn, finished_id)
+    batch_id = conn.execute(*batch(done_bank, status="Imported", file_sha256="6" * 64)).lastrowid
+    assert refusal(conn, "UPDATE import_batch SET batch_id = batch_id, file_sha256 = file_sha256, status = 'Imported' "
+                         "WHERE batch_id = ?", (batch_id,)) is None  # its own id and file written back
+    assert refusal(conn, "UPDATE import_batch SET file_sha256 = ? WHERE batch_id = ?", ("8" * 64, batch_id)) is None
+    assert refusal(conn, *batch(done_bank, file_sha256="7" * 64)) is None  # a new file, beside a finished import
+    other_bank, _ = bank(conn, "1060")
+    assert refusal(conn, *pdf(other_bank, status="Imported", file_sha256=sha)) is None  # the same file, another account
+    assert refusal(conn, *pdf(done_bank, status="Voided", file_sha256=sha)) is None  # a Voided copy collides with nothing
+    assert refusal(conn, "UPDATE import_batch SET status = 'Approved' WHERE batch_id = ?", (finished_id,)) is None
+    conn.execute("UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (finished_id,))
+    assert refusal(conn, *pdf(done_bank, status="Imported", file_sha256=sha)) is None  # undone, then imported again

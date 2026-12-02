@@ -846,12 +846,12 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   - matching and coding a line (status, exclusion, posting fields, description, payee) stay allowed.
   - **Undo import** works as before: the service sets the batch to Voided first, which unlocks it, and then deletes its
     lines in the same transaction. Deleting the lines before setting Voided is refused.
-  - **Moving back:** see the amendment of owner 23:45 and 23:15 below: a finished import never moves back to Imported.
+  - **Moving back:** see the amendments of owner 23:45 and 00:45 below: a finished import never moves back to Imported, nor back between
+  the finished statuses.
 - **Amended 2026-12-01 (owner 23:45, 23:15):**
   - **No move back:** a finished statement import (In review, Approved or Posted) cannot move back to Imported
     (`import_batch_finished_no_move_back`). Undo import, then importing again, is the only way to change it. Moves
-    forward and to Voided are unchanged. Moves between the finished statuses (Posted to Approved or In review, Approved
-    to In review) are not described in this plan and stay allowed; the import stays locked in all of them.
+    forward and to Voided are unchanged. Moves back between the finished statuses are refused too (amended 00:45 below).
   - **Status never empty; Voided stays Voided** (planning readings, verifier findings): a statement import's status
     cannot be set to empty (`import_batch_status_never_empty`; a batch inserted with no status is unchanged), and a
     Voided import cannot move to any other status (`import_batch_voided_stays_voided`).
@@ -869,3 +869,14 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   - **CSV and OFX balances (owner 23:15):** a CSV or OFX import whose beginning balance plus its lines does not equal its
     ending balance is not refused. The app warns and bank reconciliation finds the difference; there is no database
     rule for it. A PDF keeps its strict tie-out.
+- **Amended 2026-12-02 (owner 00:45):**
+  - **Forward only:** a Bank statement import moves Imported, In review, Approved, Posted, plus Voided (Undo import)
+    from any of them (`import_batch_forward_only`). Posted to Approved, Posted to In review and Approved to In review
+    are refused. Skipping forward (for example Imported straight to Approved) is not described in this plan and stays
+    allowed; the completion guard checks it.
+  - **Import replace writes:** an `INSERT OR REPLACE` or `UPDATE OR REPLACE` that collides with another import's id is
+    refused for every import, and one that collides with a finished statement import's file through the duplicate-file
+    index is refused too (`import_batch_no_replace_insert`, `_update`), so a finished import cannot come back as
+    Imported and no import is removed without an audited delete. A replace onto an Imported import's file (same account
+    and file) is not covered and goes to the audit's final pass with `bank_reconciliation`, `bank_line_clearing`,
+    `bank_statement_match` and `bank_reconciliation_event`.

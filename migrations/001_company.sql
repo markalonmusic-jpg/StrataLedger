@@ -4489,6 +4489,43 @@ BEGIN
     SELECT RAISE(ABORT, 'A voided statement import stays voided; import the file again');
 END;
 
+-- Owner 2026-12-02 00:45: a statement import moves forward only (Imported, In review, Approved, Posted; skipping a step
+-- forward is allowed, the plan is silent on it), plus Voided (Undo import) from any of them.
+CREATE TRIGGER import_batch_forward_only
+BEFORE UPDATE OF status ON import_batch
+WHEN OLD.status IN ('In review', 'Approved', 'Posted') AND NEW.status IN ('In review', 'Approved', 'Posted') AND (OLD.batch_type = 'Bank statement' OR NEW.batch_type = 'Bank statement')
+ AND (CASE NEW.status WHEN 'In review' THEN 1 WHEN 'Approved' THEN 2 ELSE 3 END)
+   < (CASE OLD.status WHEN 'In review' THEN 1 WHEN 'Approved' THEN 2 ELSE 3 END)
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import moves forward only; undo the import and import it again');
+END;
+
+-- Owner 2026-12-02 00:45: a replace write (INSERT OR REPLACE, UPDATE OR REPLACE) would remove an import without its
+-- guards or the audit trigger firing, and bring a finished one back as Imported. A write that collides with another
+-- import's id is refused for every import, and one that collides with a finished statement import's file (the
+-- duplicate-file index) is refused too. A plain duplicate of an Imported file still meets the index's own error.
+CREATE TRIGGER import_batch_no_replace_insert
+BEFORE INSERT ON import_batch
+WHEN EXISTS (SELECT 1 FROM import_batch WHERE batch_id = NEW.batch_id)
+  OR (NEW.batch_type = 'Bank statement' AND COALESCE(NEW.status, '') <> 'Voided'
+      AND EXISTS (SELECT 1 FROM import_batch
+                  WHERE batch_type = 'Bank statement' AND status IN ('In review', 'Approved', 'Posted')
+                    AND bank_account_id = NEW.bank_account_id AND file_sha256 = NEW.file_sha256))
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import cannot replace another import; undo it instead');
+END;
+
+CREATE TRIGGER import_batch_no_replace_update
+BEFORE UPDATE OF batch_id, batch_type, status, bank_account_id, file_sha256 ON import_batch
+WHEN (NEW.batch_id IS NOT OLD.batch_id AND EXISTS (SELECT 1 FROM import_batch WHERE batch_id = NEW.batch_id))
+  OR (NEW.batch_type = 'Bank statement' AND COALESCE(NEW.status, '') <> 'Voided'
+      AND EXISTS (SELECT 1 FROM import_batch
+                  WHERE batch_type = 'Bank statement' AND status IN ('In review', 'Approved', 'Posted') AND batch_id IS NOT OLD.batch_id
+                    AND bank_account_id = NEW.bank_account_id AND file_sha256 = NEW.file_sha256))
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import cannot replace another import; undo it instead');
+END;
+
 -- A finished statement import keeps its type and bank account, including in the update that finishes it.
 CREATE TRIGGER import_batch_finished_identity_locked
 BEFORE UPDATE OF batch_type, bank_account_id ON import_batch
