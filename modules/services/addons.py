@@ -189,7 +189,7 @@ def _migrate(context, info):
     """Apply the add-on's pending migrations; a refusal is logged and raised as ValidationError."""
     try:
         return database.apply_addon_migrations(context.company_db_path, info["key"], info["migrations"],
-                                               audit=AuditStamp(context))
+                                               audit=AuditStamp(context, company=True))
     except (database.AddonMigrationError, database.AddonKeyError) as error:
         _logger.error("add-on %s migrations refused: %s", info["key"], error)
         raise ValidationError(SETUP_REFUSED.format(name=info["name"])) from None

@@ -164,7 +164,10 @@ CREATE TABLE "audit_log" (
     terminal_id TEXT,
 
     -- Replan: why a change was made (filled through audit_context by a later step; H4).
-    reason TEXT
+    reason TEXT,
+    -- "AI and vendor enablers" (Area 18 section 1.2; owner 01:05): who wrote it, copied from audit_context.
+    origin TEXT CHECK (origin IS NULL OR origin IN ('Human', 'Agent', 'Import', 'System')),
+    agent_run_id INTEGER
 );
 
 CREATE TABLE "change_order_line" (
@@ -351,7 +354,10 @@ CREATE TABLE audit_context (
     user_id INTEGER,
     terminal_id TEXT,
     software_version_tag TEXT,
-    set_at DATETIME
+    set_at DATETIME,
+    -- Set by tx.py for a write to the company file (H4); the audit triggers copy them.
+    origin TEXT CHECK (origin IS NULL OR origin IN ('Human', 'Agent', 'Import', 'System')),
+    agent_run_id INTEGER
 );
 
 CREATE TABLE invoice_series (
@@ -2424,7 +2430,7 @@ CREATE TRIGGER audit_journal_entry_insert
 AFTER INSERT ON journal_entry
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'journal_entry', NEW.entry_id,
         'Insert',
         NULL,
@@ -2454,7 +2460,7 @@ BEGIN
             'chain_key_id', NEW.chain_key_id,
             'chain_prev_hash', NEW.chain_prev_hash,
             'chain_hash', NEW.chain_hash),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2462,7 +2468,7 @@ CREATE TRIGGER audit_journal_entry_update
 AFTER UPDATE ON journal_entry
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'journal_entry', NEW.entry_id,
         CASE WHEN OLD.is_posted = 0 AND NEW.is_posted = 1 THEN 'Post'
              WHEN OLD.is_void = 0 AND NEW.is_void = 1 THEN 'Void'
@@ -2564,7 +2570,7 @@ BEGIN
             'chain_key_id', NEW.chain_key_id,
             'chain_prev_hash', NEW.chain_prev_hash,
             'chain_hash', NEW.chain_hash) END,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2572,7 +2578,7 @@ CREATE TRIGGER audit_journal_entry_delete
 AFTER DELETE ON journal_entry
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'journal_entry', OLD.entry_id,
         'Delete',
         json_object(
@@ -2602,7 +2608,7 @@ BEGIN
             'chain_prev_hash', OLD.chain_prev_hash,
             'chain_hash', OLD.chain_hash),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2610,7 +2616,7 @@ CREATE TRIGGER audit_fiscal_period_insert
 AFTER INSERT ON fiscal_period
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'fiscal_period', NEW.period_id,
         'Insert',
         NULL,
@@ -2626,7 +2632,7 @@ BEGIN
             'period_number', NEW.period_number,
             'is_adjustment_period', NEW.is_adjustment_period,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2634,7 +2640,7 @@ CREATE TRIGGER audit_fiscal_period_update
 AFTER UPDATE ON fiscal_period
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'fiscal_period', NEW.period_id,
         'Update',
         json_object(
@@ -2661,7 +2667,7 @@ BEGIN
             'period_number', NEW.period_number,
             'is_adjustment_period', NEW.is_adjustment_period,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2669,7 +2675,7 @@ CREATE TRIGGER audit_fiscal_period_delete
 AFTER DELETE ON fiscal_period
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'fiscal_period', OLD.period_id,
         'Delete',
         json_object(
@@ -2685,7 +2691,7 @@ BEGIN
             'is_adjustment_period', OLD.is_adjustment_period,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2693,7 +2699,7 @@ CREATE TRIGGER audit_account_insert
 AFTER INSERT ON account
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'account', NEW.account_id,
         'Insert',
         NULL,
@@ -2711,7 +2717,7 @@ BEGIN
             'normal_balance', NEW.normal_balance,
             'is_tax_strategy_only', NEW.is_tax_strategy_only,
             'track_clearing_id', NEW.track_clearing_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2719,7 +2725,7 @@ CREATE TRIGGER audit_account_update
 AFTER UPDATE ON account
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'account', NEW.account_id,
         'Update',
         json_object(
@@ -2750,7 +2756,7 @@ BEGIN
             'normal_balance', NEW.normal_balance,
             'is_tax_strategy_only', NEW.is_tax_strategy_only,
             'track_clearing_id', NEW.track_clearing_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2758,7 +2764,7 @@ CREATE TRIGGER audit_account_delete
 AFTER DELETE ON account
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'account', OLD.account_id,
         'Delete',
         json_object(
@@ -2776,7 +2782,7 @@ BEGIN
             'is_tax_strategy_only', OLD.is_tax_strategy_only,
             'track_clearing_id', OLD.track_clearing_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2784,7 +2790,7 @@ CREATE TRIGGER audit_invoice_insert
 AFTER INSERT ON invoice
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'invoice', NEW.invoice_id,
         'Insert',
         NULL,
@@ -2826,7 +2832,7 @@ BEGIN
             'memo', NEW.memo,
             'is_opening', NEW.is_opening,
             'payment_term_id', NEW.payment_term_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2834,7 +2840,7 @@ CREATE TRIGGER audit_invoice_update
 AFTER UPDATE ON invoice
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'invoice', NEW.invoice_id,
         'Update',
         json_object(
@@ -2913,7 +2919,7 @@ BEGIN
             'memo', NEW.memo,
             'is_opening', NEW.is_opening,
             'payment_term_id', NEW.payment_term_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2921,7 +2927,7 @@ CREATE TRIGGER audit_invoice_delete
 AFTER DELETE ON invoice
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'invoice', OLD.invoice_id,
         'Delete',
         json_object(
@@ -2963,7 +2969,7 @@ BEGIN
             'is_opening', OLD.is_opening,
             'payment_term_id', OLD.payment_term_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2971,7 +2977,7 @@ CREATE TRIGGER audit_payment_insert
 AFTER INSERT ON payment
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment', NEW.payment_id,
         'Insert',
         NULL,
@@ -2986,7 +2992,7 @@ BEGIN
             'method', NEW.method,
             'bank_account_id', NEW.bank_account_id,
             'entry_id', NEW.entry_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -2994,7 +3000,7 @@ CREATE TRIGGER audit_payment_update
 AFTER UPDATE ON payment
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment', NEW.payment_id,
         'Update',
         json_object(
@@ -3019,7 +3025,7 @@ BEGIN
             'method', NEW.method,
             'bank_account_id', NEW.bank_account_id,
             'entry_id', NEW.entry_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3027,7 +3033,7 @@ CREATE TRIGGER audit_payment_delete
 AFTER DELETE ON payment
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment', OLD.payment_id,
         'Delete',
         json_object(
@@ -3042,7 +3048,7 @@ BEGIN
             'bank_account_id', OLD.bank_account_id,
             'entry_id', OLD.entry_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3050,7 +3056,7 @@ CREATE TRIGGER audit_payment_allocation_insert
 AFTER INSERT ON payment_allocation
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment_allocation', NEW.allocation_id,
         'Insert',
         NULL,
@@ -3068,7 +3074,7 @@ BEGIN
             'released_by', NEW.released_by,
             'release_reason', NEW.release_reason,
             'application_entry_id', NEW.application_entry_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3076,7 +3082,7 @@ CREATE TRIGGER audit_payment_allocation_update
 AFTER UPDATE ON payment_allocation
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment_allocation', NEW.allocation_id,
         'Update',
         json_object(
@@ -3107,7 +3113,7 @@ BEGIN
             'released_by', NEW.released_by,
             'release_reason', NEW.release_reason,
             'application_entry_id', NEW.application_entry_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3115,7 +3121,7 @@ CREATE TRIGGER audit_payment_allocation_delete
 AFTER DELETE ON payment_allocation
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment_allocation', OLD.allocation_id,
         'Delete',
         json_object(
@@ -3133,7 +3139,7 @@ BEGIN
             'release_reason', OLD.release_reason,
             'application_entry_id', OLD.application_entry_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3141,7 +3147,7 @@ CREATE TRIGGER audit_invoice_series_insert
 AFTER INSERT ON invoice_series
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'invoice_series', NEW.series_id,
         'Insert',
         NULL,
@@ -3155,7 +3161,7 @@ BEGIN
             'authority_ref', NEW.authority_ref,
             'valid_until', NEW.valid_until,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3163,7 +3169,7 @@ CREATE TRIGGER audit_invoice_series_update
 AFTER UPDATE ON invoice_series
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'invoice_series', NEW.series_id,
         'Update',
         json_object(
@@ -3186,7 +3192,7 @@ BEGIN
             'authority_ref', NEW.authority_ref,
             'valid_until', NEW.valid_until,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3194,7 +3200,7 @@ CREATE TRIGGER audit_invoice_series_delete
 AFTER DELETE ON invoice_series
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'invoice_series', OLD.series_id,
         'Delete',
         json_object(
@@ -3208,7 +3214,7 @@ BEGIN
             'valid_until', OLD.valid_until,
             'is_active', OLD.is_active),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3216,7 +3222,7 @@ CREATE TRIGGER audit_company_addon_insert
 AFTER INSERT ON company_addon
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_addon', NEW.rowid,
         'Insert',
         NULL,
@@ -3226,7 +3232,7 @@ BEGIN
             'enabled_at', NEW.enabled_at,
             'enabled_by', NEW.enabled_by,
             'addon_version', NEW.addon_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3234,7 +3240,7 @@ CREATE TRIGGER audit_company_addon_update
 AFTER UPDATE ON company_addon
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_addon', NEW.rowid,
         'Update',
         json_object(
@@ -3249,7 +3255,7 @@ BEGIN
             'enabled_at', NEW.enabled_at,
             'enabled_by', NEW.enabled_by,
             'addon_version', NEW.addon_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3257,7 +3263,7 @@ CREATE TRIGGER audit_company_addon_delete
 AFTER DELETE ON company_addon
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_addon', OLD.rowid,
         'Delete',
         json_object(
@@ -3267,7 +3273,7 @@ BEGIN
             'enabled_by', OLD.enabled_by,
             'addon_version', OLD.addon_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3276,7 +3282,7 @@ CREATE TRIGGER audit_addon_schema_version_insert
 AFTER INSERT ON addon_schema_version
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'addon_schema_version', NEW.rowid,
         'Insert',
         NULL,
@@ -3284,7 +3290,7 @@ BEGIN
             'addon_key', NEW.addon_key,
             'version', NEW.version,
             'sha256', NEW.sha256),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3292,7 +3298,7 @@ CREATE TRIGGER audit_addon_schema_version_update
 AFTER UPDATE ON addon_schema_version
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'addon_schema_version', NEW.rowid,
         'Update',
         json_object(
@@ -3303,7 +3309,7 @@ BEGIN
             'addon_key', NEW.addon_key,
             'version', NEW.version,
             'sha256', NEW.sha256),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3311,7 +3317,7 @@ CREATE TRIGGER audit_addon_schema_version_delete
 AFTER DELETE ON addon_schema_version
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'addon_schema_version', OLD.rowid,
         'Delete',
         json_object(
@@ -3319,7 +3325,7 @@ BEGIN
             'version', OLD.version,
             'sha256', OLD.sha256),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3348,7 +3354,7 @@ CREATE TRIGGER audit_approval_request_insert
 AFTER INSERT ON approval_request
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_request', NEW.request_id,
         'Insert',
         NULL,
@@ -3367,7 +3373,7 @@ BEGIN
             'submitted_at', NEW.submitted_at,
             'completed_at', NEW.completed_at,
             'document_digest', NEW.document_digest),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3375,7 +3381,7 @@ CREATE TRIGGER audit_approval_request_update
 AFTER UPDATE ON approval_request
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_request', NEW.request_id,
         'Update',
         json_object(
@@ -3408,7 +3414,7 @@ BEGIN
             'submitted_at', NEW.submitted_at,
             'completed_at', NEW.completed_at,
             'document_digest', NEW.document_digest),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3416,7 +3422,7 @@ CREATE TRIGGER audit_approval_action_insert
 AFTER INSERT ON approval_action
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_action', NEW.action_id,
         'Insert',
         NULL,
@@ -3430,7 +3436,7 @@ BEGIN
             'reason', NEW.reason,
             'self_approved', NEW.self_approved,
             'acted_at', NEW.acted_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3483,7 +3489,7 @@ CREATE TRIGGER audit_role_insert
 AFTER INSERT ON role
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'role', NEW.rowid,
         'Insert',
         NULL,
@@ -3494,7 +3500,7 @@ BEGIN
             'is_active', NEW.is_active,
             'project_scope', NEW.project_scope,
             'created_at', NEW.created_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3502,7 +3508,7 @@ CREATE TRIGGER audit_role_update
 AFTER UPDATE ON role
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'role', NEW.rowid,
         'Update',
         json_object(
@@ -3519,7 +3525,7 @@ BEGIN
             'is_active', NEW.is_active,
             'project_scope', NEW.project_scope,
             'created_at', NEW.created_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3527,7 +3533,7 @@ CREATE TRIGGER audit_role_delete
 AFTER DELETE ON role
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'role', OLD.rowid,
         'Delete',
         json_object(
@@ -3538,7 +3544,7 @@ BEGIN
             'project_scope', OLD.project_scope,
             'created_at', OLD.created_at),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3546,14 +3552,14 @@ CREATE TRIGGER audit_role_permission_insert
 AFTER INSERT ON role_permission
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'role_permission', NEW.rowid,
         'Insert',
         NULL,
         json_object(
             'role_code', NEW.role_code,
             'permission_code', NEW.permission_code),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3561,7 +3567,7 @@ CREATE TRIGGER audit_role_permission_update
 AFTER UPDATE ON role_permission
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'role_permission', NEW.rowid,
         'Update',
         json_object(
@@ -3570,7 +3576,7 @@ BEGIN
         json_object(
             'role_code', NEW.role_code,
             'permission_code', NEW.permission_code),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3578,14 +3584,14 @@ CREATE TRIGGER audit_role_permission_delete
 AFTER DELETE ON role_permission
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'role_permission', OLD.rowid,
         'Delete',
         json_object(
             'role_code', OLD.role_code,
             'permission_code', OLD.permission_code),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3593,7 +3599,7 @@ CREATE TRIGGER audit_approval_limit_insert
 AFTER INSERT ON approval_limit
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_limit', NEW.rowid,
         'Insert',
         NULL,
@@ -3601,7 +3607,7 @@ BEGIN
             'role_code', NEW.role_code,
             'document_type', NEW.document_type,
             'max_amount_cents', NEW.max_amount_cents),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3609,7 +3615,7 @@ CREATE TRIGGER audit_approval_limit_update
 AFTER UPDATE ON approval_limit
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_limit', NEW.rowid,
         'Update',
         json_object(
@@ -3620,7 +3626,7 @@ BEGIN
             'role_code', NEW.role_code,
             'document_type', NEW.document_type,
             'max_amount_cents', NEW.max_amount_cents),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3628,7 +3634,7 @@ CREATE TRIGGER audit_approval_limit_delete
 AFTER DELETE ON approval_limit
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_limit', OLD.rowid,
         'Delete',
         json_object(
@@ -3636,7 +3642,7 @@ BEGIN
             'document_type', OLD.document_type,
             'max_amount_cents', OLD.max_amount_cents),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3644,14 +3650,14 @@ CREATE TRIGGER audit_user_project_scope_insert
 AFTER INSERT ON user_project_scope
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'user_project_scope', NEW.rowid,
         'Insert',
         NULL,
         json_object(
             'user_id', NEW.user_id,
             'project_id', NEW.project_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3659,7 +3665,7 @@ CREATE TRIGGER audit_user_project_scope_update
 AFTER UPDATE ON user_project_scope
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'user_project_scope', NEW.rowid,
         'Update',
         json_object(
@@ -3668,7 +3674,7 @@ BEGIN
         json_object(
             'user_id', NEW.user_id,
             'project_id', NEW.project_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3676,14 +3682,14 @@ CREATE TRIGGER audit_user_project_scope_delete
 AFTER DELETE ON user_project_scope
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'user_project_scope', OLD.rowid,
         'Delete',
         json_object(
             'user_id', OLD.user_id,
             'project_id', OLD.project_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3691,7 +3697,7 @@ CREATE TRIGGER audit_approval_policy_insert
 AFTER INSERT ON approval_policy
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_policy', NEW.policy_id,
         'Insert',
         NULL,
@@ -3702,7 +3708,7 @@ BEGIN
             'min_amount_cents', NEW.min_amount_cents,
             'max_amount_cents', NEW.max_amount_cents,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3710,7 +3716,7 @@ CREATE TRIGGER audit_approval_policy_update
 AFTER UPDATE ON approval_policy
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_policy', NEW.policy_id,
         'Update',
         json_object(
@@ -3727,7 +3733,7 @@ BEGIN
             'min_amount_cents', NEW.min_amount_cents,
             'max_amount_cents', NEW.max_amount_cents,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3735,7 +3741,7 @@ CREATE TRIGGER audit_approval_policy_delete
 AFTER DELETE ON approval_policy
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_policy', OLD.policy_id,
         'Delete',
         json_object(
@@ -3746,7 +3752,7 @@ BEGIN
             'max_amount_cents', OLD.max_amount_cents,
             'is_active', OLD.is_active),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3754,7 +3760,7 @@ CREATE TRIGGER audit_approval_step_insert
 AFTER INSERT ON approval_step
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_step', NEW.step_id,
         'Insert',
         NULL,
@@ -3764,7 +3770,7 @@ BEGIN
             'step_no', NEW.step_no,
             'role_code', NEW.role_code,
             'required_count', NEW.required_count),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3772,7 +3778,7 @@ CREATE TRIGGER audit_approval_step_update
 AFTER UPDATE ON approval_step
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_step', NEW.step_id,
         'Update',
         json_object(
@@ -3787,7 +3793,7 @@ BEGIN
             'step_no', NEW.step_no,
             'role_code', NEW.role_code,
             'required_count', NEW.required_count),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3795,7 +3801,7 @@ CREATE TRIGGER audit_approval_step_delete
 AFTER DELETE ON approval_step
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'approval_step', OLD.step_id,
         'Delete',
         json_object(
@@ -3805,7 +3811,7 @@ BEGIN
             'role_code', OLD.role_code,
             'required_count', OLD.required_count),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3813,7 +3819,7 @@ CREATE TRIGGER audit_company_settings_insert
 AFTER INSERT ON company_settings
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_settings', NEW.id,
         'Insert',
         NULL,
@@ -3873,7 +3879,7 @@ BEGIN
             'work_week', NEW.work_week,
             'rules_based_posting', NEW.rules_based_posting,
             'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -3881,7 +3887,7 @@ CREATE TRIGGER audit_company_settings_update
 AFTER UPDATE ON company_settings
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_settings', NEW.id,
         'Update',
         json_object(
@@ -3996,7 +4002,7 @@ BEGIN
             'work_week', NEW.work_week,
             'rules_based_posting', NEW.rules_based_posting,
             'reconciliation_discrepancies_acct_id', NEW.reconciliation_discrepancies_acct_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4022,12 +4028,12 @@ CREATE TRIGGER audit_document_approval_setting_update
 AFTER UPDATE ON document_approval_setting
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'document_approval_setting', NEW.rowid,
         'Update',
         json_object('document_type', OLD.document_type, 'requires_approval', OLD.requires_approval),
         json_object('document_type', NEW.document_type, 'requires_approval', NEW.requires_approval),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4036,12 +4042,12 @@ CREATE TRIGGER audit_bank_account_insert
 AFTER INSERT ON bank_account
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_account', NEW.bank_account_id,
         'Insert',
         NULL,
         json_object('account_id', NEW.account_id, 'bank_name', NEW.bank_name, 'account_last4', NEW.account_last4, 'kind', NEW.kind, 'is_active', NEW.is_active, 'feed_provider', NEW.feed_provider, 'statement_format', NEW.statement_format, 'rules_posting_enabled', NEW.rules_posting_enabled, 'rules_posting_limit_cents', NEW.rules_posting_limit_cents, 'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4049,12 +4055,12 @@ CREATE TRIGGER audit_bank_account_update
 AFTER UPDATE ON bank_account
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_account', NEW.bank_account_id,
         'Update',
         json_object('account_id', OLD.account_id, 'bank_name', OLD.bank_name, 'account_last4', OLD.account_last4, 'kind', OLD.kind, 'is_active', OLD.is_active, 'feed_provider', OLD.feed_provider, 'statement_format', OLD.statement_format, 'rules_posting_enabled', OLD.rules_posting_enabled, 'rules_posting_limit_cents', OLD.rules_posting_limit_cents, 'row_version', OLD.row_version),
         json_object('account_id', NEW.account_id, 'bank_name', NEW.bank_name, 'account_last4', NEW.account_last4, 'kind', NEW.kind, 'is_active', NEW.is_active, 'feed_provider', NEW.feed_provider, 'statement_format', NEW.statement_format, 'rules_posting_enabled', NEW.rules_posting_enabled, 'rules_posting_limit_cents', NEW.rules_posting_limit_cents, 'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4062,12 +4068,12 @@ CREATE TRIGGER audit_bank_account_delete
 AFTER DELETE ON bank_account
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_account', OLD.bank_account_id,
         'Delete',
         json_object('account_id', OLD.account_id, 'bank_name', OLD.bank_name, 'account_last4', OLD.account_last4, 'kind', OLD.kind, 'is_active', OLD.is_active, 'feed_provider', OLD.feed_provider, 'statement_format', OLD.statement_format, 'rules_posting_enabled', OLD.rules_posting_enabled, 'rules_posting_limit_cents', OLD.rules_posting_limit_cents, 'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4084,11 +4090,11 @@ CREATE TRIGGER audit_fiscal_year_insert
 AFTER INSERT ON fiscal_year
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'fiscal_year', NEW.year_id, 'Insert', NULL,
         json_object('year_id', NEW.year_id, 'name', NEW.name, 'start_date', NEW.start_date,
                     'end_date', NEW.end_date, 'is_year_closed', NEW.is_year_closed, 'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4096,13 +4102,13 @@ CREATE TRIGGER audit_fiscal_year_update
 AFTER UPDATE ON fiscal_year
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'fiscal_year', NEW.year_id, 'Update',
         json_object('name', OLD.name, 'start_date', OLD.start_date, 'end_date', OLD.end_date,
                     'is_year_closed', OLD.is_year_closed, 'closed_at', OLD.closed_at, 'closed_by', OLD.closed_by, 'row_version', OLD.row_version),
         json_object('name', NEW.name, 'start_date', NEW.start_date, 'end_date', NEW.end_date,
                     'is_year_closed', NEW.is_year_closed, 'closed_at', NEW.closed_at, 'closed_by', NEW.closed_by, 'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4110,10 +4116,10 @@ CREATE TRIGGER audit_fiscal_year_delete
 AFTER DELETE ON fiscal_year
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'fiscal_year', OLD.year_id, 'Delete',
         json_object('name', OLD.name, 'start_date', OLD.start_date, 'end_date', OLD.end_date), NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4122,10 +4128,10 @@ CREATE TRIGGER audit_ledger_chain_key_insert
 AFTER INSERT ON ledger_chain_key
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'ledger_chain_key', NEW.key_id, 'Insert', NULL,
         json_object('key_id', NEW.key_id, 'fingerprint', NEW.fingerprint, 'created_at', NEW.created_at, 'created_by', NEW.created_by, 'is_active', NEW.is_active, 'retired_at', NEW.retired_at, 'retire_reason', NEW.retire_reason),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4133,11 +4139,11 @@ CREATE TRIGGER audit_ledger_chain_key_update
 AFTER UPDATE ON ledger_chain_key
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'ledger_chain_key', NEW.key_id, 'Update',
         json_object('key_id', OLD.key_id, 'fingerprint', OLD.fingerprint, 'created_at', OLD.created_at, 'created_by', OLD.created_by, 'is_active', OLD.is_active, 'retired_at', OLD.retired_at, 'retire_reason', OLD.retire_reason),
         json_object('key_id', NEW.key_id, 'fingerprint', NEW.fingerprint, 'created_at', NEW.created_at, 'created_by', NEW.created_by, 'is_active', NEW.is_active, 'retired_at', NEW.retired_at, 'retire_reason', NEW.retire_reason),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4145,10 +4151,10 @@ CREATE TRIGGER audit_ledger_checkpoint_insert
 AFTER INSERT ON ledger_checkpoint
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'ledger_checkpoint', NEW.checkpoint_id, 'Insert', NULL,
         json_object('checkpoint_id', NEW.checkpoint_id, 'created_at', NEW.created_at, 'created_by', NEW.created_by, 'kind', NEW.kind, 'scope', NEW.scope, 'result', NEW.result, 'through_entry_number', NEW.through_entry_number, 'chain_hash', NEW.chain_hash, 'first_broken_entry_number', NEW.first_broken_entry_number, 'key_id', NEW.key_id, 'ref_type', NEW.ref_type, 'ref_id', NEW.ref_id, 'mac', NEW.mac),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -4842,6 +4848,197 @@ CREATE INDEX idx_journal_entry_period_posted ON journal_entry (period_id, is_pos
 -- Area 12: the "Posted automatically" review list is a query over origin = 'Rule'.
 CREATE INDEX idx_journal_entry_rule_posted ON journal_entry (posted_at) WHERE origin = 'Rule';
 
+-- "AI and vendor enablers" slice, part 1 (Areas 18 and 20; owner 2026-12-01 01:05, 20:40, 21:30). Column names are
+-- planning proposals unless an owner rule names them.
+-- AI settings: one row per company. The controls (Block Post while amber, assistant auto-post) are Company controls,
+-- OFF by default, stored here beside the other AI settings. Turning "read company records" on needs an Admin or the
+-- Master and a reason (service rule; the reason is in the audit log).
+CREATE TABLE ai_setting (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    provider TEXT,
+    model_tier TEXT NOT NULL DEFAULT 'Recommended' CHECK (model_tier IN ('Recommended', 'Higher quality')),
+    paid_plan_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (paid_plan_confirmed IN (0, 1)),
+    who_may_use TEXT NOT NULL DEFAULT 'Everyone'
+        CHECK (who_may_use IN ('Everyone', 'Admins and Controllers', 'Chosen roles')),
+    monthly_cap_cents INTEGER NOT NULL DEFAULT 2500
+        CHECK (typeof(monthly_cap_cents) = 'integer' AND monthly_cap_cents >= 0),
+    per_person_cap_cents INTEGER
+        CHECK (per_person_cap_cents IS NULL OR (typeof(per_person_cap_cents) = 'integer' AND per_person_cap_cents >= 0)),
+    merchant_lookup_on INTEGER NOT NULL DEFAULT 0 CHECK (merchant_lookup_on IN (0, 1)),
+    read_company_records INTEGER NOT NULL DEFAULT 0 CHECK (read_company_records IN (0, 1)),
+    block_post_while_amber INTEGER NOT NULL DEFAULT 0 CHECK (block_post_while_amber IN (0, 1)),
+    assistant_auto_post INTEGER NOT NULL DEFAULT 0 CHECK (assistant_auto_post IN (0, 1)),
+    assistant_auto_post_limit_cents INTEGER NOT NULL DEFAULT 50000
+        CHECK (typeof(assistant_auto_post_limit_cents) = 'integer' AND assistant_auto_post_limit_cents >= 0),
+    warning_acknowledged_by INTEGER,
+    warning_acknowledged_at TEXT,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK ((warning_acknowledged_by IS NULL) = (warning_acknowledged_at IS NULL))
+);
+
+INSERT INTO ai_setting (id) VALUES (1);
+
+-- The removal list: the fixed list lives in the app; these are the terms an Admin added.
+CREATE TABLE ai_removal_term (
+    term_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    term TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(term)) BETWEEN 1 AND 200),
+    added_by INTEGER NOT NULL,
+    added_at TEXT NOT NULL
+);
+
+-- An agent run: one piece of work the assistant did, as a person.
+CREATE TABLE agent_run (
+    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (length(trim(kind)) > 0),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'Running' CHECK (status IN ('Running', 'Finished', 'Failed', 'Stopped')),
+    model TEXT,
+    agent_version TEXT,
+    CHECK ((status = 'Running') = (finished_at IS NULL))
+);
+
+-- A suggestion a run made for a person to accept or dismiss. No model confidence is stored (owner 01:05).
+CREATE TABLE agent_suggestion (
+    suggestion_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES agent_run(run_id),
+    record_type TEXT NOT NULL,
+    record_id INTEGER,
+    rationale TEXT,
+    rule_citations TEXT,
+    agent_version TEXT,
+    status TEXT NOT NULL DEFAULT 'Proposed' CHECK (status IN ('Proposed', 'Accepted', 'Dismissed')),
+    decided_by INTEGER,
+    decided_at TEXT,
+    CHECK ((decided_by IS NULL) = (decided_at IS NULL)),
+    CHECK ((status = 'Proposed') = (decided_at IS NULL))
+);
+
+-- AI usage, insert-only (AG8): never the content or the key. Thinking tokens count as output. Cost in integer
+-- millicents; usage_month is the company's local month (YYYY-MM), set by the service from context.today.
+CREATE TABLE ai_usage (
+    usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    used_at TEXT NOT NULL,
+    usage_month TEXT NOT NULL CHECK (usage_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+                                     AND substr(usage_month, 6, 2) BETWEEN '01' AND '12'),
+    user_id INTEGER,
+    agent_run_id INTEGER REFERENCES agent_run(run_id),
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    form_code TEXT,
+    input_tokens INTEGER NOT NULL CHECK (typeof(input_tokens) = 'integer' AND input_tokens >= 0),
+    output_tokens INTEGER NOT NULL CHECK (typeof(output_tokens) = 'integer' AND output_tokens >= 0),
+    cost_millicents INTEGER NOT NULL CHECK (typeof(cost_millicents) = 'integer' AND cost_millicents >= 0),
+    outcome TEXT
+);
+
+-- The AI price table: per model, the price per million input and output tokens in integer millicents ($0.30 =
+-- 30000), as of a date. Admin-editable; every change is in the audit log.
+CREATE TABLE ai_model_price (
+    price_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_millicents_per_million INTEGER NOT NULL
+        CHECK (typeof(input_millicents_per_million) = 'integer' AND input_millicents_per_million >= 0),
+    output_millicents_per_million INTEGER NOT NULL
+        CHECK (typeof(output_millicents_per_million) = 'integer' AND output_millicents_per_million >= 0),
+    as_of TEXT NOT NULL CHECK (as_of IS date(as_of)),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    UNIQUE (provider, model)
+);
+
+-- Looked-up merchants (the "Look up merchants on the web" setting, merchant name only), kept so a name is looked
+-- up once.
+CREATE TABLE merchant_lookup (
+    merchant_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    merchant_name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(merchant_name)) BETWEEN 1 AND 200),
+    summary TEXT,
+    looked_up_at TEXT NOT NULL,
+    looked_up_by INTEGER
+);
+
+-- Capture inbox (Area 20 section 5, built in this slice; owner 01:05: one tray for Email, Upload and Chat).
+CREATE TABLE capture_address (
+    address_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    address TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(address)) > 0),
+    item_type TEXT NOT NULL CHECK (item_type IN ('Delivery ticket', 'Pull ticket', 'Vendor bill', 'Supporting document',
+                                                 'Job photo')),
+    allowed_senders TEXT NOT NULL DEFAULT 'Users and vendor addresses on file'
+        CHECK (allowed_senders IN ('Users and vendor addresses on file', 'Users only', 'Anyone')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+-- A message in the tray. The email columns are required for Email and optional otherwise; an upload or chat file
+-- names who sent it and carries its content fingerprint, the never-booked-twice key (owner 01:05). run_id is the
+-- agent run that read it.
+CREATE TABLE capture_message (
+    message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL CHECK (source IN ('Email', 'Upload', 'Chat')),
+    address_id INTEGER REFERENCES capture_address(address_id),
+    provider_message_id TEXT,
+    from_address TEXT,
+    from_user_id INTEGER,
+    from_contact_id INTEGER REFERENCES contact(contact_id),
+    uploaded_by_user_id INTEGER,
+    received_at TEXT NOT NULL,
+    item_type TEXT CHECK (item_type IS NULL OR item_type IN ('Delivery ticket', 'Pull ticket', 'Vendor bill',
+                                                             'Supporting document', 'Job photo', 'W-9')),
+    project_id INTEGER REFERENCES project(project_id),
+    match_method TEXT CHECK (match_method IS NULL OR match_method IN ('Per-job address', 'PO number', 'Vendor or address',
+                                                                     'Sender''s jobs', 'Unsorted')),
+    status TEXT NOT NULL CHECK (status IN ('Draft ready', 'Needs a job', 'Possible duplicate', 'Needs review',
+                                           'Rejected sender', 'Reviewed', 'Discarded', 'Purged')),
+    discard_reason_code TEXT,
+    discard_reason_text TEXT,
+    content_fingerprint TEXT,
+    run_id INTEGER REFERENCES agent_run(run_id),
+    purge_after TEXT CHECK (purge_after IS date(purge_after)),
+    reprocess_count INTEGER NOT NULL DEFAULT 0 CHECK (reprocess_count >= 0),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK (source <> 'Email' OR (address_id IS NOT NULL AND provider_message_id IS NOT NULL
+                                 AND from_address IS NOT NULL AND uploaded_by_user_id IS NULL)),
+    CHECK (source = 'Email' OR (uploaded_by_user_id IS NOT NULL AND content_fingerprint IS NOT NULL)),
+    CHECK (status <> 'Discarded' OR discard_reason_code IS NOT NULL),
+    CHECK (discard_reason_code IS NOT 'Other' OR length(trim(discard_reason_text)) >= 10)
+);
+
+-- An email is booked once per address; an upload or chat file once by its content (owner 01:05).
+CREATE UNIQUE INDEX capture_message_provider_unique ON capture_message (address_id, provider_message_id)
+    WHERE source = 'Email';
+CREATE UNIQUE INDEX capture_message_fingerprint_unique ON capture_message (content_fingerprint)
+    WHERE source IN ('Upload', 'Chat');
+
+-- A draft read from a message (or typed by a person). 'Vendor' is the W-9 target: a New vendor (owner 01:05).
+CREATE TABLE capture_draft (
+    draft_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL REFERENCES capture_message(message_id),
+    target_type TEXT NOT NULL CHECK (target_type IN ('Goods receipt', 'Pull ticket', 'Vendor bill', 'Vendor document',
+                                                     'Job attachment', 'Vendor')),
+    fields_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(fields_json)),
+    origin TEXT NOT NULL CHECK (origin IN ('Agent', 'Person')),
+    run_id INTEGER REFERENCES agent_run(run_id),
+    confirmed_by INTEGER,
+    confirmed_at TEXT,
+    target_id INTEGER,
+    question_for_user_id INTEGER,
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    CHECK (origin <> 'Agent' OR run_id IS NOT NULL),
+    CHECK ((confirmed_by IS NULL) = (confirmed_at IS NULL))
+);
+
+CREATE INDEX idx_agent_suggestion_run_id ON agent_suggestion (run_id);
+CREATE INDEX idx_ai_usage_agent_run_id ON ai_usage (agent_run_id);
+CREATE INDEX idx_ai_usage_month_user ON ai_usage (usage_month, user_id);
+CREATE INDEX idx_capture_message_address_id ON capture_message (address_id);
+CREATE INDEX idx_capture_message_from_contact_id ON capture_message (from_contact_id);
+CREATE INDEX idx_capture_message_project_id ON capture_message (project_id);
+CREATE INDEX idx_capture_message_run_id ON capture_message (run_id);
+CREATE INDEX idx_capture_draft_message_id ON capture_draft (message_id);
+CREATE INDEX idx_capture_draft_run_id ON capture_draft (run_id);
+
 -- Area 12: foreign-key indexes (the schema test refuses an unindexed foreign key).
 CREATE INDEX idx_import_batch_bank_account_id ON import_batch (bank_account_id);
 -- Area 12 (owner 2026-12-01 08:45, 09:05): the same statement file is imported once per bank or card account. Undo
@@ -4966,7 +5163,7 @@ CREATE TRIGGER audit_contact_insert
 AFTER INSERT ON contact
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'contact', NEW.contact_id,
         'Insert',
         NULL,
@@ -5000,7 +5197,7 @@ BEGIN
             'bank_payee_id', NEW.bank_payee_id,
             'memo', NEW.memo,
             'payment_term_id', NEW.payment_term_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5008,7 +5205,7 @@ CREATE TRIGGER audit_contact_update
 AFTER UPDATE ON contact
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'contact', NEW.contact_id,
         'Update',
         json_object(
@@ -5071,7 +5268,7 @@ BEGIN
             'bank_payee_id', NEW.bank_payee_id,
             'memo', NEW.memo,
             'payment_term_id', NEW.payment_term_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5079,7 +5276,7 @@ CREATE TRIGGER audit_contact_delete
 AFTER DELETE ON contact
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'contact', OLD.contact_id,
         'Delete',
         json_object(
@@ -5113,7 +5310,7 @@ BEGIN
             'memo', OLD.memo,
             'payment_term_id', OLD.payment_term_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5121,7 +5318,7 @@ CREATE TRIGGER audit_contact_site_insert
 AFTER INSERT ON contact_site
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'contact_site', NEW.site_id,
         'Insert',
         NULL,
@@ -5138,7 +5335,7 @@ BEGIN
             'is_shipping', NEW.is_shipping,
             'is_active', NEW.is_active,
             'memo', NEW.memo),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5146,7 +5343,7 @@ CREATE TRIGGER audit_contact_site_update
 AFTER UPDATE ON contact_site
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'contact_site', NEW.site_id,
         'Update',
         json_object(
@@ -5175,7 +5372,7 @@ BEGIN
             'is_shipping', NEW.is_shipping,
             'is_active', NEW.is_active,
             'memo', NEW.memo),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5183,7 +5380,7 @@ CREATE TRIGGER audit_contact_site_delete
 AFTER DELETE ON contact_site
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'contact_site', OLD.site_id,
         'Delete',
         json_object(
@@ -5200,7 +5397,7 @@ BEGIN
             'is_active', OLD.is_active,
             'memo', OLD.memo),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5208,7 +5405,7 @@ CREATE TRIGGER audit_company_entity_insert
 AFTER INSERT ON company_entity
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_entity', NEW.entity_id,
         'Insert',
         NULL,
@@ -5220,7 +5417,7 @@ BEGIN
             'is_active', NEW.is_active,
             'is_eliminations', NEW.is_eliminations,
             'created_at', NEW.created_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5228,7 +5425,7 @@ CREATE TRIGGER audit_company_entity_update
 AFTER UPDATE ON company_entity
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_entity', NEW.entity_id,
         'Update',
         json_object(
@@ -5247,7 +5444,7 @@ BEGIN
             'is_active', NEW.is_active,
             'is_eliminations', NEW.is_eliminations,
             'created_at', NEW.created_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5255,7 +5452,7 @@ CREATE TRIGGER audit_company_entity_delete
 AFTER DELETE ON company_entity
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_entity', OLD.entity_id,
         'Delete',
         json_object(
@@ -5267,7 +5464,7 @@ BEGIN
             'is_eliminations', OLD.is_eliminations,
             'created_at', OLD.created_at),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5275,7 +5472,7 @@ CREATE TRIGGER audit_period_lock_insert
 AFTER INSERT ON period_lock
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_lock', NEW.lock_id,
         'Insert',
         NULL,
@@ -5292,7 +5489,7 @@ BEGIN
             'unlocked_at', NEW.unlocked_at,
             'unlock_reason', NEW.unlock_reason,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5300,7 +5497,7 @@ CREATE TRIGGER audit_period_lock_update
 AFTER UPDATE ON period_lock
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_lock', NEW.lock_id,
         'Update',
         json_object(
@@ -5329,7 +5526,7 @@ BEGIN
             'unlocked_at', NEW.unlocked_at,
             'unlock_reason', NEW.unlock_reason,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5337,7 +5534,7 @@ CREATE TRIGGER audit_period_lock_delete
 AFTER DELETE ON period_lock
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_lock', OLD.lock_id,
         'Delete',
         json_object(
@@ -5354,7 +5551,7 @@ BEGIN
             'unlock_reason', OLD.unlock_reason,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5362,7 +5559,7 @@ CREATE TRIGGER audit_lock_area_insert
 AFTER INSERT ON lock_area
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'lock_area', NEW.rowid,
         'Insert',
         NULL,
@@ -5370,7 +5567,7 @@ BEGIN
             'area_code', NEW.area_code,
             'label', NEW.label,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5378,7 +5575,7 @@ CREATE TRIGGER audit_lock_area_update
 AFTER UPDATE ON lock_area
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'lock_area', NEW.rowid,
         'Update',
         json_object(
@@ -5389,7 +5586,7 @@ BEGIN
             'area_code', NEW.area_code,
             'label', NEW.label,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5397,7 +5594,7 @@ CREATE TRIGGER audit_lock_area_delete
 AFTER DELETE ON lock_area
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'lock_area', OLD.rowid,
         'Delete',
         json_object(
@@ -5405,7 +5602,7 @@ BEGIN
             'label', OLD.label,
             'sort_order', OLD.sort_order),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5413,7 +5610,7 @@ CREATE TRIGGER audit_close_step_insert
 AFTER INSERT ON close_step
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_step', NEW.rowid,
         'Insert',
         NULL,
@@ -5423,7 +5620,7 @@ BEGIN
             'sort_order', NEW.sort_order,
             'is_system', NEW.is_system,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5431,7 +5628,7 @@ CREATE TRIGGER audit_close_step_update
 AFTER UPDATE ON close_step
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_step', NEW.rowid,
         'Update',
         json_object(
@@ -5446,7 +5643,7 @@ BEGIN
             'sort_order', NEW.sort_order,
             'is_system', NEW.is_system,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5454,7 +5651,7 @@ CREATE TRIGGER audit_close_step_delete
 AFTER DELETE ON close_step
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_step', OLD.rowid,
         'Delete',
         json_object(
@@ -5464,7 +5661,7 @@ BEGIN
             'is_system', OLD.is_system,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5472,7 +5669,7 @@ CREATE TRIGGER audit_period_close_check_insert
 AFTER INSERT ON period_close_check
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_close_check', NEW.rowid,
         'Insert',
         NULL,
@@ -5482,7 +5679,7 @@ BEGIN
             'step_code', NEW.step_code,
             'name', NEW.name,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5490,7 +5687,7 @@ CREATE TRIGGER audit_period_close_check_update
 AFTER UPDATE ON period_close_check
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_close_check', NEW.rowid,
         'Update',
         json_object(
@@ -5505,7 +5702,7 @@ BEGIN
             'step_code', NEW.step_code,
             'name', NEW.name,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5513,7 +5710,7 @@ CREATE TRIGGER audit_period_close_check_delete
 AFTER DELETE ON period_close_check
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_close_check', OLD.rowid,
         'Delete',
         json_object(
@@ -5523,7 +5720,7 @@ BEGIN
             'name', OLD.name,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5531,7 +5728,7 @@ CREATE TRIGGER audit_close_task_template_insert
 AFTER INSERT ON close_task_template
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_template', NEW.template_task_id,
         'Insert',
         NULL,
@@ -5550,7 +5747,7 @@ BEGIN
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5558,7 +5755,7 @@ CREATE TRIGGER audit_close_task_template_update
 AFTER UPDATE ON close_task_template
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_template', NEW.template_task_id,
         'Update',
         json_object(
@@ -5591,7 +5788,7 @@ BEGIN
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5599,7 +5796,7 @@ CREATE TRIGGER audit_close_task_template_delete
 AFTER DELETE ON close_task_template
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_template', OLD.template_task_id,
         'Delete',
         json_object(
@@ -5618,7 +5815,7 @@ BEGIN
             'sort_order', OLD.sort_order,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5626,7 +5823,7 @@ CREATE TRIGGER audit_close_task_template_dependency_insert
 AFTER INSERT ON close_task_template_dependency
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_template_dependency', NEW.rowid,
         'Insert',
         NULL,
@@ -5634,7 +5831,7 @@ BEGIN
             'task_id', NEW.task_id,
             'depends_on_task_id', NEW.depends_on_task_id,
             'is_builtin', NEW.is_builtin),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5642,7 +5839,7 @@ CREATE TRIGGER audit_close_task_template_dependency_update
 AFTER UPDATE ON close_task_template_dependency
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_template_dependency', NEW.rowid,
         'Update',
         json_object(
@@ -5653,7 +5850,7 @@ BEGIN
             'task_id', NEW.task_id,
             'depends_on_task_id', NEW.depends_on_task_id,
             'is_builtin', NEW.is_builtin),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5661,7 +5858,7 @@ CREATE TRIGGER audit_close_task_template_dependency_delete
 AFTER DELETE ON close_task_template_dependency
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_template_dependency', OLD.rowid,
         'Delete',
         json_object(
@@ -5669,7 +5866,7 @@ BEGIN
             'depends_on_task_id', OLD.depends_on_task_id,
             'is_builtin', OLD.is_builtin),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5677,7 +5874,7 @@ CREATE TRIGGER audit_close_task_insert
 AFTER INSERT ON close_task
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task', NEW.task_id,
         'Insert',
         NULL,
@@ -5705,7 +5902,7 @@ BEGIN
             'skipped_by', NEW.skipped_by,
             'skipped_at', NEW.skipped_at,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5713,7 +5910,7 @@ CREATE TRIGGER audit_close_task_update
 AFTER UPDATE ON close_task
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task', NEW.task_id,
         'Update',
         json_object(
@@ -5764,7 +5961,7 @@ BEGIN
             'skipped_by', NEW.skipped_by,
             'skipped_at', NEW.skipped_at,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5772,7 +5969,7 @@ CREATE TRIGGER audit_close_task_delete
 AFTER DELETE ON close_task
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task', OLD.task_id,
         'Delete',
         json_object(
@@ -5800,7 +5997,7 @@ BEGIN
             'skipped_at', OLD.skipped_at,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5808,7 +6005,7 @@ CREATE TRIGGER audit_close_task_dependency_insert
 AFTER INSERT ON close_task_dependency
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_dependency', NEW.rowid,
         'Insert',
         NULL,
@@ -5816,7 +6013,7 @@ BEGIN
             'task_id', NEW.task_id,
             'depends_on_task_id', NEW.depends_on_task_id,
             'is_builtin', NEW.is_builtin),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5824,7 +6021,7 @@ CREATE TRIGGER audit_close_task_dependency_update
 AFTER UPDATE ON close_task_dependency
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_dependency', NEW.rowid,
         'Update',
         json_object(
@@ -5835,7 +6032,7 @@ BEGIN
             'task_id', NEW.task_id,
             'depends_on_task_id', NEW.depends_on_task_id,
             'is_builtin', NEW.is_builtin),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5843,7 +6040,7 @@ CREATE TRIGGER audit_close_task_dependency_delete
 AFTER DELETE ON close_task_dependency
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'close_task_dependency', OLD.rowid,
         'Delete',
         json_object(
@@ -5851,7 +6048,7 @@ BEGIN
             'depends_on_task_id', OLD.depends_on_task_id,
             'is_builtin', OLD.is_builtin),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5859,7 +6056,7 @@ CREATE TRIGGER audit_company_holiday_insert
 AFTER INSERT ON company_holiday
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_holiday', NEW.rowid,
         'Insert',
         NULL,
@@ -5867,7 +6064,7 @@ BEGIN
             'holiday_date', NEW.holiday_date,
             'name', NEW.name,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5875,7 +6072,7 @@ CREATE TRIGGER audit_company_holiday_update
 AFTER UPDATE ON company_holiday
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_holiday', NEW.rowid,
         'Update',
         json_object(
@@ -5886,7 +6083,7 @@ BEGIN
             'holiday_date', NEW.holiday_date,
             'name', NEW.name,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5894,7 +6091,7 @@ CREATE TRIGGER audit_company_holiday_delete
 AFTER DELETE ON company_holiday
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'company_holiday', OLD.rowid,
         'Delete',
         json_object(
@@ -5902,7 +6099,7 @@ BEGIN
             'name', OLD.name,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5910,7 +6107,7 @@ CREATE TRIGGER audit_period_close_snapshot_insert
 AFTER INSERT ON period_close_snapshot
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'period_close_snapshot', NEW.snapshot_id,
         'Insert',
         NULL,
@@ -5928,7 +6125,7 @@ BEGIN
             'total_liabilities_cents', NEW.total_liabilities_cents,
             'total_equity_cents', NEW.total_equity_cents,
             'through_entry_number', NEW.through_entry_number),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5936,7 +6133,7 @@ CREATE TRIGGER audit_bank_statement_line_insert
 AFTER INSERT ON bank_statement_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_statement_line', NEW.statement_line_id,
         'Insert',
         NULL,
@@ -5962,7 +6159,7 @@ BEGIN
             'posted_at', NEW.posted_at,
             'origin', NEW.origin,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -5970,7 +6167,7 @@ CREATE TRIGGER audit_bank_statement_line_update
 AFTER UPDATE ON bank_statement_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_statement_line', NEW.statement_line_id,
         'Update',
         json_object(
@@ -6017,7 +6214,7 @@ BEGIN
             'posted_at', NEW.posted_at,
             'origin', NEW.origin,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6025,7 +6222,7 @@ CREATE TRIGGER audit_bank_statement_line_delete
 AFTER DELETE ON bank_statement_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_statement_line', OLD.statement_line_id,
         'Delete',
         json_object(
@@ -6051,7 +6248,7 @@ BEGIN
             'origin', OLD.origin,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6059,7 +6256,7 @@ CREATE TRIGGER audit_bank_statement_match_insert
 AFTER INSERT ON bank_statement_match
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_statement_match', NEW.match_id,
         'Insert',
         NULL,
@@ -6076,7 +6273,7 @@ BEGIN
             'released_at', NEW.released_at,
             'released_by', NEW.released_by,
             'release_reason', NEW.release_reason),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6084,7 +6281,7 @@ CREATE TRIGGER audit_bank_statement_match_update
 AFTER UPDATE ON bank_statement_match
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_statement_match', NEW.match_id,
         'Update',
         json_object(
@@ -6113,7 +6310,7 @@ BEGIN
             'released_at', NEW.released_at,
             'released_by', NEW.released_by,
             'release_reason', NEW.release_reason),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6121,7 +6318,7 @@ CREATE TRIGGER audit_bank_statement_match_delete
 AFTER DELETE ON bank_statement_match
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_statement_match', OLD.match_id,
         'Delete',
         json_object(
@@ -6138,7 +6335,7 @@ BEGIN
             'released_by', OLD.released_by,
             'release_reason', OLD.release_reason),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6146,7 +6343,7 @@ CREATE TRIGGER audit_bank_reconciliation_insert
 AFTER INSERT ON bank_reconciliation
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_reconciliation', NEW.recon_id,
         'Insert',
         NULL,
@@ -6163,7 +6360,7 @@ BEGIN
             'adjustment_entry_id', NEW.adjustment_entry_id,
             'statement_storage_key', NEW.statement_storage_key,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6171,7 +6368,7 @@ CREATE TRIGGER audit_bank_reconciliation_update
 AFTER UPDATE ON bank_reconciliation
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_reconciliation', NEW.recon_id,
         'Update',
         json_object(
@@ -6200,7 +6397,7 @@ BEGIN
             'adjustment_entry_id', NEW.adjustment_entry_id,
             'statement_storage_key', NEW.statement_storage_key,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6208,7 +6405,7 @@ CREATE TRIGGER audit_bank_reconciliation_delete
 AFTER DELETE ON bank_reconciliation
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_reconciliation', OLD.recon_id,
         'Delete',
         json_object(
@@ -6225,7 +6422,7 @@ BEGIN
             'statement_storage_key', OLD.statement_storage_key,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6233,7 +6430,7 @@ CREATE TRIGGER audit_bank_reconciliation_event_insert
 AFTER INSERT ON bank_reconciliation_event
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_reconciliation_event', NEW.event_id,
         'Insert',
         NULL,
@@ -6246,7 +6443,7 @@ BEGIN
             'user_id', NEW.user_id,
             'acted_at', NEW.acted_at,
             'period_status_history_id', NEW.period_status_history_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6254,7 +6451,7 @@ CREATE TRIGGER audit_bank_line_clearing_insert
 AFTER INSERT ON bank_line_clearing
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_line_clearing', NEW.journal_line_id,
         'Insert',
         NULL,
@@ -6267,7 +6464,7 @@ BEGIN
             'changed_by', NEW.changed_by,
             'changed_at', NEW.changed_at,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6275,7 +6472,7 @@ CREATE TRIGGER audit_bank_line_clearing_update
 AFTER UPDATE ON bank_line_clearing
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_line_clearing', NEW.journal_line_id,
         'Update',
         json_object(
@@ -6296,7 +6493,7 @@ BEGIN
             'changed_by', NEW.changed_by,
             'changed_at', NEW.changed_at,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6304,7 +6501,7 @@ CREATE TRIGGER audit_bank_line_clearing_delete
 AFTER DELETE ON bank_line_clearing
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_line_clearing', OLD.journal_line_id,
         'Delete',
         json_object(
@@ -6317,7 +6514,7 @@ BEGIN
             'changed_at', OLD.changed_at,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6325,7 +6522,7 @@ CREATE TRIGGER audit_bank_rule_insert
 AFTER INSERT ON bank_rule
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_rule', NEW.rule_id,
         'Insert',
         NULL,
@@ -6344,7 +6541,7 @@ BEGIN
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6352,7 +6549,7 @@ CREATE TRIGGER audit_bank_rule_update
 AFTER UPDATE ON bank_rule
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_rule', NEW.rule_id,
         'Update',
         json_object(
@@ -6385,7 +6582,7 @@ BEGIN
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6393,7 +6590,7 @@ CREATE TRIGGER audit_bank_rule_delete
 AFTER DELETE ON bank_rule
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_rule', OLD.rule_id,
         'Delete',
         json_object(
@@ -6412,7 +6609,7 @@ BEGIN
             'sort_order', OLD.sort_order,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6420,7 +6617,7 @@ CREATE TRIGGER audit_deposit_insert
 AFTER INSERT ON deposit
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'deposit', NEW.deposit_id,
         'Insert',
         NULL,
@@ -6438,7 +6635,7 @@ BEGIN
             'voided_at', NEW.voided_at,
             'void_reason', NEW.void_reason,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6446,7 +6643,7 @@ CREATE TRIGGER audit_deposit_update
 AFTER UPDATE ON deposit
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'deposit', NEW.deposit_id,
         'Update',
         json_object(
@@ -6477,7 +6674,7 @@ BEGIN
             'voided_at', NEW.voided_at,
             'void_reason', NEW.void_reason,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6485,7 +6682,7 @@ CREATE TRIGGER audit_deposit_delete
 AFTER DELETE ON deposit
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'deposit', OLD.deposit_id,
         'Delete',
         json_object(
@@ -6503,7 +6700,7 @@ BEGIN
             'void_reason', OLD.void_reason,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6511,7 +6708,7 @@ CREATE TRIGGER audit_deposit_line_insert
 AFTER INSERT ON deposit_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'deposit_line', NEW.rowid,
         'Insert',
         NULL,
@@ -6519,7 +6716,7 @@ BEGIN
             'deposit_id', NEW.deposit_id,
             'payment_id', NEW.payment_id,
             'amount_cents', NEW.amount_cents),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6527,7 +6724,7 @@ CREATE TRIGGER audit_deposit_line_update
 AFTER UPDATE ON deposit_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'deposit_line', NEW.rowid,
         'Update',
         json_object(
@@ -6538,7 +6735,7 @@ BEGIN
             'deposit_id', NEW.deposit_id,
             'payment_id', NEW.payment_id,
             'amount_cents', NEW.amount_cents),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6546,7 +6743,7 @@ CREATE TRIGGER audit_deposit_line_delete
 AFTER DELETE ON deposit_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'deposit_line', OLD.rowid,
         'Delete',
         json_object(
@@ -6554,7 +6751,7 @@ BEGIN
             'payment_id', OLD.payment_id,
             'amount_cents', OLD.amount_cents),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6563,7 +6760,7 @@ CREATE TRIGGER audit_import_batch_insert
 AFTER INSERT ON import_batch
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'import_batch', NEW.batch_id,
         'Insert',
         NULL,
@@ -6589,7 +6786,7 @@ BEGIN
             'statement_beginning_balance_cents', NEW.statement_beginning_balance_cents,
             'statement_lines_total_cents', NEW.statement_lines_total_cents,
             'statement_ending_balance_cents', NEW.statement_ending_balance_cents),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6597,7 +6794,7 @@ CREATE TRIGGER audit_import_batch_update
 AFTER UPDATE ON import_batch
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'import_batch', NEW.batch_id,
         'Update',
         json_object(
@@ -6644,7 +6841,7 @@ BEGIN
             'statement_beginning_balance_cents', NEW.statement_beginning_balance_cents,
             'statement_lines_total_cents', NEW.statement_lines_total_cents,
             'statement_ending_balance_cents', NEW.statement_ending_balance_cents),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6652,7 +6849,7 @@ CREATE TRIGGER audit_import_batch_delete
 AFTER DELETE ON import_batch
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'import_batch', OLD.batch_id,
         'Delete',
         json_object(
@@ -6678,7 +6875,7 @@ BEGIN
             'statement_lines_total_cents', OLD.statement_lines_total_cents,
             'statement_ending_balance_cents', OLD.statement_ending_balance_cents),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6686,7 +6883,7 @@ CREATE TRIGGER audit_bank_transfer_insert
 AFTER INSERT ON bank_transfer
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_transfer', NEW.transfer_id,
         'Insert',
         NULL,
@@ -6704,7 +6901,7 @@ BEGIN
             'voided_at', NEW.voided_at,
             'void_reason', NEW.void_reason,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6712,7 +6909,7 @@ CREATE TRIGGER audit_bank_transfer_update
 AFTER UPDATE ON bank_transfer
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_transfer', NEW.transfer_id,
         'Update',
         json_object(
@@ -6743,7 +6940,7 @@ BEGIN
             'voided_at', NEW.voided_at,
             'void_reason', NEW.void_reason,
             'row_version', NEW.row_version),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6751,7 +6948,7 @@ CREATE TRIGGER audit_bank_transfer_delete
 AFTER DELETE ON bank_transfer
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'bank_transfer', OLD.transfer_id,
         'Delete',
         json_object(
@@ -6769,7 +6966,7 @@ BEGIN
             'void_reason', OLD.void_reason,
             'row_version', OLD.row_version),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6777,7 +6974,7 @@ CREATE TRIGGER audit_cost_code_insert
 AFTER INSERT ON cost_code
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'cost_code', NEW.cost_code_id,
         'Insert',
         NULL,
@@ -6790,7 +6987,7 @@ BEGIN
             'parent_id', NEW.parent_id,
             'level', NEW.level,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6798,7 +6995,7 @@ CREATE TRIGGER audit_cost_code_update
 AFTER UPDATE ON cost_code
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'cost_code', NEW.cost_code_id,
         'Update',
         json_object(
@@ -6819,7 +7016,7 @@ BEGIN
             'parent_id', NEW.parent_id,
             'level', NEW.level,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6827,7 +7024,7 @@ CREATE TRIGGER audit_cost_code_delete
 AFTER DELETE ON cost_code
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'cost_code', OLD.cost_code_id,
         'Delete',
         json_object(
@@ -6840,7 +7037,7 @@ BEGIN
             'level', OLD.level,
             'is_active', OLD.is_active),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6848,7 +7045,7 @@ CREATE TRIGGER audit_service_type_insert
 AFTER INSERT ON service_type
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'service_type', NEW.service_type_id,
         'Insert',
         NULL,
@@ -6858,7 +7055,7 @@ BEGIN
             'name', NEW.name,
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6866,7 +7063,7 @@ CREATE TRIGGER audit_service_type_update
 AFTER UPDATE ON service_type
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'service_type', NEW.service_type_id,
         'Update',
         json_object(
@@ -6881,7 +7078,7 @@ BEGIN
             'name', NEW.name,
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6889,7 +7086,7 @@ CREATE TRIGGER audit_service_type_delete
 AFTER DELETE ON service_type
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'service_type', OLD.service_type_id,
         'Delete',
         json_object(
@@ -6899,7 +7096,7 @@ BEGIN
             'is_active', OLD.is_active,
             'sort_order', OLD.sort_order),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6907,7 +7104,7 @@ CREATE TRIGGER audit_service_stage_insert
 AFTER INSERT ON service_stage
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'service_stage', NEW.stage_id,
         'Insert',
         NULL,
@@ -6921,7 +7118,7 @@ BEGIN
             'allows_billing', NEW.allows_billing,
             'is_closed_stage', NEW.is_closed_stage,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6929,7 +7126,7 @@ CREATE TRIGGER audit_service_stage_update
 AFTER UPDATE ON service_stage
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'service_stage', NEW.stage_id,
         'Update',
         json_object(
@@ -6952,7 +7149,7 @@ BEGIN
             'allows_billing', NEW.allows_billing,
             'is_closed_stage', NEW.is_closed_stage,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6960,7 +7157,7 @@ CREATE TRIGGER audit_service_stage_delete
 AFTER DELETE ON service_stage
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'service_stage', OLD.stage_id,
         'Delete',
         json_object(
@@ -6974,7 +7171,7 @@ BEGIN
             'is_closed_stage', OLD.is_closed_stage,
             'is_active', OLD.is_active),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -6982,7 +7179,7 @@ CREATE TRIGGER audit_stage_trigger_insert
 AFTER INSERT ON stage_trigger
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'stage_trigger', NEW.trigger_id,
         'Insert',
         NULL,
@@ -6994,7 +7191,7 @@ BEGIN
             'config_json', NEW.config_json,
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7002,7 +7199,7 @@ CREATE TRIGGER audit_stage_trigger_update
 AFTER UPDATE ON stage_trigger
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'stage_trigger', NEW.trigger_id,
         'Update',
         json_object(
@@ -7021,7 +7218,7 @@ BEGIN
             'config_json', NEW.config_json,
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7029,7 +7226,7 @@ CREATE TRIGGER audit_stage_trigger_delete
 AFTER DELETE ON stage_trigger
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'stage_trigger', OLD.trigger_id,
         'Delete',
         json_object(
@@ -7041,7 +7238,7 @@ BEGIN
             'is_active', OLD.is_active,
             'sort_order', OLD.sort_order),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7049,7 +7246,7 @@ CREATE TRIGGER audit_stage_trigger_run_insert
 AFTER INSERT ON stage_trigger_run
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'stage_trigger_run', NEW.run_id,
         'Insert',
         NULL,
@@ -7062,7 +7259,7 @@ BEGIN
             'ran_at', NEW.ran_at,
             'result', NEW.result,
             'message', NEW.message),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7070,7 +7267,7 @@ CREATE TRIGGER audit_pay_run_insert
 AFTER INSERT ON pay_run
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'pay_run', NEW.pay_run_id,
         'Insert',
         NULL,
@@ -7085,7 +7282,7 @@ BEGIN
             'created_at', NEW.created_at,
             'approved_by', NEW.approved_by,
             'approved_at', NEW.approved_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7093,7 +7290,7 @@ CREATE TRIGGER audit_pay_run_update
 AFTER UPDATE ON pay_run
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'pay_run', NEW.pay_run_id,
         'Update',
         json_object(
@@ -7118,7 +7315,7 @@ BEGIN
             'created_at', NEW.created_at,
             'approved_by', NEW.approved_by,
             'approved_at', NEW.approved_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7126,7 +7323,7 @@ CREATE TRIGGER audit_pay_run_delete
 AFTER DELETE ON pay_run
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'pay_run', OLD.pay_run_id,
         'Delete',
         json_object(
@@ -7141,7 +7338,7 @@ BEGIN
             'approved_by', OLD.approved_by,
             'approved_at', OLD.approved_at),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7149,7 +7346,7 @@ CREATE TRIGGER audit_pay_run_line_insert
 AFTER INSERT ON pay_run_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'pay_run_line', NEW.line_id,
         'Insert',
         NULL,
@@ -7164,7 +7361,7 @@ BEGIN
             'payment_id', NEW.payment_id,
             'completed_by', NEW.completed_by,
             'completed_at', NEW.completed_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7172,7 +7369,7 @@ CREATE TRIGGER audit_pay_run_line_update
 AFTER UPDATE ON pay_run_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'pay_run_line', NEW.line_id,
         'Update',
         json_object(
@@ -7197,7 +7394,7 @@ BEGIN
             'payment_id', NEW.payment_id,
             'completed_by', NEW.completed_by,
             'completed_at', NEW.completed_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7205,7 +7402,7 @@ CREATE TRIGGER audit_pay_run_line_delete
 AFTER DELETE ON pay_run_line
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'pay_run_line', OLD.line_id,
         'Delete',
         json_object(
@@ -7220,7 +7417,7 @@ BEGIN
             'completed_by', OLD.completed_by,
             'completed_at', OLD.completed_at),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7228,7 +7425,7 @@ CREATE TRIGGER audit_payment_term_insert
 AFTER INSERT ON payment_term
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment_term', NEW.term_id,
         'Insert',
         NULL,
@@ -7239,7 +7436,7 @@ BEGIN
             'discount_percent', NEW.discount_percent,
             'discount_days', NEW.discount_days,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7247,7 +7444,7 @@ CREATE TRIGGER audit_payment_term_update
 AFTER UPDATE ON payment_term
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment_term', NEW.term_id,
         'Update',
         json_object(
@@ -7264,7 +7461,7 @@ BEGIN
             'discount_percent', NEW.discount_percent,
             'discount_days', NEW.discount_days,
             'is_active', NEW.is_active),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7272,7 +7469,7 @@ CREATE TRIGGER audit_payment_term_delete
 AFTER DELETE ON payment_term
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'payment_term', OLD.term_id,
         'Delete',
         json_object(
@@ -7283,7 +7480,7 @@ BEGIN
             'discount_days', OLD.discount_days,
             'is_active', OLD.is_active),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7291,7 +7488,7 @@ CREATE TRIGGER audit_custom_field_def_insert
 AFTER INSERT ON custom_field_def
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'custom_field_def', NEW.field_id,
         'Insert',
         NULL,
@@ -7305,7 +7502,7 @@ BEGIN
             'is_required', NEW.is_required,
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7313,7 +7510,7 @@ CREATE TRIGGER audit_custom_field_def_update
 AFTER UPDATE ON custom_field_def
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'custom_field_def', NEW.field_id,
         'Update',
         json_object(
@@ -7336,7 +7533,7 @@ BEGIN
             'is_required', NEW.is_required,
             'is_active', NEW.is_active,
             'sort_order', NEW.sort_order),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7344,7 +7541,7 @@ CREATE TRIGGER audit_custom_field_def_delete
 AFTER DELETE ON custom_field_def
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'custom_field_def', OLD.field_id,
         'Delete',
         json_object(
@@ -7358,7 +7555,7 @@ BEGIN
             'is_active', OLD.is_active,
             'sort_order', OLD.sort_order),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7366,7 +7563,7 @@ CREATE TRIGGER audit_custom_field_value_insert
 AFTER INSERT ON custom_field_value
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'custom_field_value', NEW.value_id,
         'Insert',
         NULL,
@@ -7379,7 +7576,7 @@ BEGIN
             'value_cents', NEW.value_cents,
             'value_date', NEW.value_date,
             'value_bool', NEW.value_bool),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7387,7 +7584,7 @@ CREATE TRIGGER audit_custom_field_value_update
 AFTER UPDATE ON custom_field_value
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'custom_field_value', NEW.value_id,
         'Update',
         json_object(
@@ -7408,7 +7605,7 @@ BEGIN
             'value_cents', NEW.value_cents,
             'value_date', NEW.value_date,
             'value_bool', NEW.value_bool),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7416,7 +7613,7 @@ CREATE TRIGGER audit_custom_field_value_delete
 AFTER DELETE ON custom_field_value
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'custom_field_value', OLD.value_id,
         'Delete',
         json_object(
@@ -7429,7 +7626,7 @@ BEGIN
             'value_date', OLD.value_date,
             'value_bool', OLD.value_bool),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7437,7 +7634,7 @@ CREATE TRIGGER audit_user_list_pref_insert
 AFTER INSERT ON user_list_pref
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'user_list_pref', NEW.rowid,
         'Insert',
         NULL,
@@ -7447,7 +7644,7 @@ BEGIN
             'columns_json', NEW.columns_json,
             'sort_json', NEW.sort_json,
             'page_size', NEW.page_size),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7455,7 +7652,7 @@ CREATE TRIGGER audit_user_list_pref_update
 AFTER UPDATE ON user_list_pref
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'user_list_pref', NEW.rowid,
         'Update',
         json_object(
@@ -7470,7 +7667,7 @@ BEGIN
             'columns_json', NEW.columns_json,
             'sort_json', NEW.sort_json,
             'page_size', NEW.page_size),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7478,7 +7675,7 @@ CREATE TRIGGER audit_user_list_pref_delete
 AFTER DELETE ON user_list_pref
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'user_list_pref', OLD.rowid,
         'Delete',
         json_object(
@@ -7488,7 +7685,7 @@ BEGIN
             'sort_json', OLD.sort_json,
             'page_size', OLD.page_size),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7496,7 +7693,7 @@ CREATE TRIGGER audit_saved_view_insert
 AFTER INSERT ON saved_view
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'saved_view', NEW.view_id,
         'Insert',
         NULL,
@@ -7507,7 +7704,7 @@ BEGIN
             'name', NEW.name,
             'filters_json', NEW.filters_json,
             'is_default', NEW.is_default),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7515,7 +7712,7 @@ CREATE TRIGGER audit_saved_view_update
 AFTER UPDATE ON saved_view
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'saved_view', NEW.view_id,
         'Update',
         json_object(
@@ -7532,7 +7729,7 @@ BEGIN
             'name', NEW.name,
             'filters_json', NEW.filters_json,
             'is_default', NEW.is_default),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7540,7 +7737,7 @@ CREATE TRIGGER audit_saved_view_delete
 AFTER DELETE ON saved_view
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'saved_view', OLD.view_id,
         'Delete',
         json_object(
@@ -7551,7 +7748,7 @@ BEGIN
             'filters_json', OLD.filters_json,
             'is_default', OLD.is_default),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7559,7 +7756,7 @@ CREATE TRIGGER audit_alert_dismissal_insert
 AFTER INSERT ON alert_dismissal
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'alert_dismissal', NEW.rowid,
         'Insert',
         NULL,
@@ -7568,7 +7765,7 @@ BEGIN
             'alert_key', NEW.alert_key,
             'dismissed_at', NEW.dismissed_at,
             'until_at', NEW.until_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7576,7 +7773,7 @@ CREATE TRIGGER audit_alert_dismissal_update
 AFTER UPDATE ON alert_dismissal
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'alert_dismissal', NEW.rowid,
         'Update',
         json_object(
@@ -7589,7 +7786,7 @@ BEGIN
             'alert_key', NEW.alert_key,
             'dismissed_at', NEW.dismissed_at,
             'until_at', NEW.until_at),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7597,7 +7794,7 @@ CREATE TRIGGER audit_alert_dismissal_delete
 AFTER DELETE ON alert_dismissal
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'alert_dismissal', OLD.rowid,
         'Delete',
         json_object(
@@ -7606,7 +7803,7 @@ BEGIN
             'dismissed_at', OLD.dismissed_at,
             'until_at', OLD.until_at),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7614,7 +7811,7 @@ CREATE TRIGGER audit_project_insert
 AFTER INSERT ON project
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'project', NEW.project_id,
         'Insert',
         NULL,
@@ -7631,7 +7828,7 @@ BEGIN
             'created_at', NEW.created_at,
             'service_type_id', NEW.service_type_id,
             'service_stage_id', NEW.service_stage_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7639,7 +7836,7 @@ CREATE TRIGGER audit_project_update
 AFTER UPDATE ON project
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'project', NEW.project_id,
         'Update',
         json_object(
@@ -7668,7 +7865,7 @@ BEGIN
             'created_at', NEW.created_at,
             'service_type_id', NEW.service_type_id,
             'service_stage_id', NEW.service_stage_id),
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7676,7 +7873,7 @@ CREATE TRIGGER audit_project_delete
 AFTER DELETE ON project
 BEGIN
     INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
-                           software_version_tag, terminal_id)
+                           software_version_tag, terminal_id, origin, agent_run_id)
     SELECT ctx.user_id, 'project', OLD.project_id,
         'Delete',
         json_object(
@@ -7693,7 +7890,7 @@ BEGIN
             'service_type_id', OLD.service_type_id,
             'service_stage_id', OLD.service_stage_id),
         NULL,
-        ctx.software_version_tag, ctx.terminal_id
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
 
@@ -7835,3 +8032,741 @@ CREATE INDEX idx_time_entry_cost_code_id ON time_entry (cost_code_id);
 CREATE INDEX idx_time_entry_project_id ON time_entry (project_id);
 CREATE INDEX idx_time_entry_contact_id ON time_entry (contact_id);
 CREATE INDEX idx_user_project_scope_project_id ON user_project_scope (project_id);
+
+-- ai_usage is insert-only (AG8).
+CREATE TRIGGER ai_usage_no_update
+BEFORE UPDATE ON ai_usage
+BEGIN
+    SELECT RAISE(ABORT, 'AI usage rows are never changed');
+END;
+
+CREATE TRIGGER ai_usage_no_delete
+BEFORE DELETE ON ai_usage
+BEGIN
+    SELECT RAISE(ABORT, 'AI usage rows are never deleted');
+END;
+
+-- Audit triggers for the part 1 tables (Area 18 section 1.2 pattern).
+CREATE TRIGGER audit_ai_setting_insert
+AFTER INSERT ON ai_setting
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_setting', NEW.id,
+        'Insert',
+        NULL,
+        json_object(
+            'id', NEW.id,
+            'enabled', NEW.enabled,
+            'provider', NEW.provider,
+            'model_tier', NEW.model_tier,
+            'paid_plan_confirmed', NEW.paid_plan_confirmed,
+            'who_may_use', NEW.who_may_use,
+            'monthly_cap_cents', NEW.monthly_cap_cents,
+            'per_person_cap_cents', NEW.per_person_cap_cents,
+            'merchant_lookup_on', NEW.merchant_lookup_on,
+            'read_company_records', NEW.read_company_records,
+            'block_post_while_amber', NEW.block_post_while_amber,
+            'assistant_auto_post', NEW.assistant_auto_post,
+            'assistant_auto_post_limit_cents', NEW.assistant_auto_post_limit_cents,
+            'warning_acknowledged_by', NEW.warning_acknowledged_by,
+            'warning_acknowledged_at', NEW.warning_acknowledged_at,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_setting_update
+AFTER UPDATE ON ai_setting
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_setting', NEW.id,
+        'Update',
+        json_object(
+            'id', OLD.id,
+            'enabled', OLD.enabled,
+            'provider', OLD.provider,
+            'model_tier', OLD.model_tier,
+            'paid_plan_confirmed', OLD.paid_plan_confirmed,
+            'who_may_use', OLD.who_may_use,
+            'monthly_cap_cents', OLD.monthly_cap_cents,
+            'per_person_cap_cents', OLD.per_person_cap_cents,
+            'merchant_lookup_on', OLD.merchant_lookup_on,
+            'read_company_records', OLD.read_company_records,
+            'block_post_while_amber', OLD.block_post_while_amber,
+            'assistant_auto_post', OLD.assistant_auto_post,
+            'assistant_auto_post_limit_cents', OLD.assistant_auto_post_limit_cents,
+            'warning_acknowledged_by', OLD.warning_acknowledged_by,
+            'warning_acknowledged_at', OLD.warning_acknowledged_at,
+            'row_version', OLD.row_version),
+        json_object(
+            'id', NEW.id,
+            'enabled', NEW.enabled,
+            'provider', NEW.provider,
+            'model_tier', NEW.model_tier,
+            'paid_plan_confirmed', NEW.paid_plan_confirmed,
+            'who_may_use', NEW.who_may_use,
+            'monthly_cap_cents', NEW.monthly_cap_cents,
+            'per_person_cap_cents', NEW.per_person_cap_cents,
+            'merchant_lookup_on', NEW.merchant_lookup_on,
+            'read_company_records', NEW.read_company_records,
+            'block_post_while_amber', NEW.block_post_while_amber,
+            'assistant_auto_post', NEW.assistant_auto_post,
+            'assistant_auto_post_limit_cents', NEW.assistant_auto_post_limit_cents,
+            'warning_acknowledged_by', NEW.warning_acknowledged_by,
+            'warning_acknowledged_at', NEW.warning_acknowledged_at,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_setting_delete
+AFTER DELETE ON ai_setting
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_setting', OLD.id,
+        'Delete',
+        json_object(
+            'id', OLD.id,
+            'enabled', OLD.enabled,
+            'provider', OLD.provider,
+            'model_tier', OLD.model_tier,
+            'paid_plan_confirmed', OLD.paid_plan_confirmed,
+            'who_may_use', OLD.who_may_use,
+            'monthly_cap_cents', OLD.monthly_cap_cents,
+            'per_person_cap_cents', OLD.per_person_cap_cents,
+            'merchant_lookup_on', OLD.merchant_lookup_on,
+            'read_company_records', OLD.read_company_records,
+            'block_post_while_amber', OLD.block_post_while_amber,
+            'assistant_auto_post', OLD.assistant_auto_post,
+            'assistant_auto_post_limit_cents', OLD.assistant_auto_post_limit_cents,
+            'warning_acknowledged_by', OLD.warning_acknowledged_by,
+            'warning_acknowledged_at', OLD.warning_acknowledged_at,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_removal_term_insert
+AFTER INSERT ON ai_removal_term
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_removal_term', NEW.term_id,
+        'Insert',
+        NULL,
+        json_object(
+            'term_id', NEW.term_id,
+            'term', NEW.term,
+            'added_by', NEW.added_by,
+            'added_at', NEW.added_at),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_removal_term_update
+AFTER UPDATE ON ai_removal_term
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_removal_term', NEW.term_id,
+        'Update',
+        json_object(
+            'term_id', OLD.term_id,
+            'term', OLD.term,
+            'added_by', OLD.added_by,
+            'added_at', OLD.added_at),
+        json_object(
+            'term_id', NEW.term_id,
+            'term', NEW.term,
+            'added_by', NEW.added_by,
+            'added_at', NEW.added_at),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_removal_term_delete
+AFTER DELETE ON ai_removal_term
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_removal_term', OLD.term_id,
+        'Delete',
+        json_object(
+            'term_id', OLD.term_id,
+            'term', OLD.term,
+            'added_by', OLD.added_by,
+            'added_at', OLD.added_at),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_agent_run_insert
+AFTER INSERT ON agent_run
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'agent_run', NEW.run_id,
+        'Insert',
+        NULL,
+        json_object(
+            'run_id', NEW.run_id,
+            'user_id', NEW.user_id,
+            'kind', NEW.kind,
+            'started_at', NEW.started_at,
+            'finished_at', NEW.finished_at,
+            'status', NEW.status,
+            'model', NEW.model,
+            'agent_version', NEW.agent_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_agent_run_update
+AFTER UPDATE ON agent_run
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'agent_run', NEW.run_id,
+        'Update',
+        json_object(
+            'run_id', OLD.run_id,
+            'user_id', OLD.user_id,
+            'kind', OLD.kind,
+            'started_at', OLD.started_at,
+            'finished_at', OLD.finished_at,
+            'status', OLD.status,
+            'model', OLD.model,
+            'agent_version', OLD.agent_version),
+        json_object(
+            'run_id', NEW.run_id,
+            'user_id', NEW.user_id,
+            'kind', NEW.kind,
+            'started_at', NEW.started_at,
+            'finished_at', NEW.finished_at,
+            'status', NEW.status,
+            'model', NEW.model,
+            'agent_version', NEW.agent_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_agent_run_delete
+AFTER DELETE ON agent_run
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'agent_run', OLD.run_id,
+        'Delete',
+        json_object(
+            'run_id', OLD.run_id,
+            'user_id', OLD.user_id,
+            'kind', OLD.kind,
+            'started_at', OLD.started_at,
+            'finished_at', OLD.finished_at,
+            'status', OLD.status,
+            'model', OLD.model,
+            'agent_version', OLD.agent_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_agent_suggestion_insert
+AFTER INSERT ON agent_suggestion
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'agent_suggestion', NEW.suggestion_id,
+        'Insert',
+        NULL,
+        json_object(
+            'suggestion_id', NEW.suggestion_id,
+            'run_id', NEW.run_id,
+            'record_type', NEW.record_type,
+            'record_id', NEW.record_id,
+            'rationale', NEW.rationale,
+            'rule_citations', NEW.rule_citations,
+            'agent_version', NEW.agent_version,
+            'status', NEW.status,
+            'decided_by', NEW.decided_by,
+            'decided_at', NEW.decided_at),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_agent_suggestion_update
+AFTER UPDATE ON agent_suggestion
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'agent_suggestion', NEW.suggestion_id,
+        'Update',
+        json_object(
+            'suggestion_id', OLD.suggestion_id,
+            'run_id', OLD.run_id,
+            'record_type', OLD.record_type,
+            'record_id', OLD.record_id,
+            'rationale', OLD.rationale,
+            'rule_citations', OLD.rule_citations,
+            'agent_version', OLD.agent_version,
+            'status', OLD.status,
+            'decided_by', OLD.decided_by,
+            'decided_at', OLD.decided_at),
+        json_object(
+            'suggestion_id', NEW.suggestion_id,
+            'run_id', NEW.run_id,
+            'record_type', NEW.record_type,
+            'record_id', NEW.record_id,
+            'rationale', NEW.rationale,
+            'rule_citations', NEW.rule_citations,
+            'agent_version', NEW.agent_version,
+            'status', NEW.status,
+            'decided_by', NEW.decided_by,
+            'decided_at', NEW.decided_at),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_agent_suggestion_delete
+AFTER DELETE ON agent_suggestion
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'agent_suggestion', OLD.suggestion_id,
+        'Delete',
+        json_object(
+            'suggestion_id', OLD.suggestion_id,
+            'run_id', OLD.run_id,
+            'record_type', OLD.record_type,
+            'record_id', OLD.record_id,
+            'rationale', OLD.rationale,
+            'rule_citations', OLD.rule_citations,
+            'agent_version', OLD.agent_version,
+            'status', OLD.status,
+            'decided_by', OLD.decided_by,
+            'decided_at', OLD.decided_at),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_usage_insert
+AFTER INSERT ON ai_usage
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_usage', NEW.usage_id,
+        'Insert',
+        NULL,
+        json_object(
+            'usage_id', NEW.usage_id,
+            'used_at', NEW.used_at,
+            'usage_month', NEW.usage_month,
+            'user_id', NEW.user_id,
+            'agent_run_id', NEW.agent_run_id,
+            'provider', NEW.provider,
+            'model', NEW.model,
+            'form_code', NEW.form_code,
+            'input_tokens', NEW.input_tokens,
+            'output_tokens', NEW.output_tokens,
+            'cost_millicents', NEW.cost_millicents,
+            'outcome', NEW.outcome),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_model_price_insert
+AFTER INSERT ON ai_model_price
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_model_price', NEW.price_id,
+        'Insert',
+        NULL,
+        json_object(
+            'price_id', NEW.price_id,
+            'provider', NEW.provider,
+            'model', NEW.model,
+            'input_millicents_per_million', NEW.input_millicents_per_million,
+            'output_millicents_per_million', NEW.output_millicents_per_million,
+            'as_of', NEW.as_of,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_model_price_update
+AFTER UPDATE ON ai_model_price
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_model_price', NEW.price_id,
+        'Update',
+        json_object(
+            'price_id', OLD.price_id,
+            'provider', OLD.provider,
+            'model', OLD.model,
+            'input_millicents_per_million', OLD.input_millicents_per_million,
+            'output_millicents_per_million', OLD.output_millicents_per_million,
+            'as_of', OLD.as_of,
+            'row_version', OLD.row_version),
+        json_object(
+            'price_id', NEW.price_id,
+            'provider', NEW.provider,
+            'model', NEW.model,
+            'input_millicents_per_million', NEW.input_millicents_per_million,
+            'output_millicents_per_million', NEW.output_millicents_per_million,
+            'as_of', NEW.as_of,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_ai_model_price_delete
+AFTER DELETE ON ai_model_price
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'ai_model_price', OLD.price_id,
+        'Delete',
+        json_object(
+            'price_id', OLD.price_id,
+            'provider', OLD.provider,
+            'model', OLD.model,
+            'input_millicents_per_million', OLD.input_millicents_per_million,
+            'output_millicents_per_million', OLD.output_millicents_per_million,
+            'as_of', OLD.as_of,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_merchant_lookup_insert
+AFTER INSERT ON merchant_lookup
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'merchant_lookup', NEW.merchant_id,
+        'Insert',
+        NULL,
+        json_object(
+            'merchant_id', NEW.merchant_id,
+            'merchant_name', NEW.merchant_name,
+            'summary', NEW.summary,
+            'looked_up_at', NEW.looked_up_at,
+            'looked_up_by', NEW.looked_up_by),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_merchant_lookup_update
+AFTER UPDATE ON merchant_lookup
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'merchant_lookup', NEW.merchant_id,
+        'Update',
+        json_object(
+            'merchant_id', OLD.merchant_id,
+            'merchant_name', OLD.merchant_name,
+            'summary', OLD.summary,
+            'looked_up_at', OLD.looked_up_at,
+            'looked_up_by', OLD.looked_up_by),
+        json_object(
+            'merchant_id', NEW.merchant_id,
+            'merchant_name', NEW.merchant_name,
+            'summary', NEW.summary,
+            'looked_up_at', NEW.looked_up_at,
+            'looked_up_by', NEW.looked_up_by),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_merchant_lookup_delete
+AFTER DELETE ON merchant_lookup
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'merchant_lookup', OLD.merchant_id,
+        'Delete',
+        json_object(
+            'merchant_id', OLD.merchant_id,
+            'merchant_name', OLD.merchant_name,
+            'summary', OLD.summary,
+            'looked_up_at', OLD.looked_up_at,
+            'looked_up_by', OLD.looked_up_by),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_address_insert
+AFTER INSERT ON capture_address
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_address', NEW.address_id,
+        'Insert',
+        NULL,
+        json_object(
+            'address_id', NEW.address_id,
+            'address', NEW.address,
+            'item_type', NEW.item_type,
+            'allowed_senders', NEW.allowed_senders,
+            'is_active', NEW.is_active,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_address_update
+AFTER UPDATE ON capture_address
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_address', NEW.address_id,
+        'Update',
+        json_object(
+            'address_id', OLD.address_id,
+            'address', OLD.address,
+            'item_type', OLD.item_type,
+            'allowed_senders', OLD.allowed_senders,
+            'is_active', OLD.is_active,
+            'row_version', OLD.row_version),
+        json_object(
+            'address_id', NEW.address_id,
+            'address', NEW.address,
+            'item_type', NEW.item_type,
+            'allowed_senders', NEW.allowed_senders,
+            'is_active', NEW.is_active,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_address_delete
+AFTER DELETE ON capture_address
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_address', OLD.address_id,
+        'Delete',
+        json_object(
+            'address_id', OLD.address_id,
+            'address', OLD.address,
+            'item_type', OLD.item_type,
+            'allowed_senders', OLD.allowed_senders,
+            'is_active', OLD.is_active,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_message_insert
+AFTER INSERT ON capture_message
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_message', NEW.message_id,
+        'Insert',
+        NULL,
+        json_object(
+            'message_id', NEW.message_id,
+            'source', NEW.source,
+            'address_id', NEW.address_id,
+            'provider_message_id', NEW.provider_message_id,
+            'from_address', CASE WHEN NEW.from_address IS NULL THEN NULL ELSE '(removed)' END,
+            'from_user_id', NEW.from_user_id,
+            'from_contact_id', NEW.from_contact_id,
+            'uploaded_by_user_id', NEW.uploaded_by_user_id,
+            'received_at', NEW.received_at,
+            'item_type', NEW.item_type,
+            'project_id', NEW.project_id,
+            'match_method', NEW.match_method,
+            'status', NEW.status,
+            'discard_reason_code', NEW.discard_reason_code,
+            'discard_reason_text', NEW.discard_reason_text,
+            'content_fingerprint', NEW.content_fingerprint,
+            'run_id', NEW.run_id,
+            'purge_after', NEW.purge_after,
+            'reprocess_count', NEW.reprocess_count,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_message_update
+AFTER UPDATE ON capture_message
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_message', NEW.message_id,
+        'Update',
+        json_object(
+            'message_id', OLD.message_id,
+            'source', OLD.source,
+            'address_id', OLD.address_id,
+            'provider_message_id', OLD.provider_message_id,
+            'from_address', CASE WHEN OLD.from_address IS NULL THEN NULL ELSE '(removed)' END,
+            'from_user_id', OLD.from_user_id,
+            'from_contact_id', OLD.from_contact_id,
+            'uploaded_by_user_id', OLD.uploaded_by_user_id,
+            'received_at', OLD.received_at,
+            'item_type', OLD.item_type,
+            'project_id', OLD.project_id,
+            'match_method', OLD.match_method,
+            'status', OLD.status,
+            'discard_reason_code', OLD.discard_reason_code,
+            'discard_reason_text', OLD.discard_reason_text,
+            'content_fingerprint', OLD.content_fingerprint,
+            'run_id', OLD.run_id,
+            'purge_after', OLD.purge_after,
+            'reprocess_count', OLD.reprocess_count,
+            'row_version', OLD.row_version),
+        json_object(
+            'message_id', NEW.message_id,
+            'source', NEW.source,
+            'address_id', NEW.address_id,
+            'provider_message_id', NEW.provider_message_id,
+            'from_address', CASE WHEN NEW.from_address IS NULL THEN NULL ELSE '(removed)' END,
+            'from_user_id', NEW.from_user_id,
+            'from_contact_id', NEW.from_contact_id,
+            'uploaded_by_user_id', NEW.uploaded_by_user_id,
+            'received_at', NEW.received_at,
+            'item_type', NEW.item_type,
+            'project_id', NEW.project_id,
+            'match_method', NEW.match_method,
+            'status', NEW.status,
+            'discard_reason_code', NEW.discard_reason_code,
+            'discard_reason_text', NEW.discard_reason_text,
+            'content_fingerprint', NEW.content_fingerprint,
+            'run_id', NEW.run_id,
+            'purge_after', NEW.purge_after,
+            'reprocess_count', NEW.reprocess_count,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_message_delete
+AFTER DELETE ON capture_message
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_message', OLD.message_id,
+        'Delete',
+        json_object(
+            'message_id', OLD.message_id,
+            'source', OLD.source,
+            'address_id', OLD.address_id,
+            'provider_message_id', OLD.provider_message_id,
+            'from_address', CASE WHEN OLD.from_address IS NULL THEN NULL ELSE '(removed)' END,
+            'from_user_id', OLD.from_user_id,
+            'from_contact_id', OLD.from_contact_id,
+            'uploaded_by_user_id', OLD.uploaded_by_user_id,
+            'received_at', OLD.received_at,
+            'item_type', OLD.item_type,
+            'project_id', OLD.project_id,
+            'match_method', OLD.match_method,
+            'status', OLD.status,
+            'discard_reason_code', OLD.discard_reason_code,
+            'discard_reason_text', OLD.discard_reason_text,
+            'content_fingerprint', OLD.content_fingerprint,
+            'run_id', OLD.run_id,
+            'purge_after', OLD.purge_after,
+            'reprocess_count', OLD.reprocess_count,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_draft_insert
+AFTER INSERT ON capture_draft
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_draft', NEW.draft_id,
+        'Insert',
+        NULL,
+        json_object(
+            'draft_id', NEW.draft_id,
+            'message_id', NEW.message_id,
+            'target_type', NEW.target_type,
+            'fields_json', NEW.fields_json,
+            'origin', NEW.origin,
+            'run_id', NEW.run_id,
+            'confirmed_by', NEW.confirmed_by,
+            'confirmed_at', NEW.confirmed_at,
+            'target_id', NEW.target_id,
+            'question_for_user_id', NEW.question_for_user_id,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_draft_update
+AFTER UPDATE ON capture_draft
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_draft', NEW.draft_id,
+        'Update',
+        json_object(
+            'draft_id', OLD.draft_id,
+            'message_id', OLD.message_id,
+            'target_type', OLD.target_type,
+            'fields_json', OLD.fields_json,
+            'origin', OLD.origin,
+            'run_id', OLD.run_id,
+            'confirmed_by', OLD.confirmed_by,
+            'confirmed_at', OLD.confirmed_at,
+            'target_id', OLD.target_id,
+            'question_for_user_id', OLD.question_for_user_id,
+            'row_version', OLD.row_version),
+        json_object(
+            'draft_id', NEW.draft_id,
+            'message_id', NEW.message_id,
+            'target_type', NEW.target_type,
+            'fields_json', NEW.fields_json,
+            'origin', NEW.origin,
+            'run_id', NEW.run_id,
+            'confirmed_by', NEW.confirmed_by,
+            'confirmed_at', NEW.confirmed_at,
+            'target_id', NEW.target_id,
+            'question_for_user_id', NEW.question_for_user_id,
+            'row_version', NEW.row_version),
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;
+
+CREATE TRIGGER audit_capture_draft_delete
+AFTER DELETE ON capture_draft
+BEGIN
+    INSERT INTO audit_log (user_id, table_name, record_id, action, old_value, new_value,
+                           software_version_tag, terminal_id, origin, agent_run_id)
+    SELECT ctx.user_id, 'capture_draft', OLD.draft_id,
+        'Delete',
+        json_object(
+            'draft_id', OLD.draft_id,
+            'message_id', OLD.message_id,
+            'target_type', OLD.target_type,
+            'fields_json', OLD.fields_json,
+            'origin', OLD.origin,
+            'run_id', OLD.run_id,
+            'confirmed_by', OLD.confirmed_by,
+            'confirmed_at', OLD.confirmed_at,
+            'target_id', OLD.target_id,
+            'question_for_user_id', OLD.question_for_user_id,
+            'row_version', OLD.row_version),
+        NULL,
+        ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
+    FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
+END;

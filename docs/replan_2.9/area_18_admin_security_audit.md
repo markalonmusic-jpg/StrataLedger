@@ -930,7 +930,7 @@ for uploaded files.
 | `record_id` | INTEGER NOT NULL (polymorphic, no FK; the service checks the record exists) |
 | `file_name` | TEXT NOT NULL CHECK (length BETWEEN 1 AND 255) |
 | `storage_key` | TEXT NOT NULL UNIQUE. A relative key from `storage.py` (H3), never a path: on the desktop under `DATA_DIR/Uploaded_Files/<company_code>/`, in hosted in blob storage |
-| `size_bytes` | INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 20971520) (20 MB, C72). The allowed types are a company setting (area 21) |
+| `size_bytes` | INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 20971520) (20 MB, C72; **amended 2026-12-02: 25 MB, `26214400`, below**). The allowed types are a company setting (area 21) |
 | `content_type` | TEXT NOT NULL |
 | `sha256` | TEXT NOT NULL CHECK (64 lowercase hex) |
 | `document_kind` | TEXT, NULL except for loans: CHECK IN ('Loan agreement', 'Promissory note', 'Security agreement', 'Amendment or rate change', 'Payoff letter', 'Statement', 'Other') |
@@ -994,7 +994,7 @@ rewritten in place above.
 - No printed or emailed document contains its memo (every document type). Static: no `memo` in any print
   template's allow-list.
 - `attachment`: DELETE is refused; a change to any column but the removal ones is refused; removal is set once;
-  removal without a reason is refused; over 20 MB is refused; a bad `sha256` is refused.
+  removal without a reason is refused; over 25 MB is refused (amended 2026-12-02); a bad `sha256` is refused.
 - A posted record accepts a new attachment, and its journal and chain are unchanged.
 - Test the three posted-document blockers independently, each with the other two clear: an active document area
   lock refuses removal; a closed posting period refuses it; and `lock_documents_after_posting` ON refuses it.
@@ -1560,3 +1560,16 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q2f; Planning reading, owner may correct): system account roles.** Four roles are added to the System Accounts list for intercompany: `due_from_clearing`, `due_to_clearing`, `ic_ar`, `ic_ap` (mapped per counterparty entity, required only when a second entity exists), beside the six required roles; a company maps them at setup in its own numbering (Area 21 §6 'System accounts' task, §7). The role reassignment rules of §8.1 apply unchanged.
 
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q13g; Planning reading, owner may correct): the Opening Balance Equity role.** §8.1's rule that a system-role account stays refused for deactivation at any balance has one exception: the Admin control "Turn off Opening Balance Equity" (`company.settings`), allowed only at a zero balance, which inactivates the account holding the role `opening_balance_equity`; turn-off and reactivation are audit-logged (Area 21 §5, §12 item 11).
+
+- **Amendment 2026-12-02 ("AI and vendor enablers" slice; owner 2026-12-01 01:05, 20:40):**
+  - **Attachments: 25 MB everywhere.** The planned `attachment.size_bytes` ceiling is `26214400` (was `20971520`), and
+    Area 21's `attachments.max_bytes` ceiling follows. Plan text only: the `attachment` table is built with this area.
+  - **Audit origin, built now:** `audit_log` and `audit_context` gain `origin` (CHECK IN 'Human', 'Agent', 'Import',
+    'System') and `agent_run_id`; every audit trigger copies both from `audit_context`; `tx.py` sets them for a write
+    to the company file and clears them before commit. The master file is unchanged (the agent never writes it).
+    `event` and `event_id` (section 1.2) still come with this area.
+  - **Agent tables, built now:** `agent_run` (who it runs as, kind, start and finish, status Running, Finished, Failed
+    or Stopped, model, agent version) and `agent_suggestion` (run, record, rationale, rule citations, agent version,
+    status Proposed, Accepted or Dismissed with who and when; no confidence column, owner 01:05).
+  - **AI price table, built now:** `ai_model_price`, one row per provider and model: input and output price per
+    million tokens in integer millicents (\$0.30 = 30000) and an "as of" date; Admin-editable, audited.

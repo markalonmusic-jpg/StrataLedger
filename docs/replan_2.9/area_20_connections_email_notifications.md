@@ -399,3 +399,24 @@ connections, with a reason; a document is marked sent only by a recorded send re
   kept on the job's record for warranty (Area 9 §8.3). Live already has "Track serial numbers" and the String inverter 12 kW with 14 serials. §5, §14 item 6.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): boundary and setup.** Area 21 keeps `calendar.query`, `row_version` and `user_alert_state` (the per-user closed and snoozed alerts, §8); connections appear as a setup task in Area 21 §6; the notification feed stays here (§7).
+
+- **Amendment 2026-12-02 ("AI and vendor enablers" slice; owner 2026-12-01 01:05, 20:40, 21:30): built now.**
+  - **`ai_setting`** (one row): the section 3 columns plus `per_person_cap_cents` (optional), `merchant_lookup_on`
+    (OFF), `read_company_records` (OFF; turning it on needs an Admin or the Master and a reason, a service rule),
+    `block_post_while_amber` (Company control, OFF), `assistant_auto_post` (Company control, OFF) with
+    `assistant_auto_post_limit_cents` (default \$500.00, per entry), and `warning_acknowledged_by` and `_at`. The two
+    controls live here beside the AI settings rather than in `company_settings`, whose audit trigger is near SQLite's
+    `json_object` argument limit.
+  - **Removal list:** the fixed list lives in the app; `ai_removal_term` holds the terms an Admin adds (unique,
+    ignoring case).
+  - **`ai_usage`** (insert-only): the section 3 columns plus `model`, `input_tokens`, `output_tokens` (thinking counts
+    as output), `agent_run_id`, `usage_month` (the company's local month, YYYY-MM), and cost in integer
+    `cost_millicents` (replacing `cost_cents`).
+  - **`merchant_lookup`:** the local store of looked-up merchants (name, unique ignoring case; a short summary).
+  - **Capture inbox (section 5), built now:** `capture_address`, `capture_message` and `capture_draft` as planned,
+    with: `source` Email, Upload or Chat; the email columns required for Email and optional otherwise;
+    `uploaded_by_user_id` and `content_fingerprint` required for an upload or chat file, and the fingerprint is unique
+    among them (never booked twice; an email with the same content is not refused, it is flagged); `run_id` on the
+    message (the run that read it) as well as on the draft; `item_type` 'W-9'; the draft target 'Vendor' (a W-9 makes a
+    New vendor). `capture_review_setting` and the rest of section 5's services stay with this area. The audit trigger
+    stores `from_address` as "(removed)".
