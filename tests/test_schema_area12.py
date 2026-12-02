@@ -407,7 +407,7 @@ def test_deposit_numbers_come_from_a_counter(conn):
     assert rejects(conn, "INSERT INTO deposit_sequence (id, last_number) VALUES (2, 1000)")
     assert rejects(conn, "UPDATE deposit_sequence SET last_number = 5")
     assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' "
-                                       "AND tbl_name = 'deposit_sequence'")] == []  # derived, exempt like voucher_sequence
+                                       "AND tbl_name = 'deposit_sequence' AND name NOT LIKE '%agent_denied%'")] == []  # derived, exempt like voucher_sequence
 
 
 def test_transfers(conn):

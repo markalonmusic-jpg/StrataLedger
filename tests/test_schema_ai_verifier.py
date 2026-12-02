@@ -16,7 +16,7 @@ import sqlite3
 
 import pytest
 
-from tests.ledger_helpers import ensure_period, make_contact, make_invoice, make_reversal, post
+from tests.ledger_helpers import ensure_period, make_account, make_contact, make_invoice, make_reversal, post
 from tests.test_roles_schema import make_project
 from tests.test_schema_ai_guards import (AT, BANK, OFF, OVER, PAYS, APPROVES, auto_post_error, as_agent, as_human,
                                          approval_sql, conn, control, entry, is_posted, matched, refusal)  # noqa: F401 (conn: the fixture)
@@ -115,11 +115,12 @@ def test_an_accrual_reversal_and_a_void_of_the_same_entry_both_stand(conn):
 # --- 2. the assistant's writer makes and posts only its own entries --------------------------------------------------
 
 def test_the_assistant_never_makes_a_persons_entry(conn):
-    ensure_period(conn, "2026-03-15")   # periods come from setup; the assistant never adds one
+    ensure_period(conn, "2026-03-15")   # periods and accounts come from setup; the assistant never adds one
+    debit, credit = make_account(conn, "6100"), make_account(conn, "2000")
     as_agent(conn)
     with pytest.raises(sqlite3.IntegrityError, match=OWN):
-        entry(conn, origin="Human")
-    assert entry(conn, origin="Agent")
+        entry(conn, origin="Human", debit=debit, credit=credit)
+    assert entry(conn, origin="Agent", debit=debit, credit=credit)
 
 
 def test_the_assistant_never_posts_a_persons_entry(conn):

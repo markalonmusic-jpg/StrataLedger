@@ -40,93 +40,6 @@ def get_connection(db_path):
     return _configure(sqlite3.connect(os.fspath(db_path)))
 
 
-# --- The assistant's connection (owner 2026-12-02 14:16, decisions v177) ------------------------------------------
-# Every assistant guard in the baseline reads the writer stamp, and SQL cannot tell tx.py's clear from the same
-# statement sent by the assistant. So an assistant write runs on its own connection, locked by a SQLite authorizer:
-# statements sent through it never write the stamp table, change the schema, attach a file, write a PRAGMA or end
-# the transaction. Statements a trigger runs are not blocked. Only tx.py stamps and finishes the connection, through
-# `_unlocked` (static rule: tests/test_assistant_connection.py), and only tx.py names the stamp table (H4).
-
-# Read-only PRAGMAs the connection may run without an argument. The app runs none on it today (H5: services send no
-# PRAGMA); they are allowed for reads such as a schema check.
-ASSISTANT_READ_PRAGMAS = frozenset({
-    "foreign_keys", "busy_timeout", "journal_mode", "user_version", "schema_version", "data_version", "page_count",
-    "page_size", "freelist_count", "encoding", "application_id", "database_list", "compile_options",
-    "collation_list", "function_list", "module_list", "pragma_list", "integrity_check", "quick_check",
-    "foreign_key_check",
-})
-# Read-only PRAGMAs whose argument names a table or index (or a row limit), not a new value.
-ASSISTANT_ARGUMENT_PRAGMAS = frozenset({
-    "table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check",
-    "integrity_check", "quick_check",
-})
-# Schema changes, temp objects included, and attaching files.
-ASSISTANT_DENIED_ACTIONS = frozenset({
-    sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_CREATE_TRIGGER, sqlite3.SQLITE_CREATE_VIEW,
-    sqlite3.SQLITE_CREATE_TEMP_INDEX, sqlite3.SQLITE_CREATE_TEMP_TABLE, sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
-    sqlite3.SQLITE_CREATE_TEMP_VIEW, sqlite3.SQLITE_CREATE_VTABLE,
-    sqlite3.SQLITE_DROP_INDEX, sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_DROP_TRIGGER, sqlite3.SQLITE_DROP_VIEW,
-    sqlite3.SQLITE_DROP_TEMP_INDEX, sqlite3.SQLITE_DROP_TEMP_TABLE, sqlite3.SQLITE_DROP_TEMP_TRIGGER,
-    sqlite3.SQLITE_DROP_TEMP_VIEW, sqlite3.SQLITE_DROP_VTABLE,
-    sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX,
-    sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH,
-})
-_WRITES = (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
-
-
-class AssistantConnection(sqlite3.Connection):
-    """A connection for one assistant transaction (tx.open_assistant_connection). Locked once tx.py has stamped it."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._unlocked_depth = 0
-
-    @contextlib.contextmanager
-    def _unlocked(self):
-        """For tx.py only: stamp the connection and finish its transaction (commit or roll back)."""
-        self._unlocked_depth += 1
-        try:
-            yield self
-        finally:
-            self._unlocked_depth -= 1
-
-
-def _assistant_authorizer(conn, stamp_table):
-    stamp_table = stamp_table.lower()
-
-    def authorize(action, arg1, arg2, db_name, source):
-        if source is not None or conn._unlocked_depth:   # a trigger's or view's own statement; tx.py's own step
-            return sqlite3.SQLITE_OK
-        if action in _WRITES and arg1 is not None and arg1.lower() == stamp_table:
-            return sqlite3.SQLITE_DENY
-        if action in ASSISTANT_DENIED_ACTIONS or action == sqlite3.SQLITE_TRANSACTION:
-            return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_PRAGMA:
-            name = (arg1 or "").lower()
-            if arg2 is None and name in ASSISTANT_READ_PRAGMAS:
-                return sqlite3.SQLITE_OK
-            if arg2 is not None and name in ASSISTANT_ARGUMENT_PRAGMAS:
-                return sqlite3.SQLITE_OK
-            return sqlite3.SQLITE_DENY
-        if action in _WRITES and not conn.in_transaction:   # never a write outside tx.py's stamped transaction
-            return sqlite3.SQLITE_DENY
-        return sqlite3.SQLITE_OK
-    return authorize
-
-
-def get_assistant_connection(db_path):
-    """A fresh connection for one assistant transaction, not yet locked: tx.open_assistant_connection stamps it, then
-    calls lock_assistant_connection. No statement cache, so nothing prepared before the lock is reused after it."""
-    return _configure(sqlite3.connect(os.fspath(db_path), factory=AssistantConnection, cached_statements=0))
-
-
-def lock_assistant_connection(conn, stamp_table):
-    """Install the authorizer; `stamp_table` is the writer-stamp table only tx.py names (H4). Setting an authorizer
-    also expires every statement prepared before it."""
-    conn.set_authorizer(_assistant_authorizer(conn, stamp_table))
-    return conn
-
-
 def check_master_database(db_path):
     """Raise SchemaUpgradeBlockedError if the master file was not built from the current baseline. Never writes."""
     _check_baseline(os.fspath(db_path), MASTER_MIGRATIONS)
@@ -145,6 +58,69 @@ def get_readonly_connection(db_path):
 def _readonly_connection(db_path):
     uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
     return _configure(sqlite3.connect(uri, uri=True))
+
+
+# --- The assistant's connection (owner 2026-12-02 14:16 and 14:40, owner_decisions v177) ---------------------------
+# Read-only: opened with mode=ro, PRAGMA query_only = ON, and a SQLite authorizer. The assistant's writes never go
+# through it; they go through services under as_agent, on tx.py's normal write connections stamped 'Agent'. The
+# authorizer refuses every write, schema change (temp too), ATTACH and DETACH, load_extension, any PRAGMA outside the
+# read-only lists (query_only included), and reads of the tables and columns tx.open_assistant_connection names.
+
+ASSISTANT_READ_PRAGMAS = frozenset({
+    "foreign_keys", "busy_timeout", "journal_mode", "user_version", "schema_version", "data_version", "page_count",
+    "page_size", "freelist_count", "encoding", "application_id", "database_list", "compile_options",
+    "collation_list", "function_list", "module_list", "pragma_list", "integrity_check", "quick_check",
+    "foreign_key_check", "query_only",
+})
+# Read-only PRAGMAs whose argument names a table or index (or a row limit), not a new value.
+ASSISTANT_ARGUMENT_PRAGMAS = frozenset({
+    "table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check",
+    "integrity_check", "quick_check",
+})
+ASSISTANT_DENIED_ACTIONS = frozenset({
+    sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+    sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_CREATE_TRIGGER, sqlite3.SQLITE_CREATE_VIEW,
+    sqlite3.SQLITE_CREATE_TEMP_INDEX, sqlite3.SQLITE_CREATE_TEMP_TABLE, sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
+    sqlite3.SQLITE_CREATE_TEMP_VIEW, sqlite3.SQLITE_CREATE_VTABLE,
+    sqlite3.SQLITE_DROP_INDEX, sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_DROP_TRIGGER, sqlite3.SQLITE_DROP_VIEW,
+    sqlite3.SQLITE_DROP_TEMP_INDEX, sqlite3.SQLITE_DROP_TEMP_TABLE, sqlite3.SQLITE_DROP_TEMP_TRIGGER,
+    sqlite3.SQLITE_DROP_TEMP_VIEW, sqlite3.SQLITE_DROP_VTABLE,
+    sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX,
+    sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH,
+})
+ASSISTANT_DENIED_FUNCTIONS = frozenset({"load_extension"})
+
+
+def _assistant_authorizer(denied_tables, denied_columns, denied_prefixes):
+    def authorize(action, arg1, arg2, db_name, source):
+        if action in ASSISTANT_DENIED_ACTIONS:
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in ASSISTANT_DENIED_FUNCTIONS:
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_PRAGMA:
+            name = (arg1 or "").lower()
+            if arg2 is None and name in ASSISTANT_READ_PRAGMAS:
+                return sqlite3.SQLITE_OK
+            if arg2 is not None and name in ASSISTANT_ARGUMENT_PRAGMAS:
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_READ:   # every table a statement touches is read, COUNT(*) and joins included
+            table, column = (arg1 or "").lower(), (arg2 or "").lower()
+            if table in denied_tables or table.startswith(denied_prefixes) or (table, column) in denied_columns:
+                return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    return authorize
+
+
+def get_assistant_connection(db_path, *, denied_tables, denied_columns, denied_prefixes):
+    """The assistant's read-only connection; tx.open_assistant_connection names what it may not read. Caller
+    closes it."""
+    conn = _readonly_connection(db_path)
+    conn.execute("PRAGMA query_only = ON")
+    conn.set_authorizer(_assistant_authorizer(frozenset(t.lower() for t in denied_tables),
+                                              frozenset((t.lower(), c.lower()) for t, c in denied_columns),
+                                              tuple(p.lower() for p in denied_prefixes)))
+    return conn
 
 
 def _table_exists(conn, table_name):

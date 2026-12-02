@@ -282,10 +282,11 @@ def test_the_audit_context_takes_only_service_origins(conn, column, value):
 
 def test_audit_rows_copy_the_origin_and_run_id_from_the_context(conn):
     conn.execute("UPDATE audit_context SET user_id = 7, origin = 'Agent', agent_run_id = 42 WHERE id = 1")
-    conn.execute("INSERT INTO account (code, name, type_id) VALUES ('1000', 'Cash', 1)")
+    # tables the Agent writer may write (owner 14:40: deny by default elsewhere)
+    insert(conn, "agent_run", user_id=7, kind="capture", started_at=AT)
     insert(conn, "merchant_lookup", merchant_name="Home Depot", looked_up_at=AT)
     rows = conn.execute("SELECT table_name, origin, agent_run_id, user_id FROM audit_log ORDER BY log_id").fetchall()
-    assert [r[:] for r in rows] == [("account", "Agent", 42, 7), ("merchant_lookup", "Agent", 42, 7)]
+    assert [r[:] for r in rows] == [("agent_run", "Agent", 42, 7), ("merchant_lookup", "Agent", 42, 7)]
 
 
 def test_every_audit_trigger_copies_origin_and_run_id(conn):
@@ -303,13 +304,13 @@ def context(path, origin="Agent", run_id=None, company=True):
 
 def test_a_write_transaction_stamps_origin_and_run_id_then_clears_them(fresh_company):
     with write_transaction(fresh_company, context(fresh_company, "Agent", 42)) as connection:
-        connection.execute("INSERT INTO account (code, name, type_id) VALUES ('1000', 'Cash', 1)")
+        connection.execute("INSERT INTO merchant_lookup (merchant_name, looked_up_at) VALUES ('Home Depot', ?)", (AT,))
     with write_transaction(fresh_company, context(fresh_company, "Human")) as connection:
-        connection.execute("INSERT INTO account (code, name, type_id) VALUES ('1010', 'Bank', 1)")
+        connection.execute("INSERT INTO merchant_lookup (merchant_name, looked_up_at) VALUES ('Lowes', ?)", (AT,))
     check = database.get_connection(fresh_company)
     try:
-        rows = check.execute("SELECT user_id, origin, agent_run_id FROM audit_log WHERE table_name = 'account' "
-                             "ORDER BY log_id").fetchall()
+        rows = check.execute("SELECT user_id, origin, agent_run_id FROM audit_log WHERE table_name = "
+                             "'merchant_lookup' ORDER BY log_id").fetchall()
         assert [r[:] for r in rows] == [(5, "Agent", 42), (5, "Human", None)]
         assert check.execute("SELECT origin, agent_run_id FROM audit_context").fetchone()[:] == (None, None)
     finally:
@@ -320,7 +321,7 @@ def test_the_company_file_is_found_whatever_its_spelling(fresh_company):
     import os
     spelled = os.path.relpath(fresh_company).upper() if os.name == "nt" else os.path.relpath(fresh_company)
     with write_transaction(fresh_company, context(spelled, "Agent", 42)) as connection:
-        connection.execute("INSERT INTO account (code, name, type_id) VALUES ('1000', 'Cash', 1)")
+        connection.execute("INSERT INTO merchant_lookup (merchant_name, looked_up_at) VALUES ('Home Depot', ?)", (AT,))
     check = database.get_connection(fresh_company)
     try:
         assert check.execute("SELECT origin, agent_run_id FROM audit_log").fetchone()[:] == ("Agent", 42)

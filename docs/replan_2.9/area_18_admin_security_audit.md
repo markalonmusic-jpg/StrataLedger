@@ -1619,3 +1619,27 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
   Accepted residual (Phase 6): code running in the same Python process could still call `set_authorizer(None)`, use
   the connection's private unlock, or open its own `sqlite3` connection. Phase 6's rule that the assistant only calls
   services, never runs code or SQL, covers that; the schema and the connection do not try to.
+- **Amendment 2026-12-02 (owner 14:40 and 14:55, owner_decisions_2026-11-22: the AI safety check; replaces the
+  write path of the 14:16 amendment above):** the assistant's own connection is read-only. `tx.open_assistant_connection`
+  opens the file with mode=ro and `PRAGMA query_only = ON`, and the authorizer refuses every write, schema change
+  (temp too), ATTACH and DETACH, `load_extension`, and any PRAGMA outside the read-only lists (a `query_only` change
+  included). It carries no Agent stamp: nothing is written through it, so nothing could read one. The assistant's
+  writes go through services under `as_agent`, on `write_transaction`'s normal connections, where `AuditStamp` stamps
+  origin 'Agent' and every Agent guard applies.
+  No raw reads of sensitive data: the authorizer's read hook refuses `audit_context`, `audit_log`, `access_event`,
+  `ledger_chain_key`, any table named `payroll*` (none in the baseline yet), the tax IDs (`contact.tax_id`,
+  `company_settings.tax_id`), the bank details (`bank_account.account_number`, `routing_number`, `account_last4`,
+  `contact.bank_payee_id`) and the payroll costs (`time_entry.wage_cents`, `burden_cents`). Bank account details
+  never reach the assistant; 1099s and payroll costs will reach it only through report services, which show at most
+  the last 4 of a tax ID (not built yet; they read on a normal service connection, so the lock is not in their way).
+  The Agent writer is deny by default: every table not on its allowed list refuses INSERT, UPDATE and DELETE under
+  the Agent stamp (`*_agent_denied_*`, or an older unconditional `*_never_by_agent_*` guard), and a static test fails
+  for a new table until it is placed. Allowed: `journal_entry`, `journal_line`, `journal_line_dimension` (its own
+  unposted drafts); `entry_number_sequence` (UPDATE by exactly one, for the approved auto-post; INSERT and DELETE
+  refused); `capture_message`, `capture_draft`; `agent_run`, `agent_suggestion`, `ai_usage` (insert only),
+  `merchant_lookup`; `approval_request` (Pending insert and cancel); the import drafts `import_batch`,
+  `staged_transaction`, `staged_line`, `bank_statement_line` (review statuses only: no Approved, Posted, Rejected,
+  Excluded, approver, posting or reconciliation link); `audit_log` (INSERT by the audit triggers only; UPDATE and
+  DELETE refused for everyone); `audit_context` (the writer stamp, which only `tx.py` clears, whole). The assistant
+  changes no setting; it may prepare settings lists as drafts a person accepts. It keeps `import.run`, and an import
+  it starts stops at review.

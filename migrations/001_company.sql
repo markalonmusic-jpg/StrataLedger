@@ -9465,6 +9465,1027 @@ CREATE TRIGGER approval_step_never_by_agent_delete
 BEFORE DELETE ON approval_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
 BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
 
+-- The Agent writer's allowed tables (owner 2026-12-02 14:40 and 14:55, owner_decisions v177): deny by default. Under
+-- the Agent stamp every table not on the list below refuses INSERT, UPDATE and DELETE (`*_agent_denied_*`, or an
+-- older unconditional `*_never_by_agent_*` guard); tests/test_assistant_connection.py fails for a new table until
+-- it is placed. The list: journal_entry, journal_line and journal_line_dimension (its own unposted drafts, the
+-- older guards kept); entry_number_sequence (UPDATE by exactly one, for the approved auto-post); capture_message,
+-- capture_draft; agent_run, agent_suggestion; ai_usage (insert only); merchant_lookup; approval_request (as
+-- guarded above); the import staging tables import_batch, staged_transaction, staged_line and bank_statement_line
+-- (review statuses only); audit_log (INSERT by the audit triggers; UPDATE and DELETE refused for everyone);
+-- audit_context (the writer stamp: audit_context_agent_stamp_locked lets tx.py only clear it whole).
+
+-- entry_number_sequence: the assistant only steps the counter by one when its entry auto-posts.
+CREATE TRIGGER entry_number_sequence_agent_step
+BEFORE UPDATE ON entry_number_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NEW.id IS NOT OLD.id OR NEW.last_number IS NOT OLD.last_number + 1)
+BEGIN SELECT RAISE(ABORT, 'The assistant moves the entry number counter forward by exactly one'); END;
+
+CREATE TRIGGER entry_number_sequence_agent_denied_insert
+BEFORE INSERT ON entry_number_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER entry_number_sequence_agent_denied_delete
+BEFORE DELETE ON entry_number_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+-- journal_line_dimension: only on the lines of the assistant's own unposted drafts.
+CREATE TRIGGER journal_line_dimension_agent_own_draft_insert
+BEFORE INSERT ON journal_line_dimension WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NOT EXISTS (SELECT 1 FROM journal_line AS l JOIN journal_entry AS e ON e.entry_id = l.entry_id WHERE l.line_id = NEW.line_id AND e.origin = 'Agent' AND e.is_posted = 0))
+BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
+CREATE TRIGGER journal_line_dimension_agent_own_draft_update
+BEFORE UPDATE ON journal_line_dimension WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NOT EXISTS (SELECT 1 FROM journal_line AS l JOIN journal_entry AS e ON e.entry_id = l.entry_id WHERE l.line_id = OLD.line_id AND e.origin = 'Agent' AND e.is_posted = 0) OR NOT EXISTS (SELECT 1 FROM journal_line AS l JOIN journal_entry AS e ON e.entry_id = l.entry_id WHERE l.line_id = NEW.line_id AND e.origin = 'Agent' AND e.is_posted = 0))
+BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
+CREATE TRIGGER journal_line_dimension_agent_own_draft_delete
+BEFORE DELETE ON journal_line_dimension WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NOT EXISTS (SELECT 1 FROM journal_line AS l JOIN journal_entry AS e ON e.entry_id = l.entry_id WHERE l.line_id = OLD.line_id AND e.origin = 'Agent' AND e.is_posted = 0))
+BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
+-- Import staging: an import the assistant starts stops at review (review statuses only; no approval, posting,
+-- exclusion or reconciliation link).
+CREATE TRIGGER import_batch_agent_review_only_insert
+BEFORE INSERT ON import_batch WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND ((NEW.status IS NOT NULL AND NEW.status NOT IN ('Imported', 'In review')) OR NEW.entry_id IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An import the assistant starts stops at review; a person approves and posts it'); END;
+
+CREATE TRIGGER import_batch_agent_review_only_update
+BEFORE UPDATE ON import_batch WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND ((NEW.status IS NOT NULL AND NEW.status NOT IN ('Imported', 'In review')) OR NEW.entry_id IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An import the assistant starts stops at review; a person approves and posts it'); END;
+
+CREATE TRIGGER staged_transaction_agent_review_only_insert
+BEFORE INSERT ON staged_transaction WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND ((NEW.status IS NOT NULL AND NEW.status NOT IN ('New', 'Coded', 'Matched')) OR NEW.approved_by IS NOT NULL OR NEW.approved_at IS NOT NULL OR NEW.invoice_id IS NOT NULL OR NEW.payment_id IS NOT NULL OR NEW.entry_id IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An import the assistant starts stops at review; a person approves and posts it'); END;
+
+CREATE TRIGGER staged_transaction_agent_review_only_update
+BEFORE UPDATE ON staged_transaction WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND ((NEW.status IS NOT NULL AND NEW.status NOT IN ('New', 'Coded', 'Matched')) OR NEW.approved_by IS NOT NULL OR NEW.approved_at IS NOT NULL OR NEW.invoice_id IS NOT NULL OR NEW.payment_id IS NOT NULL OR NEW.entry_id IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An import the assistant starts stops at review; a person approves and posts it'); END;
+
+CREATE TRIGGER bank_statement_line_agent_review_only_insert
+BEFORE INSERT ON bank_statement_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NEW.status IS NOT 'For review' OR NEW.recon_id IS NOT NULL OR NEW.excluded_by IS NOT NULL OR NEW.excluded_at IS NOT NULL OR NEW.posted_by IS NOT NULL OR NEW.posted_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An import the assistant starts stops at review; a person approves and posts it'); END;
+
+CREATE TRIGGER bank_statement_line_agent_review_only_update
+BEFORE UPDATE ON bank_statement_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NEW.status IS NOT 'For review' OR NEW.recon_id IS NOT NULL OR NEW.excluded_by IS NOT NULL OR NEW.excluded_at IS NOT NULL OR NEW.posted_by IS NOT NULL OR NEW.posted_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An import the assistant starts stops at review; a person approves and posts it'); END;
+
+-- Every other table: denied to the Agent writer (unless an older unconditional guard already denies it).
+CREATE TRIGGER access_event_agent_denied_insert
+BEFORE INSERT ON access_event WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER access_event_agent_denied_update
+BEFORE UPDATE ON access_event WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER access_event_agent_denied_delete
+BEFORE DELETE ON access_event WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER account_agent_denied_insert
+BEFORE INSERT ON account WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER account_agent_denied_update
+BEFORE UPDATE ON account WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER account_agent_denied_delete
+BEFORE DELETE ON account WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER account_type_agent_denied_insert
+BEFORE INSERT ON account_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER account_type_agent_denied_update
+BEFORE UPDATE ON account_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER account_type_agent_denied_delete
+BEFORE DELETE ON account_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER addon_schema_version_agent_denied_insert
+BEFORE INSERT ON addon_schema_version WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER addon_schema_version_agent_denied_update
+BEFORE UPDATE ON addon_schema_version WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER addon_schema_version_agent_denied_delete
+BEFORE DELETE ON addon_schema_version WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ai_model_price_agent_denied_insert
+BEFORE INSERT ON ai_model_price WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ai_model_price_agent_denied_update
+BEFORE UPDATE ON ai_model_price WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ai_model_price_agent_denied_delete
+BEFORE DELETE ON ai_model_price WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER alert_dismissal_agent_denied_insert
+BEFORE INSERT ON alert_dismissal WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER alert_dismissal_agent_denied_update
+BEFORE UPDATE ON alert_dismissal WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER alert_dismissal_agent_denied_delete
+BEFORE DELETE ON alert_dismissal WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_line_clearing_agent_denied_insert
+BEFORE INSERT ON bank_line_clearing WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_line_clearing_agent_denied_update
+BEFORE UPDATE ON bank_line_clearing WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_line_clearing_agent_denied_delete
+BEFORE DELETE ON bank_line_clearing WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_reconciliation_agent_denied_insert
+BEFORE INSERT ON bank_reconciliation WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_reconciliation_agent_denied_update
+BEFORE UPDATE ON bank_reconciliation WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_reconciliation_agent_denied_delete
+BEFORE DELETE ON bank_reconciliation WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_reconciliation_event_agent_denied_insert
+BEFORE INSERT ON bank_reconciliation_event WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_reconciliation_event_agent_denied_update
+BEFORE UPDATE ON bank_reconciliation_event WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_reconciliation_event_agent_denied_delete
+BEFORE DELETE ON bank_reconciliation_event WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_rule_agent_denied_insert
+BEFORE INSERT ON bank_rule WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_rule_agent_denied_update
+BEFORE UPDATE ON bank_rule WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_rule_agent_denied_delete
+BEFORE DELETE ON bank_rule WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_transfer_agent_denied_insert
+BEFORE INSERT ON bank_transfer WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_transfer_agent_denied_update
+BEFORE UPDATE ON bank_transfer WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER bank_transfer_agent_denied_delete
+BEFORE DELETE ON bank_transfer WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER capture_address_agent_denied_insert
+BEFORE INSERT ON capture_address WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER capture_address_agent_denied_update
+BEFORE UPDATE ON capture_address WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER capture_address_agent_denied_delete
+BEFORE DELETE ON capture_address WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER change_order_agent_denied_insert
+BEFORE INSERT ON change_order WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER change_order_agent_denied_update
+BEFORE UPDATE ON change_order WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER change_order_agent_denied_delete
+BEFORE DELETE ON change_order WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER change_order_line_agent_denied_insert
+BEFORE INSERT ON change_order_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER change_order_line_agent_denied_update
+BEFORE UPDATE ON change_order_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER change_order_line_agent_denied_delete
+BEFORE DELETE ON change_order_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_step_agent_denied_insert
+BEFORE INSERT ON close_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_step_agent_denied_update
+BEFORE UPDATE ON close_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_step_agent_denied_delete
+BEFORE DELETE ON close_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_agent_denied_insert
+BEFORE INSERT ON close_task WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_agent_denied_update
+BEFORE UPDATE ON close_task WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_agent_denied_delete
+BEFORE DELETE ON close_task WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_dependency_agent_denied_insert
+BEFORE INSERT ON close_task_dependency WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_dependency_agent_denied_update
+BEFORE UPDATE ON close_task_dependency WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_dependency_agent_denied_delete
+BEFORE DELETE ON close_task_dependency WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_template_agent_denied_insert
+BEFORE INSERT ON close_task_template WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_template_agent_denied_update
+BEFORE UPDATE ON close_task_template WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_template_agent_denied_delete
+BEFORE DELETE ON close_task_template WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_template_dependency_agent_denied_insert
+BEFORE INSERT ON close_task_template_dependency WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_template_dependency_agent_denied_update
+BEFORE UPDATE ON close_task_template_dependency WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER close_task_template_dependency_agent_denied_delete
+BEFORE DELETE ON close_task_template_dependency WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_addon_agent_denied_insert
+BEFORE INSERT ON company_addon WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_addon_agent_denied_update
+BEFORE UPDATE ON company_addon WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_addon_agent_denied_delete
+BEFORE DELETE ON company_addon WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_entity_agent_denied_insert
+BEFORE INSERT ON company_entity WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_entity_agent_denied_update
+BEFORE UPDATE ON company_entity WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_entity_agent_denied_delete
+BEFORE DELETE ON company_entity WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_holiday_agent_denied_insert
+BEFORE INSERT ON company_holiday WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_holiday_agent_denied_update
+BEFORE UPDATE ON company_holiday WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER company_holiday_agent_denied_delete
+BEFORE DELETE ON company_holiday WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contact_agent_denied_insert
+BEFORE INSERT ON contact WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contact_agent_denied_update
+BEFORE UPDATE ON contact WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contact_agent_denied_delete
+BEFORE DELETE ON contact WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contact_site_agent_denied_insert
+BEFORE INSERT ON contact_site WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contact_site_agent_denied_update
+BEFORE UPDATE ON contact_site WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contact_site_agent_denied_delete
+BEFORE DELETE ON contact_site WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contract_agent_denied_insert
+BEFORE INSERT ON contract WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contract_agent_denied_update
+BEFORE UPDATE ON contract WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contract_agent_denied_delete
+BEFORE DELETE ON contract WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contract_line_agent_denied_insert
+BEFORE INSERT ON contract_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contract_line_agent_denied_update
+BEFORE UPDATE ON contract_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER contract_line_agent_denied_delete
+BEFORE DELETE ON contract_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER cost_code_agent_denied_insert
+BEFORE INSERT ON cost_code WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER cost_code_agent_denied_update
+BEFORE UPDATE ON cost_code WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER cost_code_agent_denied_delete
+BEFORE DELETE ON cost_code WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER custom_field_def_agent_denied_insert
+BEFORE INSERT ON custom_field_def WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER custom_field_def_agent_denied_update
+BEFORE UPDATE ON custom_field_def WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER custom_field_def_agent_denied_delete
+BEFORE DELETE ON custom_field_def WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER custom_field_value_agent_denied_insert
+BEFORE INSERT ON custom_field_value WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER custom_field_value_agent_denied_update
+BEFORE UPDATE ON custom_field_value WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER custom_field_value_agent_denied_delete
+BEFORE DELETE ON custom_field_value WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER customer_number_agent_denied_insert
+BEFORE INSERT ON customer_number WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER customer_number_agent_denied_update
+BEFORE UPDATE ON customer_number WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER customer_number_agent_denied_delete
+BEFORE DELETE ON customer_number WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deferral_agent_denied_insert
+BEFORE INSERT ON deferral WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deferral_agent_denied_update
+BEFORE UPDATE ON deferral WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deferral_agent_denied_delete
+BEFORE DELETE ON deferral WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deferral_schedule_line_agent_denied_insert
+BEFORE INSERT ON deferral_schedule_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deferral_schedule_line_agent_denied_update
+BEFORE UPDATE ON deferral_schedule_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deferral_schedule_line_agent_denied_delete
+BEFORE DELETE ON deferral_schedule_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_agent_denied_insert
+BEFORE INSERT ON deposit WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_agent_denied_update
+BEFORE UPDATE ON deposit WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_agent_denied_delete
+BEFORE DELETE ON deposit WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_line_agent_denied_insert
+BEFORE INSERT ON deposit_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_line_agent_denied_update
+BEFORE UPDATE ON deposit_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_line_agent_denied_delete
+BEFORE DELETE ON deposit_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_sequence_agent_denied_insert
+BEFORE INSERT ON deposit_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_sequence_agent_denied_update
+BEFORE UPDATE ON deposit_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER deposit_sequence_agent_denied_delete
+BEFORE DELETE ON deposit_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER dimension_type_agent_denied_insert
+BEFORE INSERT ON dimension_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER dimension_type_agent_denied_update
+BEFORE UPDATE ON dimension_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER dimension_type_agent_denied_delete
+BEFORE DELETE ON dimension_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER dimension_value_agent_denied_insert
+BEFORE INSERT ON dimension_value WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER dimension_value_agent_denied_update
+BEFORE UPDATE ON dimension_value WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER dimension_value_agent_denied_delete
+BEFORE DELETE ON dimension_value WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER document_approval_setting_agent_denied_insert
+BEFORE INSERT ON document_approval_setting WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER document_approval_setting_agent_denied_update
+BEFORE UPDATE ON document_approval_setting WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER document_approval_setting_agent_denied_delete
+BEFORE DELETE ON document_approval_setting WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER estimate_agent_denied_insert
+BEFORE INSERT ON estimate WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER estimate_agent_denied_update
+BEFORE UPDATE ON estimate WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER estimate_agent_denied_delete
+BEFORE DELETE ON estimate WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER estimate_line_agent_denied_insert
+BEFORE INSERT ON estimate_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER estimate_line_agent_denied_update
+BEFORE UPDATE ON estimate_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER estimate_line_agent_denied_delete
+BEFORE DELETE ON estimate_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER file_attachment_agent_denied_insert
+BEFORE INSERT ON file_attachment WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER file_attachment_agent_denied_update
+BEFORE UPDATE ON file_attachment WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER file_attachment_agent_denied_delete
+BEFORE DELETE ON file_attachment WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER form_1099_threshold_agent_denied_insert
+BEFORE INSERT ON form_1099_threshold WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER form_1099_threshold_agent_denied_update
+BEFORE UPDATE ON form_1099_threshold WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER form_1099_threshold_agent_denied_delete
+BEFORE DELETE ON form_1099_threshold WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER goods_receipt_agent_denied_insert
+BEFORE INSERT ON goods_receipt WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER goods_receipt_agent_denied_update
+BEFORE UPDATE ON goods_receipt WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER goods_receipt_agent_denied_delete
+BEFORE DELETE ON goods_receipt WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER goods_receipt_line_agent_denied_insert
+BEFORE INSERT ON goods_receipt_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER goods_receipt_line_agent_denied_update
+BEFORE UPDATE ON goods_receipt_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER goods_receipt_line_agent_denied_delete
+BEFORE DELETE ON goods_receipt_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER import_mapping_agent_denied_insert
+BEFORE INSERT ON import_mapping WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER import_mapping_agent_denied_update
+BEFORE UPDATE ON import_mapping WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER import_mapping_agent_denied_delete
+BEFORE DELETE ON import_mapping WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER import_source_agent_denied_insert
+BEFORE INSERT ON import_source WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER import_source_agent_denied_update
+BEFORE UPDATE ON import_source WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER import_source_agent_denied_delete
+BEFORE DELETE ON import_source WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_agent_denied_insert
+BEFORE INSERT ON invoice WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_agent_denied_update
+BEFORE UPDATE ON invoice WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_agent_denied_delete
+BEFORE DELETE ON invoice WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_line_agent_denied_insert
+BEFORE INSERT ON invoice_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_line_agent_denied_update
+BEFORE UPDATE ON invoice_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_line_agent_denied_delete
+BEFORE DELETE ON invoice_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_line_dimension_agent_denied_insert
+BEFORE INSERT ON invoice_line_dimension WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_line_dimension_agent_denied_update
+BEFORE UPDATE ON invoice_line_dimension WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_line_dimension_agent_denied_delete
+BEFORE DELETE ON invoice_line_dimension WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_series_agent_denied_insert
+BEFORE INSERT ON invoice_series WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_series_agent_denied_update
+BEFORE UPDATE ON invoice_series WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER invoice_series_agent_denied_delete
+BEFORE DELETE ON invoice_series WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ledger_checkpoint_agent_denied_insert
+BEFORE INSERT ON ledger_checkpoint WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ledger_checkpoint_agent_denied_update
+BEFORE UPDATE ON ledger_checkpoint WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ledger_checkpoint_agent_denied_delete
+BEFORE DELETE ON ledger_checkpoint WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ledger_period_balance_agent_denied_insert
+BEFORE INSERT ON ledger_period_balance WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ledger_period_balance_agent_denied_update
+BEFORE UPDATE ON ledger_period_balance WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER ledger_period_balance_agent_denied_delete
+BEFORE DELETE ON ledger_period_balance WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER lock_area_agent_denied_insert
+BEFORE INSERT ON lock_area WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER lock_area_agent_denied_update
+BEFORE UPDATE ON lock_area WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER lock_area_agent_denied_delete
+BEFORE DELETE ON lock_area WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER material_code_agent_denied_insert
+BEFORE INSERT ON material_code WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER material_code_agent_denied_update
+BEFORE UPDATE ON material_code WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER material_code_agent_denied_delete
+BEFORE DELETE ON material_code WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER payment_term_agent_denied_insert
+BEFORE INSERT ON payment_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER payment_term_agent_denied_update
+BEFORE UPDATE ON payment_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER payment_term_agent_denied_delete
+BEFORE DELETE ON payment_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_close_check_agent_denied_insert
+BEFORE INSERT ON period_close_check WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_close_check_agent_denied_update
+BEFORE UPDATE ON period_close_check WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_close_check_agent_denied_delete
+BEFORE DELETE ON period_close_check WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_close_snapshot_agent_denied_insert
+BEFORE INSERT ON period_close_snapshot WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_close_snapshot_agent_denied_update
+BEFORE UPDATE ON period_close_snapshot WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_close_snapshot_agent_denied_delete
+BEFORE DELETE ON period_close_snapshot WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_lock_agent_denied_insert
+BEFORE INSERT ON period_lock WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_lock_agent_denied_update
+BEFORE UPDATE ON period_lock WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER period_lock_agent_denied_delete
+BEFORE DELETE ON period_lock WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER permission_agent_denied_insert
+BEFORE INSERT ON permission WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER permission_agent_denied_update
+BEFORE UPDATE ON permission WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER permission_agent_denied_delete
+BEFORE DELETE ON permission WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER poc_snapshot_agent_denied_insert
+BEFORE INSERT ON poc_snapshot WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER poc_snapshot_agent_denied_update
+BEFORE UPDATE ON poc_snapshot WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER poc_snapshot_agent_denied_delete
+BEFORE DELETE ON poc_snapshot WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER progress_billing_application_agent_denied_insert
+BEFORE INSERT ON progress_billing_application WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER progress_billing_application_agent_denied_update
+BEFORE UPDATE ON progress_billing_application WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER progress_billing_application_agent_denied_delete
+BEFORE DELETE ON progress_billing_application WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER project_agent_denied_insert
+BEFORE INSERT ON project WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER project_agent_denied_update
+BEFORE UPDATE ON project WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER project_agent_denied_delete
+BEFORE DELETE ON project WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER project_budget_agent_denied_insert
+BEFORE INSERT ON project_budget WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER project_budget_agent_denied_update
+BEFORE UPDATE ON project_budget WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER project_budget_agent_denied_delete
+BEFORE DELETE ON project_budget WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER purchase_order_agent_denied_insert
+BEFORE INSERT ON purchase_order WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER purchase_order_agent_denied_update
+BEFORE UPDATE ON purchase_order WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER purchase_order_agent_denied_delete
+BEFORE DELETE ON purchase_order WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER purchase_order_line_agent_denied_insert
+BEFORE INSERT ON purchase_order_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER purchase_order_line_agent_denied_update
+BEFORE UPDATE ON purchase_order_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER purchase_order_line_agent_denied_delete
+BEFORE DELETE ON purchase_order_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saas_subscription_agent_denied_insert
+BEFORE INSERT ON saas_subscription WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saas_subscription_agent_denied_update
+BEFORE UPDATE ON saas_subscription WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saas_subscription_agent_denied_delete
+BEFORE DELETE ON saas_subscription WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saas_usage_telemetry_agent_denied_insert
+BEFORE INSERT ON saas_usage_telemetry WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saas_usage_telemetry_agent_denied_update
+BEFORE UPDATE ON saas_usage_telemetry WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saas_usage_telemetry_agent_denied_delete
+BEFORE DELETE ON saas_usage_telemetry WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saved_view_agent_denied_insert
+BEFORE INSERT ON saved_view WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saved_view_agent_denied_update
+BEFORE UPDATE ON saved_view WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER saved_view_agent_denied_delete
+BEFORE DELETE ON saved_view WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER service_stage_agent_denied_insert
+BEFORE INSERT ON service_stage WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER service_stage_agent_denied_update
+BEFORE UPDATE ON service_stage WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER service_stage_agent_denied_delete
+BEFORE DELETE ON service_stage WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER service_type_agent_denied_insert
+BEFORE INSERT ON service_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER service_type_agent_denied_update
+BEFORE UPDATE ON service_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER service_type_agent_denied_delete
+BEFORE DELETE ON service_type WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER stage_trigger_agent_denied_insert
+BEFORE INSERT ON stage_trigger WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER stage_trigger_agent_denied_update
+BEFORE UPDATE ON stage_trigger WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER stage_trigger_agent_denied_delete
+BEFORE DELETE ON stage_trigger WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER stage_trigger_run_agent_denied_insert
+BEFORE INSERT ON stage_trigger_run WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER stage_trigger_run_agent_denied_update
+BEFORE UPDATE ON stage_trigger_run WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER stage_trigger_run_agent_denied_delete
+BEFORE DELETE ON stage_trigger_run WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER subscription_agent_denied_insert
+BEFORE INSERT ON subscription WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER subscription_agent_denied_update
+BEFORE UPDATE ON subscription WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER subscription_agent_denied_delete
+BEFORE DELETE ON subscription WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER tax_rate_agent_denied_insert
+BEFORE INSERT ON tax_rate WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER tax_rate_agent_denied_update
+BEFORE UPDATE ON tax_rate WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER tax_rate_agent_denied_delete
+BEFORE DELETE ON tax_rate WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER time_entry_agent_denied_insert
+BEFORE INSERT ON time_entry WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER time_entry_agent_denied_update
+BEFORE UPDATE ON time_entry WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER time_entry_agent_denied_delete
+BEFORE DELETE ON time_entry WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER unit_of_measure_agent_denied_insert
+BEFORE INSERT ON unit_of_measure WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER unit_of_measure_agent_denied_update
+BEFORE UPDATE ON unit_of_measure WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER unit_of_measure_agent_denied_delete
+BEFORE DELETE ON unit_of_measure WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER user_list_pref_agent_denied_insert
+BEFORE INSERT ON user_list_pref WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER user_list_pref_agent_denied_update
+BEFORE UPDATE ON user_list_pref WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER user_list_pref_agent_denied_delete
+BEFORE DELETE ON user_list_pref WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER vendor_number_agent_denied_insert
+BEFORE INSERT ON vendor_number WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER vendor_number_agent_denied_update
+BEFORE UPDATE ON vendor_number WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER vendor_number_agent_denied_delete
+BEFORE DELETE ON vendor_number WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER voucher_sequence_agent_denied_insert
+BEFORE INSERT ON voucher_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER voucher_sequence_agent_denied_update
+BEFORE UPDATE ON voucher_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
+CREATE TRIGGER voucher_sequence_agent_denied_delete
+BEFORE DELETE ON voucher_sequence WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to accept'); END;
+
 -- Area 9: units and material codes are never deleted, only made inactive (integrity, like approval_request's).
 CREATE TRIGGER unit_of_measure_no_delete
 BEFORE DELETE ON unit_of_measure

@@ -16,8 +16,7 @@ import pytest
 
 from modules.services.tx import AuditStamp
 from tests.ledger_helpers import ensure_period, ensure_test_chain_key, make_account, post
-from tests.test_schema_ai_guards import (AT, CLEAR, NOT_AUTHORIZED, as_agent, as_human, conn, entry,  # noqa: F401
-                                        refusal, stamp_agent_by_hand)
+from tests.test_schema_ai_guards import AT, CLEAR, as_agent, as_human, conn, entry, refusal  # noqa: F401 (conn)
 from tests.test_schema_area12 import bank
 from tests.test_schema_replan import insert
 
@@ -33,15 +32,7 @@ def stamp(conn):
 
 
 # --- 1. audit_context ------------------------------------------------------------------------------------------------
-# Two layers since v177 (owner 14:16): the assistant's own connection refuses any write to the stamp row ('not
-# authorized', tests/test_assistant_connection.py), and underneath it these triggers still refuse the change on any
-# connection stamped 'Agent' (tested on a person's connection stamped by hand).
 
-LAYERS = [pytest.param(as_agent, NOT_AUTHORIZED, id="assistant connection"),
-          pytest.param(stamp_agent_by_hand, None, id="sql layer")]
-
-
-@pytest.mark.parametrize("writer, connection_refusal", LAYERS)
 @pytest.mark.parametrize("change", [
     "origin = 'Human'", "origin = 'System'", "origin = 'Import'",
     "origin = 'Human', agent_run_id = NULL",
@@ -49,35 +40,30 @@ LAYERS = [pytest.param(as_agent, NOT_AUTHORIZED, id="assistant connection"),
     "user_id = 1", "user_id = NULL", "agent_run_id = 2",
     "user_id = NULL, origin = NULL, agent_run_id = NULL, terminal_id = 'x'",   # not a full clear
 ])
-def test_while_the_assistant_writes_nobody_changes_who_is_writing(conn, change, writer, connection_refusal):
-    writer(conn)
-    assert refusal(conn, f"UPDATE audit_context SET {change} WHERE id = 1") == (connection_refusal or WHO)
+def test_while_the_assistant_writes_nobody_changes_who_is_writing(conn, change):
+    as_agent(conn)
+    assert refusal(conn, f"UPDATE audit_context SET {change} WHERE id = 1") == WHO
     assert stamp(conn) == ("Agent", 3, 1)
 
 
-@pytest.mark.parametrize("writer, connection_refusal", LAYERS)
-def test_the_replace_form_of_an_update_is_refused_too(conn, writer, connection_refusal):
-    writer(conn)
-    assert refusal(conn, "UPDATE OR REPLACE audit_context SET origin = 'Human' WHERE id = 1") == (connection_refusal
-                                                                                                    or WHO)
+def test_the_replace_form_of_an_update_is_refused_too(conn):
+    as_agent(conn)
+    assert refusal(conn, "UPDATE OR REPLACE audit_context SET origin = 'Human' WHERE id = 1") == WHO
     assert stamp(conn) == ("Agent", 3, 1)
 
 
-@pytest.mark.parametrize("writer, connection_refusal", LAYERS + [
-    pytest.param(as_human, None, id="person"), pytest.param(lambda conn: None, None, id="nobody")])
-def test_the_stamp_row_is_never_replaced(conn, writer, connection_refusal):
+@pytest.mark.parametrize("writer", [as_agent, as_human, lambda conn: None], ids=["assistant", "person", "nobody"])
+def test_the_stamp_row_is_never_replaced(conn, writer):
     writer(conn)
     before = stamp(conn)
-    assert refusal(conn, "INSERT OR REPLACE INTO audit_context (id, user_id, origin) VALUES (1, 1, 'Human')") == (
-        connection_refusal or ONE_ROW)
-    assert refusal(conn, "INSERT INTO audit_context (id) VALUES (1)") == (connection_refusal or ONE_ROW)
+    assert refusal(conn, "INSERT OR REPLACE INTO audit_context (id, user_id, origin) VALUES (1, 1, 'Human')") == ONE_ROW
+    assert refusal(conn, "INSERT INTO audit_context (id) VALUES (1)") == ONE_ROW
     assert stamp(conn) == before
 
 
-@pytest.mark.parametrize("writer, connection_refusal", LAYERS)
-def test_the_stamp_row_is_never_deleted(conn, writer, connection_refusal):
-    writer(conn)
-    assert refusal(conn, "DELETE FROM audit_context") == (connection_refusal or "audit_context row cannot be deleted")
+def test_the_stamp_row_is_never_deleted(conn):
+    as_agent(conn)
+    assert refusal(conn, "DELETE FROM audit_context") == "audit_context row cannot be deleted"
     assert stamp(conn) == ("Agent", 3, 1)
 
 

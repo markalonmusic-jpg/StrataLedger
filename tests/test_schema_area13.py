@@ -388,7 +388,7 @@ def test_the_period_balance_summary_has_one_row_per_key_even_with_empty_keys(con
 
 def test_the_period_balance_summary_is_derived_and_not_audited(conn):
     assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' "
-                                       "AND tbl_name = 'ledger_period_balance'")] == []
+                                       "AND tbl_name = 'ledger_period_balance' AND name NOT LIKE '%agent_denied%'")] == []
     index = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_journal_entry_period_posted'").fetchone()
     assert index is not None
 
