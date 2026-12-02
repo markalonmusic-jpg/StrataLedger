@@ -4482,9 +4482,10 @@ BEGIN
     SELECT RAISE(ABORT, 'A statement import always has a status');
 END;
 
+-- A Voided import stays Voided whatever its type (planning reading 2026-12-02 01:10).
 CREATE TRIGGER import_batch_voided_stays_voided
 BEFORE UPDATE OF status ON import_batch
-WHEN OLD.status = 'Voided' AND NEW.status IS NOT 'Voided' AND (OLD.batch_type = 'Bank statement' OR NEW.batch_type = 'Bank statement')
+WHEN OLD.status = 'Voided' AND NEW.status IS NOT 'Voided'
 BEGIN
     SELECT RAISE(ABORT, 'A voided statement import stays voided; import the file again');
 END;
@@ -4516,14 +4517,40 @@ BEGIN
 END;
 
 CREATE TRIGGER import_batch_no_replace_update
-BEFORE UPDATE OF batch_id, batch_type, status, bank_account_id, file_sha256 ON import_batch
-WHEN (NEW.batch_id IS NOT OLD.batch_id AND EXISTS (SELECT 1 FROM import_batch WHERE batch_id = NEW.batch_id))
-  OR (NEW.batch_type = 'Bank statement' AND COALESCE(NEW.status, '') <> 'Voided'
+BEFORE UPDATE OF batch_type, status, bank_account_id, file_sha256 ON import_batch
+WHEN (NEW.batch_type = 'Bank statement' AND COALESCE(NEW.status, '') <> 'Voided'
       AND EXISTS (SELECT 1 FROM import_batch
                   WHERE batch_type = 'Bank statement' AND status IN ('In review', 'Approved', 'Posted') AND batch_id IS NOT OLD.batch_id
                     AND bank_account_id = NEW.bank_account_id AND file_sha256 = NEW.file_sha256))
 BEGIN
     SELECT RAISE(ABORT, 'A statement import cannot replace another import; undo it instead');
+END;
+
+-- Planning readings 2026-12-02 01:10, for every import type: an import's id never changes (so no update moves one onto
+-- another's id); its type never changes once it has statement lines or is past Imported (In review, Approved, Posted or
+-- Voided); and one past Imported is never deleted (Undo import keeps the row). An Imported import with no lines can
+-- still change type or be deleted.
+CREATE TRIGGER import_batch_id_fixed
+BEFORE UPDATE OF batch_id ON import_batch
+WHEN NEW.batch_id IS NOT OLD.batch_id
+BEGIN
+    SELECT RAISE(ABORT, 'The id of an import never changes');
+END;
+
+CREATE TRIGGER import_batch_type_fixed
+BEFORE UPDATE OF batch_type ON import_batch
+WHEN NEW.batch_type IS NOT OLD.batch_type
+ AND (OLD.status IN ('In review', 'Approved', 'Posted', 'Voided') OR NEW.status IN ('In review', 'Approved', 'Posted', 'Voided')
+      OR EXISTS (SELECT 1 FROM bank_statement_line WHERE import_batch_id = OLD.batch_id))
+BEGIN
+    SELECT RAISE(ABORT, 'An import keeps its type once it has lines or has moved past Imported');
+END;
+
+CREATE TRIGGER import_batch_kept_past_imported
+BEFORE DELETE ON import_batch
+WHEN OLD.status IN ('In review', 'Approved', 'Posted', 'Voided')
+BEGIN
+    SELECT RAISE(ABORT, 'An import past Imported cannot be deleted; undo it instead');
 END;
 
 -- A finished statement import keeps its type and bank account, including in the update that finishes it.

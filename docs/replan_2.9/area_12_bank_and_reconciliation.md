@@ -854,7 +854,7 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
     forward and to Voided are unchanged. Moves back between the finished statuses are refused too (amended 00:45 below).
   - **Status never empty; Voided stays Voided** (planning readings, verifier findings): a statement import's status
     cannot be set to empty (`import_batch_status_never_empty`; a batch inserted with no status is unchanged), and a
-    Voided import cannot move to any other status (`import_batch_voided_stays_voided`).
+    Voided import cannot move to any other status (`import_batch_voided_stays_voided`; whatever its type from 01:10 below).
   - **Type and bank account:** a finished import keeps its `batch_type` and `bank_account_id`, including in the update
     that finishes it (`import_batch_finished_identity_locked`), and a locked line keeps its `bank_account_id`.
   - **Replace writes:** `INSERT OR REPLACE` and `UPDATE OR REPLACE` remove the old row without the delete guards or the
@@ -874,9 +874,21 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
     from any of them (`import_batch_forward_only`). Posted to Approved, Posted to In review and Approved to In review
     are refused. Skipping forward (for example Imported straight to Approved) is not described in this plan and stays
     allowed; the completion guard checks it.
-  - **Import replace writes:** an `INSERT OR REPLACE` or `UPDATE OR REPLACE` that collides with another import's id is
-    refused for every import, and one that collides with a finished statement import's file through the duplicate-file
+  - **Import replace writes:** an `INSERT OR REPLACE` that collides with another import's id, or an update of an
+    import's id (amended 01:10 below: the id never changes), is refused for every import, and one that collides with a finished statement import's file through the duplicate-file
     index is refused too (`import_batch_no_replace_insert`, `_update`), so a finished import cannot come back as
     Imported and no import is removed without an audited delete. A replace onto an Imported import's file (same account
     and file) is not covered and goes to the audit's final pass with `bank_reconciliation`, `bank_line_clearing`,
     `bank_statement_match` and `bank_reconciliation_event`.
+- **Amended 2026-12-02 (planning readings 01:10, after a fresh verify), for every import type:**
+  - **Type:** an import's `batch_type` cannot change once it has statement lines, and cannot change at all once it is
+    past Imported (In review, Approved, Posted or Voided) (`import_batch_type_fixed`). Example: an Imported statement
+    that does not add up cannot switch to 'Payroll run' to skip the tie-out, and a Voided one cannot switch type to
+    come back. An Imported import with no lines can still change type.
+  - **Delete:** an import past Imported cannot be deleted (`import_batch_kept_past_imported`); Undo import keeps the row
+    (13:40). An Imported import with no lines can still be deleted; one with lines is kept by its lines' foreign key.
+  - **Id:** an import's `batch_id` never changes (`import_batch_id_fixed`).
+  - **Voided:** a Voided import stays Voided whatever its type (`import_batch_voided_stays_voided` no longer checks the
+    type).
+  - A replace through account and file hash onto a finished import was already refused since the 00:45 amendment. A
+    replace onto an Imported import's file, and the four reconciliation tables, stay for the audit's final pass.

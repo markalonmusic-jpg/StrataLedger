@@ -1019,13 +1019,16 @@ def test_voiding_a_statement_import_is_logged(conn):
     bank_id, _ = bank(conn)
     batch_id = conn.execute(*batch(bank_id, status="Imported")).lastrowid
     conn.execute("UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (batch_id,))
-    conn.execute("DELETE FROM import_batch WHERE batch_id = ?", (batch_id,))
+    assert refusal(conn, "DELETE FROM import_batch WHERE batch_id = ?", (batch_id,)) == "An import past Imported cannot be deleted; undo it instead"  # Undo keeps the row
     rows = conn.execute("SELECT action, old_value, new_value, user_id, terminal_id FROM audit_log "
                         "WHERE table_name = 'import_batch' AND record_id = ? ORDER BY log_id", (batch_id,)).fetchall()
     seen = [(r[0], r[1] and json.loads(r[1])["status"], r[2] and json.loads(r[2])["status"], r[3], r[4]) for r in rows]
-    assert seen == [("Insert", None, "Imported", 7, "desk"), ("Update", "Imported", "Voided", 7, "desk"),
-                    ("Delete", "Voided", None, 7, "desk")]
+    assert seen == [("Insert", None, "Imported", 7, "desk"), ("Update", "Imported", "Voided", 7, "desk")]
     assert json.loads(rows[1][2])["file_sha256"] == "a" * 64
+    empty = conn.execute(*batch(bank_id, status="Imported", file_sha256="b" * 64)).lastrowid
+    conn.execute("DELETE FROM import_batch WHERE batch_id = ?", (empty,))  # an Imported batch with no lines
+    assert [r[0] for r in conn.execute("SELECT action FROM audit_log WHERE table_name = 'import_batch' AND record_id = ? "
+                                       "ORDER BY log_id", (empty,))] == ["Insert", "Delete"]
 
 
 # --- a finished statement import is locked (owner 2026-12-01 22:45) ----------------------------------------------
@@ -1232,7 +1235,10 @@ def test_a_statement_imports_status_is_never_emptied(conn, status):
     conn.execute("UPDATE import_batch SET status = ? WHERE batch_id = ?", (status, batch_id))
     assert rejects(conn, "UPDATE import_batch SET status = NULL WHERE batch_id = ?", (batch_id,))
     bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=status)).lastrowid
-    assert complete(conn, bills, None) is None  # other batch types as before
+    if status == "Voided":
+        assert complete(conn, bills, None) == "A voided statement import stays voided; import the file again"  # a Voided import stays Voided whatever its type (01:10)
+    else:
+        assert complete(conn, bills, None) is None  # other batch types as before
 
 
 def test_emptying_an_imported_statement_status_names_the_rule(conn):
@@ -1249,7 +1255,7 @@ def test_a_voided_import_stays_voided(conn, to):
     assert complete(conn, batch_id, to) == "A voided statement import stays voided; import the file again"
     assert complete(conn, batch_id, "Voided") is None  # written back unchanged
     bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Voided")).lastrowid
-    assert complete(conn, bills, to) is None  # other batch types as before
+    assert complete(conn, bills, to) == "A voided statement import stays voided; import the file again"  # whatever its type (01:10)
 
 
 @pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
@@ -1404,9 +1410,11 @@ def test_update_or_replace_cannot_move_an_import_onto_a_finished_one(conn, statu
     bank_id, batch_id, _ = finished(conn, status)
     before = batch_state(conn, batch_id)
     mover = conn.execute(*batch(bank_id, status="Imported", file_sha256="9" * 64)).lastrowid
-    for sql, params in (("UPDATE OR REPLACE import_batch SET batch_id = ? WHERE batch_id = ?", (batch_id, mover)),
-                        ("UPDATE OR REPLACE import_batch SET file_sha256 = ? WHERE batch_id = ?", (sha_of(conn, batch_id), mover))):
-        assert refusal(conn, sql, params) == "A statement import cannot replace another import; undo it instead", sql
+    for sql, params, message in (
+            ("UPDATE OR REPLACE import_batch SET batch_id = ? WHERE batch_id = ?", (batch_id, mover), "The id of an import never changes"),
+            ("UPDATE OR REPLACE import_batch SET file_sha256 = ? WHERE batch_id = ?", (sha_of(conn, batch_id), mover),
+             "A statement import cannot replace another import; undo it instead")):
+        assert refusal(conn, sql, params) == message, sql
     assert batch_state(conn, batch_id) == before
 
 
@@ -1417,7 +1425,7 @@ def test_no_import_is_replaced_by_its_id(conn):
     bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Approved")).lastrowid
     assert refusal(conn, *replace_sql(insert_sql("import_batch", batch_id=bills, batch_type="Bills"))) == "A statement import cannot replace another import; undo it instead"
     other = conn.execute(*insert_sql("import_batch", batch_type="Bills")).lastrowid
-    assert refusal(conn, "UPDATE OR REPLACE import_batch SET batch_id = ? WHERE batch_id = ?", (bills, other)) == "A statement import cannot replace another import; undo it instead"
+    assert refusal(conn, "UPDATE OR REPLACE import_batch SET batch_id = ? WHERE batch_id = ?", (bills, other)) == "The id of an import never changes"
 
 
 def test_ordinary_import_writes_are_unaffected(conn):
@@ -1434,3 +1442,99 @@ def test_ordinary_import_writes_are_unaffected(conn):
     assert refusal(conn, "UPDATE import_batch SET status = 'Approved' WHERE batch_id = ?", (finished_id,)) is None
     conn.execute("UPDATE import_batch SET status = 'Voided' WHERE batch_id = ?", (finished_id,))
     assert refusal(conn, *pdf(done_bank, status="Imported", file_sha256=sha)) is None  # undone, then imported again
+
+
+# --- more import_batch bypasses (planning readings 2026-12-02 01:10) ---------------------------------------------
+
+def test_an_imported_batch_with_lines_keeps_its_type(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -1, total=-25050, file_format="CSV")  # does not add up
+    assert refusal(conn, "UPDATE import_batch SET batch_type = 'Payroll run' WHERE batch_id = ?", (batch_id,)) == "An import keeps its type once it has lines or has moved past Imported"
+    assert refusal(conn, "UPDATE import_batch SET batch_type = 'Payroll run', status = 'Approved' WHERE batch_id = ?",
+                   (batch_id,)) is not None
+    assert conn.execute("SELECT batch_type, status FROM import_batch WHERE batch_id = ?",
+                        (batch_id,)).fetchone()[:] == ("Bank statement", "Imported")
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted", "Voided"])
+@pytest.mark.parametrize("batch_type", ["Bank statement", "Bills"])
+def test_an_import_past_imported_keeps_its_type(conn, status, batch_type):
+    bank_id, _ = bank(conn)
+    if batch_type == "Bank statement":
+        batch_id = stated(conn, bank_id, total=0, file_format="CSV")  # no lines
+        conn.execute("UPDATE import_batch SET status = ? WHERE batch_id = ?", (status, batch_id))
+    else:
+        batch_id = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=status)).lastrowid
+    message = refusal(conn, "UPDATE import_batch SET batch_type = 'Payroll run' WHERE batch_id = ?", (batch_id,))
+    if batch_type == "Bank statement" and status != "Voided":
+        assert message is not None  # the finished-import lock (d34d311) refuses it too, so either message may come first
+    else:
+        assert message == "An import keeps its type once it has lines or has moved past Imported"
+
+
+def test_a_voided_import_cannot_switch_type_and_come_back(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    assert complete(conn, batch_id, "Voided") is None
+    assert rejects(conn, "UPDATE import_batch SET batch_type = 'Bills', status = 'Approved' WHERE batch_id = ?", (batch_id,))
+    assert refusal(conn, "UPDATE import_batch SET batch_type = 'Bills' WHERE batch_id = ?", (batch_id,)) == "An import keeps its type once it has lines or has moved past Imported"
+    assert conn.execute("SELECT batch_type, status FROM import_batch WHERE batch_id = ?",
+                        (batch_id,)).fetchone()[:] == ("Bank statement", "Voided")
+
+
+@pytest.mark.parametrize("start, to", [("Imported", "Approved"), (None, "In review"),  # moving past Imported
+                                       ("Posted", "Imported"), ("Approved", None)])  # or leaving a status past it
+def test_a_type_change_riding_on_a_status_move_is_refused(conn, start, to):
+    batch_id = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=start)).lastrowid  # no lines
+    assert refusal(conn, "UPDATE import_batch SET batch_type = 'Payroll run', status = ? WHERE batch_id = ?",
+                   (to, batch_id)) == "An import keeps its type once it has lines or has moved past Imported"
+    assert conn.execute("SELECT batch_type FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == "Bills"
+
+
+@pytest.mark.parametrize("status", ["Imported", None])
+def test_an_imported_batch_with_no_lines_may_change_type(conn, status):
+    batch_id = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=status)).lastrowid
+    assert refusal(conn, "UPDATE import_batch SET batch_type = 'Payroll run' WHERE batch_id = ?", (batch_id,)) is None
+    assert refusal(conn, "UPDATE import_batch SET batch_type = batch_type, status = 'Approved' WHERE batch_id = ?",
+                   (batch_id,)) is None  # its own type written back as it moves on
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted", "Voided"])
+@pytest.mark.parametrize("batch_type", ["Bank statement", "Bills"])
+def test_an_import_past_imported_cannot_be_deleted(conn, status, batch_type):
+    bank_id, _ = bank(conn)
+    if batch_type == "Bank statement":
+        batch_id = stated(conn, bank_id, total=0)
+        conn.execute("UPDATE import_batch SET status = ? WHERE batch_id = ?", (status, batch_id))
+    else:
+        batch_id = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=status)).lastrowid
+    assert refusal(conn, "DELETE FROM import_batch WHERE batch_id = ?", (batch_id,)) == "An import past Imported cannot be deleted; undo it instead"
+    assert conn.execute("SELECT COUNT(*) FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("status", ["Imported", None])
+def test_an_imported_batch_with_no_lines_can_be_deleted(conn, status):
+    bank_id, _ = bank(conn)
+    batch_id = conn.execute(*batch(bank_id, status=status)).lastrowid
+    assert refusal(conn, "DELETE FROM import_batch WHERE batch_id = ?", (batch_id,)) is None
+
+
+def test_an_imported_batch_with_lines_is_still_kept_by_its_lines(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    assert rejects(conn, "DELETE FROM import_batch WHERE batch_id = ?", (batch_id,))  # the lines' foreign key
+
+
+@pytest.mark.parametrize("status", ["Imported", "Approved", "Voided", None])
+def test_an_imports_id_never_changes(conn, status):
+    batch_id = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=status)).lastrowid
+    assert refusal(conn, "UPDATE import_batch SET batch_id = 999 WHERE batch_id = ?", (batch_id,)) == "The id of an import never changes"
+    assert refusal(conn, "UPDATE import_batch SET batch_id = batch_id WHERE batch_id = ?", (batch_id,)) is None
+
+
+def test_a_replace_by_file_onto_a_finished_import_stays_refused(conn):
+    """Planning reading 01:10 item 1, already closed by 4f78312: a replace through account and file hash."""
+    bank_id, batch_id, _ = finished(conn, "Posted", file_format="CSV")
+    again = batch(bank_id, status="Imported", file_sha256=sha_of(conn, batch_id))
+    assert refusal(conn, *replace_sql(again)) == "A statement import cannot replace another import; undo it instead"
+    assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == "Posted"
