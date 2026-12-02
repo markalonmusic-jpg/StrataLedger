@@ -16,8 +16,9 @@ def nf():
 
 
 def line(qty, price, amount):
-    return {"description": v("x"), "item_code": nf(), "quantity": v(qty), "unit": nf(), "unit_price": v(price),
-            "amount": v(amount)}
+    """A compact line (build prompt 7)."""
+    return {"description": "x", "item_code": "", "quantity": qty, "unit": "", "unit_price": price, "amount": amount,
+            "page": 1}
 
 
 def bill(**over):
@@ -93,8 +94,8 @@ def test_ticket_notes_become_questions_for_the_pm():
     fields = {e.name: nf() for e in F.DELIVERY_TICKET.fields}
     fields.update(document_kind=v("delivery_ticket"), vendor_name=v("S"), ticket_number=v("1"),
                   delivery_date=v("2026-11-06"), ready_mix=None, notes_on_ticket=v("2 bent"),
-                  lines=[{"description": v("rail"), "item_code": nf(), "quantity_delivered": v("38"), "unit": nf(),
-                          "quantity_ordered": v("40"), "quantity_backordered": nf(), "condition_note": v("bent")}])
+                  lines=[{"description": "rail", "item_code": "", "quantity_delivered": "38", "unit": "",
+                          "quantity_ordered": "40", "quantity_backordered": "", "condition_note": "bent", "page": 1}])
     read = V.validate_reply(json.dumps({"type": "delivery_ticket", "fields": fields}))
     assert codes(read) == ["condition_note", "ticket_note"]
 

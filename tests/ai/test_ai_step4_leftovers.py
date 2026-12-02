@@ -55,8 +55,8 @@ def test_a_bill_masks_ssn_shaped_text_only(text, masked):
 
 
 def test_a_bill_lines_and_a_tickets_fields_are_masked_too():
-    line = {f.name: nf() for f in F.VENDOR_BILL.fields[-1].item_fields}
-    line["description"] = v("Labor for 123-45-6789")
+    line = {f.name: "" for f in F.VENDOR_BILL.fields[-1].item_fields}
+    line.update(description="Labor for 123-45-6789", page=1)     # a compact line (build prompt 7)
     bill = read(F.VENDOR_BILL, lines=[line])
     assert bill.fields["lines"][0]["description"].value == "Labor for ***-**-6789"
     ticket = read(F.DELIVERY_TICKET, notes_on_ticket=v("Driver 123-45-6789, EIN 12-3456789"))

@@ -37,10 +37,11 @@ class ProviderReply:
 
 class ReaderProvider(ABC):
     @abstractmethod
-    def read_document(self, schema, file_bytes, mime_type, type_hint):
-        """Send one document with the reply schema; return a ProviderReply. Raise ProviderError on failure."""
+    def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
+        """Send one document with the reply schema; return a ProviderReply. Raise ProviderError on failure.
+        `retry_note` is one fixed sentence from validator.RETRY_NOTES on the retry, else None."""
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages):
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
         """One part of a statement: the header when `pages` is None, else the lines on pages (first, last). Raise
         CutOffError when the reply hit the output limit, ProviderError on any other failure."""
         raise NotImplementedError
@@ -54,6 +55,7 @@ class FakeCall:
     mime_type: str
     type_hint: object
     pages: object = None       # a statement part's page range
+    retry_note: object = None  # the fixed sentence a retry adds
 
 
 class FakeProvider(ReaderProvider):
@@ -67,11 +69,11 @@ class FakeProvider(ReaderProvider):
         self._replies = list(replies)
         self.calls = []
 
-    def read_document(self, schema, file_bytes, mime_type, type_hint):
-        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, type_hint))
+    def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
+        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, type_hint, None, retry_note))
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages):
-        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, None, pages))
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
+        return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, None, pages, retry_note))
 
     def _next(self, call):
         self.calls.append(call)

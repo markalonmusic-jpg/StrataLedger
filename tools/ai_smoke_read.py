@@ -16,6 +16,12 @@ The owner runs it by hand with MADE-UP documents only:
   when --price-in and --price-out are given (cents per million tokens, from Google's current price page), the cost.
 * --categorize "RAW BANK DESCRIPTION" prints the cleaned merchant; with --test-data-only, a stored key and --model it
   also asks the model for its category (the name and the category list only; no web search). It never asks for a key.
+* --batch <folder> --out <folder> reads every .pdf, .png and .jpg in the folder, the type taken from the file name's
+  first word (bill, ticket, intake or w9, statement), and writes one result file per document and summary.csv. For
+  statements, --account-last4-map "card=9031,default=4417" gives the last 4 digits by a word in the file name. It
+  stops before the first file when no key is stored; it never asks for one.
+* --probe-schema sends, for --provider and --type, one tiny made-up text (no document) per candidate reply schema,
+  largest first, and prints "accepted" or the provider's refusal for each (schema_forms.py).
 * It refuses to send anything unless --test-data-only is given: a reminder that real company documents must not be
   used until the assistant is set up in the app with the data-sharing warning and a paid plan.
 
@@ -27,8 +33,12 @@ key taken out. Headers and the request are never printed. --show-schema prints t
 be sent for --type; it needs no file or key and sends nothing.
 """
 import argparse
+import contextlib
+import csv
 import getpass
+import io
 import json
+import re
 import sys
 import unicodedata
 import urllib.error
@@ -50,6 +60,7 @@ from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  
 from modules.ai.ports import Price, cost_millicents  # noqa: E402
 from modules.ai.provider import ProviderError  # noqa: E402
 from modules.ai.reader import read_document, summary_for  # noqa: E402
+from modules.ai.schema_forms import FORMS, FORM_TYPES, form_reply_schema  # noqa: E402
 from modules.ai.serialize import to_fields_json  # noqa: E402
 from modules.ai.statement import read_statement  # noqa: E402
 from modules.ai.statement_checks import money  # noqa: E402
@@ -82,6 +93,12 @@ def _arguments(argv):
     parser.add_argument("--price-in", type=int, help="cents per million input tokens")
     parser.add_argument("--price-out", type=int, help="cents per million output tokens")
     parser.add_argument("--date-order", choices=("MDY", "DMY"), default="MDY")
+    parser.add_argument("--batch", metavar="FOLDER", help="read every made-up document in a folder")
+    parser.add_argument("--out", metavar="FOLDER", help="where --batch writes its result files and summary.csv")
+    parser.add_argument("--account-last4-map", metavar="MAP",
+                        help='for --batch statements: "card=9031,default=4417" (a word in the file name = 4 digits)')
+    parser.add_argument("--probe-schema", action="store_true",
+                        help="send each candidate reply schema for --type with a tiny made-up text; no document")
     parser.add_argument("--categorize", metavar="DESCRIPTION",
                         help="print the cleaned merchant of one bank description; with a stored key, --model and "
                              "--test-data-only, also its category (no web search)")
@@ -192,15 +209,25 @@ def _worth_printing(detail, sentence):
                              or sentence in (https.TIMED_OUT, https.OFFLINE, https.NO_REPLY))
 
 
-def _statement(args, reader, data, mime_type):
-    """A statement takes several calls; each prints its tokens, so the cost of sending the whole file again shows."""
+SUMMARY_COLUMNS = ("file", "type", "outcome", "label", "attempts", "calls", "tokens in", "tokens out", "first reason")
+
+
+def _row(type_code, outcome, label="", attempts="", calls="", tokens=(0, 0), reason=""):
+    return {"type": type_code, "outcome": outcome, "label": label, "attempts": attempts, "calls": calls,
+            "tokens in": tokens[0], "tokens out": tokens[1], "first reason": reason}
+
+
+def _statement(args, reader, data, mime_type, last4=None):
+    """A statement takes several calls; each prints its tokens, so the cost of sending the whole file again shows.
+    Returns (exit code, summary row)."""
     used = []
 
     def after_call(tokens_in, tokens_out, outcome):
         used.append((tokens_in, tokens_out))
         print(f"Call {len(used)}: {outcome}. Tokens: {tokens_in} in, {tokens_out} out.")
     result = read_statement(reader, data, mime_type, today=date.today().isoformat(), date_order=args.date_order,
-                            account_last4=args.account_last4, after_call=after_call)
+                            account_last4=last4, after_call=after_call)
+    tokens = (sum(t[0] for t in used), sum(t[1] for t in used))
     if args.price_in is not None and args.price_out is not None:
         cost = sum(cost_millicents(Price(args.price_in, args.price_out), *tokens) for tokens in used)
         print(f"Estimated cost: {cost / 1000:.3f} cents.")
@@ -210,7 +237,7 @@ def _statement(args, reader, data, mime_type):
             print(f"HTTP status {result.status}.")
         if _worth_printing(result.detail, result.refusal):
             print(f"Detail: {result.detail}")
-        return 1
+        return 1, _row("bank_statement", "not read", calls=result.calls, tokens=tokens, reason=result.refusal)
     statement = result.statement
     for name, value in statement.header.items():
         print(f"{name}: {money(value.value) if isinstance(value.value, int) else value.value}")
@@ -219,6 +246,137 @@ def _statement(args, reader, data, mime_type):
         print(f"  - {reason.message}")
     for line in statement.lines[:5]:
         print(f"{line.date} {line.direction} {money(line.amount_cents)} {line.description}")
+    label = "All match" if not statement.reasons else f"{len(statement.reasons)} to check"
+    return 0, _row("bank_statement", "read", label, calls=result.calls, tokens=tokens,
+                   reason=statement.reasons[0].message if statement.reasons else "")
+
+
+def _document(args, reader, data, mime_type, type_hint):
+    """One bill, ticket or vendor form. Returns (exit code, summary row)."""
+    outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=type_hint,
+                            date_order=args.date_order)
+    tokens = (outcome.input_tokens, outcome.output_tokens)
+    print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")
+    if args.price_in is not None and args.price_out is not None:
+        cost = cost_millicents(Price(args.price_in, args.price_out), outcome.input_tokens, outcome.output_tokens)
+        print(f"Estimated cost: {cost / 1000:.3f} cents.")
+    if not outcome.ok:
+        failure = outcome.result
+        print(f"Not read ({failure.kind}): {failure.message}")
+        if failure.status is not None:
+            print(f"HTTP status {failure.status}.")
+            if failure.status == 400 and args.provider == "gemini":
+                print("Try --schema-style responseFormat, or check the model id with --list-models.")
+        if _worth_printing(failure.detail, failure.message):
+            print(f"Detail: {failure.detail}")
+        return 1, _row(type_hint or "", f"failed: {failure.kind}", attempts=outcome.attempts,
+                       calls=outcome.attempts, tokens=tokens, reason=failure.detail or failure.message)
+    read = outcome.result
+    summary = summary_for(read)
+    print(f"Type: {read.doc_type}. {summary.label}")
+    for reason in summary.reasons:
+        print(f"  - {reason}")
+    print(json.dumps(to_fields_json(read, include_tax_id=False, checks=summary.checks), indent=1))
+    return 0, _row(read.doc_type, "read", summary.label, outcome.attempts, outcome.attempts, tokens,
+                   summary.reasons[0] if summary.reasons else "")
+
+
+# --- Batch mode (build prompt 7, item 7) -----------------------------------------------------------------------------
+
+BATCH_TYPES = {"bill": "vendor_bill", "ticket": "delivery_ticket", "intake": "vendor_intake", "w9": "vendor_intake",
+               "statement": "bank_statement"}
+BATCH_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg")
+
+
+def _last4_map(text):
+    """{"card": "9031", "default": "4417"} from "card=9031,default=4417", or None when it is not that shape."""
+    found = {}
+    for part in (text or "").split(","):
+        word, _, digits = part.strip().partition("=")
+        if not re.fullmatch(r"[a-z0-9]+", word.strip().lower()) or not re.fullmatch(r"[0-9]{4}", digits.strip()):
+            return None
+        found[word.strip().lower()] = digits.strip()
+    return found
+
+
+def _batch_type(path):
+    return BATCH_TYPES.get(re.split(r"[_\-\s.]+", path.stem.lower())[0])
+
+
+def _last4_for(path, mapping):
+    words = set(re.split(r"[_\-\s.]+", path.stem.lower()))
+    named = [digits for word, digits in mapping.items() if word != "default" and word in words]
+    return named[0] if named else mapping.get("default")
+
+
+def _batch(args):
+    folder, out = Path(args.batch), Path(args.out) if args.out else None
+    if out is None or not folder.is_dir():
+        print("Give --batch an existing folder and --out a folder for the results. Nothing was sent.")
+        return 2
+    if not args.model:
+        print("Name --model. Nothing was sent.")
+        return 2
+    mapping = _last4_map(args.account_last4_map) if args.account_last4_map else {}
+    if mapping is None:
+        print('--account-last4-map is like "card=9031,default=4417". Nothing was sent.')
+        return 2
+    store = _store(args)
+    if not store.has_key():
+        print("No key is stored. Store one with --set-key first. Nothing was sent.")
+        return 2
+    files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in BATCH_SUFFIXES)
+    reader = _reader(args, store, args.model)
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for path in files:
+        type_code = _batch_type(path)
+        if type_code is None:
+            row = _row("", "skipped", reason="The file name does not start with bill, ticket, intake, w9 or statement.")
+        else:
+            row = _batch_one(args, reader, path, type_code, mapping, out)
+        row["file"] = path.name
+        rows.append(row)
+        print(f"{path.name}: {row['outcome']}. {row['label']}".rstrip(". ") + ".")
+    with open(out / "summary.csv", "w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SUMMARY_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"{len(rows)} files. Summary: {out / 'summary.csv'}")
+    return 0
+
+
+def _batch_one(args, reader, path, type_code, mapping, out):
+    data = path.read_bytes()
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        if len(data) > MAX_FILE_BYTES:
+            print("This file is over 25 MB. Nothing was sent.")
+            row = _row(type_code, "skipped", reason="The file is over 25 MB.")
+        elif type_code == "bank_statement":
+            mime_type = MIME_TYPES[path.suffix.lower()]
+            row = _statement(args, reader, data, mime_type, _last4_for(path, mapping))[1]
+        else:
+            row = _document(args, reader, data, MIME_TYPES[path.suffix.lower()], type_code)[1]
+    (out / f"{path.stem}.txt").write_text(buffer.getvalue(), encoding="utf-8")
+    return row
+
+
+# --- The schema probe (build prompt 7, item 6) -----------------------------------------------------------------------
+
+def _probe(args, store):
+    if args.type not in FORM_TYPES or not args.model:
+        print(f"Name --model and --type ({', '.join(FORM_TYPES)}). Nothing was sent.")
+        return 2
+    reader = _reader(args, store, args.model)
+    for form in FORMS:
+        print(f"Candidate {form}:")
+        try:
+            reader.probe_schema(form_reply_schema(args.type, form))
+        except ProviderError as error:
+            print(f"  refused: {error}" + (f" (HTTP status {error.status})" if error.status is not None else ""))
+        else:
+            print("  accepted")
     return 0
 
 
@@ -267,7 +425,11 @@ def main(argv=None):
     if last4 is not None and not (len(last4) == 4 and last4.isascii() and last4.isdigit()):
         print("--account-last4 is 4 digits. Nothing was sent.")
         return 2
+    if args.batch:
+        return _batch(args)
     store = _key_store(args)
+    if args.probe_schema:
+        return _probe(args, store)
     if args.list_models:
         try:
             for name in _reader(args, store, "listing").list_models():
@@ -293,30 +455,8 @@ def main(argv=None):
 
     reader = _reader(args, store, args.model)
     if args.type == "bank_statement":
-        return _statement(args, reader, data, mime_type)
-    outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=args.type,
-                            date_order=args.date_order)
-    print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")
-    if args.price_in is not None and args.price_out is not None:
-        cost = cost_millicents(Price(args.price_in, args.price_out), outcome.input_tokens, outcome.output_tokens)
-        print(f"Estimated cost: {cost / 1000:.3f} cents.")
-    if not outcome.ok:
-        failure = outcome.result
-        print(f"Not read ({failure.kind}): {failure.message}")
-        if failure.status is not None:
-            print(f"HTTP status {failure.status}.")
-            if failure.status == 400 and args.provider == "gemini":
-                print("Try --schema-style responseFormat, or check the model id with --list-models.")
-        if _worth_printing(failure.detail, failure.message):
-            print(f"Detail: {failure.detail}")
-        return 1
-    read = outcome.result
-    summary = summary_for(read)
-    print(f"Type: {read.doc_type}. {summary.label}")
-    for reason in summary.reasons:
-        print(f"  - {reason}")
-    print(json.dumps(to_fields_json(read, include_tax_id=False, checks=summary.checks), indent=1))
-    return 0
+        return _statement(args, reader, data, mime_type, last4)[0]
+    return _document(args, reader, data, mime_type, args.type)[0]
 
 
 if __name__ == "__main__":

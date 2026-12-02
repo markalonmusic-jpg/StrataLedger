@@ -88,6 +88,7 @@ class ReadFailure:
     detail: str = ""              # a field path and a fixed phrase, never reply content
     message: str = dc_field(default=COULD_NOT_READ)
     status: object = None         # the provider's HTTP status, for a provider failure that had one
+    retry_note: str = ""          # the fixed sentence the retry adds (RETRY_NOTES), "" when no retry
 
 
 @dataclass(frozen=True)
@@ -97,12 +98,37 @@ class _Options:
     page_count: object = None     # the file's page count, or None when it is not known
 
 
+# Why a reply was refused, and the one fixed sentence the retry adds for it (build prompt 7, item 4). Never model
+# text, never document text: the sentence is chosen by the reason code alone.
+TYPE_REASON, UNKNOWN_KEY, MISSING_KEY, REPEATED_KEY, NOT_JSON_REASON, TOO_LONG_REASON, SHAPE_REASON = (
+    "type", "unknown_key", "missing_key", "repeated_key", "not_json", "too_long", "shape")
+RETRY_NOTES = {
+    TYPE_REASON: "Your reply used a type that is not in the list.",
+    UNKNOWN_KEY: "Your reply had a key that is not in the field list.",
+    MISSING_KEY: "Your reply left out a key; every key in the schema must be present.",
+    REPEATED_KEY: "Your reply repeated a key.",
+    NOT_JSON_REASON: "Your reply was not one JSON object.",
+    TOO_LONG_REASON: "Your reply was too long.",
+    SHAPE_REASON: "Your reply had a value of the wrong kind for the schema.",
+}
+_REASONS = {"is not an allowed type": TYPE_REASON, "has a key that is not in the field list": UNKNOWN_KEY,
+            "has a key that is not in the value shape": UNKNOWN_KEY, "is missing a field": MISSING_KEY,
+            "is missing part of the value shape": MISSING_KEY, "repeats a key": REPEATED_KEY}
+
+
 class _Refused(Exception):
     """Internal: the reply does not match the schema. Carries a path and a fixed phrase only."""
 
     def __init__(self, path, what, kind=SCHEMA):
         super().__init__(f"{path}: {what}")
         self.kind = kind
+        self.reason = {NOT_JSON: NOT_JSON_REASON, TOO_LARGE: TOO_LONG_REASON}.get(kind) or \
+            _REASONS.get(what, SHAPE_REASON)
+
+    def failure(self, attempt):
+        retry = attempt == 1 and self.kind in RETRYABLE
+        return ReadFailure(self.kind, retry_allowed=retry, detail=str(self),
+                           retry_note=RETRY_NOTES[self.reason] if retry else "")
 
 
 # --- Entry point ---------------------------------------------------------------------------------------------
@@ -113,8 +139,7 @@ def validate_reply(raw, *, type_hint=None, attempt=1, date_order="MDY", today=No
     try:
         return _validate(raw, type_hint, _options(date_order, today, page_count))
     except _Refused as refusal:
-        return ReadFailure(refusal.kind, retry_allowed=attempt == 1 and refusal.kind in RETRYABLE,
-                           detail=str(refusal))
+        return refusal.failure(attempt)
     except Exception:  # noqa: BLE001  (the boundary: no reply can make the caller fail)
         return ReadFailure(INTERNAL, retry_allowed=False, detail="the reply could not be checked")
 
@@ -135,11 +160,12 @@ def _validate(raw, type_hint, opts):
     data = _load_reply(raw)
     _expect_keys(data, "reply", {"type", "fields"})
     doc_type = data["type"]
-    if not isinstance(doc_type, str) or doc_type not in allowed:
-        raise _Refused("reply.type", "is not an allowed type")
-    entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
     notes = []
-    values = _check_object(data["fields"], entries, "fields", opts, notes)
+    if not isinstance(doc_type, str) or doc_type not in allowed:
+        doc_type, values = _as_hinted_type(data["fields"], type_hint, opts, notes)
+    else:
+        entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
+        values = _check_object(data["fields"], entries, "fields", opts, notes)
     if doc_type == F.VENDOR_INTAKE.code:
         tin = values["tin"].value
         if tin is not None:                                                    # the mask follows tin_type
@@ -150,6 +176,17 @@ def _validate(raw, type_hint, opts):
     else:
         values = _ssn_masked(values)
     return CheckedRead(doc_type, values, tuple(notes))
+
+
+def _as_hinted_type(fields, type_hint, opts, notes):
+    """A type code outside the list is read as the hinted type when the fields check out against that type's field
+    set (build prompt 7, item 3); with no hint, or fields that do not fit, it is refused as before."""
+    if type_hint is None:
+        raise _Refused("reply.type", "is not an allowed type")
+    try:
+        return type_hint, _check_object(fields, F.DOCUMENT_TYPES[type_hint].fields, "fields", opts, notes)
+    except _Refused:
+        raise _Refused("reply.type", "is not an allowed type") from None
 
 
 # --- A tax ID outside the tin field (live W-9 re-run, 2026-12-01) ---------------------------------------------
@@ -254,8 +291,9 @@ def _check_object(obj, entries, path, opts, notes):
             if len(item) > entry.max_items:
                 item = item[:entry.max_items]
                 notes.append((sub, CUT))
-            out[entry.name] = [_check_object(row, entry.item_fields, f"{sub}[{i}]", opts, notes)
-                               for i, row in enumerate(item)]
+            check = _check_compact_row if entry.compact else \
+                (lambda row, e, path, o: _check_object(row, e.item_fields, path, o, notes))
+            out[entry.name] = [check(row, entry, f"{sub}[{i}]", opts) for i, row in enumerate(item)]
         elif isinstance(entry, F.GroupField):
             out[entry.name] = None if item is None else _check_object(item, entry.item_fields, sub, opts, notes)
         else:
@@ -276,8 +314,6 @@ def _check_value(obj, field, path, opts):
     alternatives = obj.get("alternatives", [])
     if not isinstance(found, bool):
         raise _Refused(f"{path}.found", "is not true or false")
-    if page is not None and (isinstance(page, bool) or not isinstance(page, int) or page < 1):
-        raise _Refused(f"{path}.page", "is not a page number")
     if printed is not None and not isinstance(printed, str):
         raise _Refused(f"{path}.as_printed", "is not text")
     if not isinstance(alternatives, list) or len(alternatives) > F.MAX_ALTERNATIVES or \
@@ -289,7 +325,7 @@ def _check_value(obj, field, path, opts):
         return CheckedValue(None, None, None, False)
 
     issues = []
-    page = _page_or_none(page, opts, issues)
+    page = page_of(page, opts, issues)
     printed = _clean_text(printed, F.AS_PRINTED_MAX, issues, field.multiline)
     if value is None:
         return CheckedValue(None, _printed_for(field, printed), page, True, (),
@@ -298,11 +334,43 @@ def _check_value(obj, field, path, opts):
     return CheckedValue(converted, _printed_for(field, printed), page, True, alts, tuple(dict.fromkeys(issues)))
 
 
-def _page_or_none(page, opts, issues):
-    """A found value's page. A one-page file makes it 1, whatever was said; on a longer file a page it does not have
-    becomes None with a mark, which checks.py reports once for the whole document, not on the field."""
+def _check_compact_row(row, entry, path, opts):
+    """One compact line (build prompt 7): every key present and no other, each value text ("" or null when not
+    printed). The row becomes the same CheckedValues as a per-value row (no printed text), so the checks and the
+    serializer are unchanged. The line's one page goes on each value found."""
+    _expect_keys(row, path, {f.name for f in entry.item_fields} | {F.LINE_PAGE})
+    page_issues = []
+    page = page_of(row[F.LINE_PAGE], opts, page_issues)
+    out = {}
+    for field in entry.item_fields:
+        value = row[field.name]
+        if value is None or value == "":
+            out[field.name] = CheckedValue(None, None, None, False)
+            continue
+        if not isinstance(value, str):
+            raise _Refused(f"{path}.{field.name}", "is not text")
+        issues = list(page_issues)
+        converted, _ = _convert(value, field, None, [], opts, issues)
+        out[field.name] = CheckedValue(converted, None, page, True, (), tuple(dict.fromkeys(issues)))
+    return out
+
+
+def page_of(page, opts, issues):
+    """A found value's page; a page value never refuses a read (build prompt 7, item 2). A one-page file makes it 1,
+    whatever was said. Otherwise missing or empty is no page; zero, text or any other non-number, or a page above the
+    file's count, is cleared with a mark that checks.py reports once for the whole document, not on the field."""
     if opts.page_count == 1:
         return 1
+    if page is None or page == "":
+        return None
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        issues.append(PAGE_RANGE)
+        return None
+    return _page_or_none(page, opts, issues)
+
+
+def _page_or_none(page, opts, issues):
+    """A whole-number page, or None and a mark when the file has no such page."""
     if page is not None and opts.page_count is not None and page > opts.page_count:
         issues.append(PAGE_RANGE)
         return None

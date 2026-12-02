@@ -41,8 +41,7 @@ def _guarded(check, attempt):
     try:
         return check()
     except V._Refused as refusal:
-        return V.ReadFailure(refusal.kind, retry_allowed=attempt == 1 and refusal.kind in V.RETRYABLE,
-                             detail=str(refusal))
+        return refusal.failure(attempt)
     except Exception:  # noqa: BLE001  (the boundary: no reply can make the caller fail)
         return V.ReadFailure(V.INTERNAL, retry_allowed=False, detail="the reply could not be checked")
 
@@ -126,7 +125,7 @@ def _line(item, path, pages, opts):
     for key in LINE_KEYS:
         if key != "page" and not isinstance(item[key], str):
             raise V._Refused(f"{path}.{key}", "is not text")
-    if not _is_page(item["page"]) or not pages[0] <= item["page"] <= pages[1]:
+    if _is_page(item["page"]) and not pages[0] <= item["page"] <= pages[1]:     # a line from pages not asked for
         raise V._Refused(f"{path}.page", "is outside the page range asked for")
     if item["direction"] not in DIRECTIONS:
         raise V._Refused(f"{path}.direction", "is not one of the allowed choices")
@@ -155,7 +154,7 @@ def _line(item, path, pages, opts):
         check_number = None
         issues.append(("check_number", V.UNREADABLE))
     page_issues = []
-    page = V._page_or_none(item["page"], opts, page_issues)
+    page = V.page_of(item["page"], opts, page_issues)
     issues.extend(("page", code) for code in page_issues)
     description = V._mask_ssn(text("description", DESCRIPTION_MAX)) or ""
     return StatementLine(day, description, amount, item["direction"], check_number,

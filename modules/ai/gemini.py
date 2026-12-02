@@ -38,7 +38,9 @@ from modules.ai.https import (BUSY, KEY_REFUSED, MAX_FILE_BYTES, NO_KEY, NO_REPL
                               REFUSED, TIMED_OUT, TIMEOUT_SECONDS, TOO_BIG, TOO_LONG, WRAPPER_KEY, count, https_transport,
                               load_json, model_id, require_file, require_https, safe_token, status_error, unwrap,
                               wrap)
-from modules.ai.instructions import LOOKUP_INSTRUCTIONS, READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text
+from modules.ai.instructions import (LOOKUP_INSTRUCTIONS, PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT,
+                                     READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text)
+from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -56,6 +58,12 @@ def _tokens(data):
     usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
     return (count(usage.get("promptTokenCount")),
             count(usage.get("candidatesTokenCount")) + count(usage.get("thoughtsTokenCount")))
+
+
+def _add_note(body, retry_note):
+    """The retry's one fixed sentence (validator.RETRY_NOTES) as a last text part of the user's turn."""
+    if retry_note:
+        body["contents"][0]["parts"].append({"text": retry_note})
 
 
 class GeminiReader(ReaderProvider):
@@ -93,11 +101,7 @@ class GeminiReader(ReaderProvider):
         file_bytes = require_file(file_bytes)
         parts = [] if text is None else [{"text": text}]
         parts.append({"inlineData": {"mimeType": mime_type, "data": base64.b64encode(file_bytes).decode("ascii")}})
-        wrapped = wrap(schema)
-        if self._schema_style == "responseJsonSchema":
-            config = {"responseMimeType": "application/json", "responseJsonSchema": wrapped}
-        else:
-            config = {"responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": wrapped}}}
+        config = self._schema_config(wrap(schema))
         config["maxOutputTokens"] = self._max_output_tokens
         if self._thinking_level is not None:
             config["thinkingConfig"] = {"thinkingLevel": self._thinking_level}
@@ -105,12 +109,23 @@ class GeminiReader(ReaderProvider):
                 "contents": [{"role": "user", "parts": parts}], "generationConfig": config, "store": False}
         return f"{self._base_url}/models/{self._model}:generateContent", body
 
-    def read_document(self, schema, file_bytes, mime_type, type_hint):
-        return self._send(*self.build_request(schema, file_bytes, mime_type, type_hint))
+    def _schema_config(self, schema):
+        if self._schema_style == "responseJsonSchema":
+            return {"responseMimeType": "application/json", "responseJsonSchema": schema}
+        return {"responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": schema}}}
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages):
-        return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)))
+    def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
+        """The schema sent is the form recorded as accepted for this type (schema_forms), else the contract's."""
+        form = accepted_form("gemini", type_hint)
+        url, body = self.build_request(form_reply_schema(type_hint, form) if form else schema, file_bytes, mime_type,
+                                       type_hint)
+        _add_note(body, retry_note)
+        return self._send(url, body, form)
 
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
+        url, body = self._request(schema, file_bytes, mime_type, statement_text(pages))
+        _add_note(body, retry_note)
+        return self._send(url, body)
     def build_lookup_request(self, name):
         """(url, body) for one merchant look-up (build prompt 6, B3): the fixed text, the category list as the reply's
         choices, and the cleaned name. No tools (no google_search), `store: false`."""
@@ -129,12 +144,26 @@ class GeminiReader(ReaderProvider):
         reply = self._send(*self.build_lookup_request(name))
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
 
-    def _send(self, url, body):
+    def probe_schema(self, schema):
+        """One tiny text-only call (no document) with `schema` as Gemini would be sent it: True when accepted, else
+        ProviderError with the status. For the smoke tool's --probe-schema only."""
+        config = self._schema_config(wrap(schema))
+        config["maxOutputTokens"] = PROBE_MAX_TOKENS
+        body = {"systemInstruction": {"parts": [{"text": PROBE_INSTRUCTIONS}]},
+                "contents": [{"role": "user", "parts": [{"text": PROBE_TEXT}]}], "generationConfig": config,
+                "store": False}
+        status, _ = self._transport("POST", f"{self._base_url}/models/{self._model}:generateContent", self._headers(),
+                                    json.dumps(body).encode("utf-8"), TIMEOUT_SECONDS)
+        if status != 200:
+            raise status_error(status)
+        return True
+
+    def _send(self, url, body, form=None):
         status, raw = self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"),
                                       TIMEOUT_SECONDS)
         if status != 200:
             raise status_error(status)
-        return self._parse_reply(raw)
+        return self._parse_reply(raw, form)
 
     def _headers(self):
         key = self._key_source()
@@ -143,7 +172,7 @@ class GeminiReader(ReaderProvider):
         return {"x-goog-api-key": key, "Content-Type": "application/json"}
 
     @staticmethod
-    def _parse_reply(raw):
+    def _parse_reply(raw, form=None):
         data = load_json(raw)
         if not isinstance(data, dict) or (data.get("promptFeedback") or {}).get("blockReason"):
             raise ProviderError(NO_REPLY)
@@ -159,7 +188,7 @@ class GeminiReader(ReaderProvider):
         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
         if not text:
             raise ProviderError(NO_REPLY)
-        return ProviderReply(unwrap(text), *_tokens(data))
+        return ProviderReply(contract_text(unwrap(text), form), *_tokens(data))
 
     # --- models and the key test ---------------------------------------------------------------------------------
 

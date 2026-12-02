@@ -95,6 +95,7 @@ class _Reading:
         self.known_pages = known_page_count(file_bytes, mime_type)
 
     def part(self, schema, pages, validate):
+        result = None
         for attempt in (1, 2):
             if self.calls >= MAX_CALLS:
                 raise _Stop(TOO_MANY_CALLS)
@@ -103,7 +104,9 @@ class _Reading:
                 raise _Stop(refusal)
             self.calls += 1
             try:
-                reply = self.provider.read_statement_part(schema, self.file_bytes, self.mime_type, pages)
+                note = result.retry_note if isinstance(result, V.ReadFailure) and result.retry_note else None
+                reply = self.provider.read_statement_part(schema, self.file_bytes, self.mime_type, pages,
+                                                          retry_note=note)
             except CutOffError as error:
                 self.after_call(error.input_tokens, error.output_tokens, CUT_OFF)
                 raise

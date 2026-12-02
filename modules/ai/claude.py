@@ -43,7 +43,8 @@ from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_S
                               WRONG_KIND, count, grammar_too_large, load_json, model_id, require_file, require_https,
                               safe_token, status_error, https_transport, wrap)
 from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
-                                     TYPE_HINT_TEXT, statement_text)
+                                     PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT, TYPE_HINT_TEXT, statement_text)
+from modules.ai.schema_forms import _once as _once_or_refuse, accepted_form, form_reply_schema, to_contract
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.statement_fields import DIRECTIONS, LINES_CODE, STATEMENT
 
@@ -85,11 +86,16 @@ def _small(schema):
     out = {k: _small(v) for k, v in schema.items() if k not in _DROPPED_KEYWORDS}
     if isinstance(schema.get("properties"), dict):
         props = {name: _small(part) for name, part in schema["properties"].items()}
-        if set(props) == _VALUE_KEYS:
-            del props["alternatives"]
+        if _is_value_shape(props):
+            props.pop("alternatives", None)
             props["value"] = {"type": "string"}
         out["properties"], out["required"] = props, list(props)
     return out
+
+
+def _is_value_shape(props):
+    """The per-value shape, or a smaller form of it (schema_forms: no page, no found)."""
+    return "value" in props and "as_printed" in props and set(props) <= _VALUE_KEYS
 
 
 def claude_reply_schema(schema):
@@ -101,7 +107,7 @@ def _rules(schema, name=""):
     """A line for each choice list and yes/no value in one document type's schema."""
     schema = _without_null(schema)
     props = schema.get("properties", {})
-    if set(props) == _VALUE_KEYS:
+    if _is_value_shape(props):
         return _rules(props["value"], name)
     if "enum" in schema:
         return [f"{name} is exactly one of: {', '.join(schema['enum'])}."]
@@ -153,7 +159,7 @@ def _map_object(obj, entries):
             continue
         item = out[entry.name]
         if isinstance(entry, ListField):
-            out[entry.name] = [_map_object(row, entry.item_fields) for row in item] if isinstance(item, list) else item
+            out[entry.name] = [_map_row(row, entry) for row in item] if isinstance(item, list) else item
         elif isinstance(entry, GroupField):
             group = _map_object(item, entry.item_fields)
             if isinstance(group, dict) and all(isinstance(v, dict) and v.get("found") is False
@@ -163,6 +169,15 @@ def _map_object(obj, entries):
         elif isinstance(entry, Field):
             out[entry.name] = _map_value(item, entry)
     return out
+
+
+def _map_row(row, entry):
+    """A compact line's page 0 means no page given (Claude's schema has no null); a per-value row maps as a value."""
+    if not entry.compact:
+        return _map_object(row, entry.item_fields)
+    if isinstance(row, dict) and row.get("page") == 0:
+        return dict(row, page=None)
+    return row
 
 
 def _nothing_found(item):
@@ -251,12 +266,31 @@ class ClaudeReader(ReaderProvider):
                 "output_config": {"format": {"type": "json_schema", "schema": claude_reply_schema(schema)}}}
         return f"{self._base_url}/messages", body
 
-    def read_document(self, schema, file_bytes, mime_type, type_hint):
-        return self._send(*self.build_request(schema, file_bytes, mime_type, type_hint), type_hint)
+    def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
+        """The schema sent is the form the owner's probe found Claude accepts for this type (schema_forms), and the
+        reply is mapped back to the contract shape; with none recorded, the contract schema itself."""
+        form = accepted_form("claude", type_hint)
+        url, body = self.build_request(form_reply_schema(type_hint, form) if form else schema, file_bytes, mime_type,
+                                       type_hint)
+        _add_note(body, retry_note)
+        return self._send(url, body, type_hint, form)
 
-    def read_statement_part(self, schema, file_bytes, mime_type, pages):
-        return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)),
-                          STATEMENT.code if pages is None else LINES_CODE)
+    def read_statement_part(self, schema, file_bytes, mime_type, pages, retry_note=None):
+        url, body = self._request(schema, file_bytes, mime_type, statement_text(pages))
+        _add_note(body, retry_note)
+        return self._send(url, body, STATEMENT.code if pages is None else LINES_CODE)
+
+    def probe_schema(self, schema):
+        """One tiny text-only call (no document) with `schema` as Claude would be sent it: True when accepted, else
+        ProviderError with the status. For the smoke tool's --probe-schema only."""
+        body = {"model": self._model, "max_tokens": PROBE_MAX_TOKENS,
+                "system": [{"type": "text", "text": PROBE_INSTRUCTIONS}],
+                "messages": [{"role": "user", "content": [{"type": "text", "text": PROBE_TEXT}]}],
+                "output_config": {"format": {"type": "json_schema", "schema": claude_reply_schema(schema)}}}
+        status, _ = self._post(f"{self._base_url}/messages", body)
+        if status != 200:
+            raise status_error(status)
+        return True
 
     def build_lookup_request(self, name):
         """(url, body) for one merchant look-up (build prompt 6, B3): the fixed text, the category list as the reply's
@@ -275,7 +309,7 @@ class ClaudeReader(ReaderProvider):
         reply = self._parse_reply(raw)
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
 
-    def _send(self, url, body, doc_type):
+    def _send(self, url, body, doc_type, form=None):
         key = ("claude", self._model, doc_type)        # doc_type is None for a read with no hint
         schema = json.dumps(body["output_config"]["format"]["schema"], separators=(",", ":"))
         as_text = dict(body, system=body["system"] + [{"type": "text", "text": CLAUDE_SCHEMA_TEXT + schema}])
@@ -287,7 +321,7 @@ class ClaudeReader(ReaderProvider):
             status, raw = self._post(url, as_text)     # the only retry of this kind
         if status != 200:
             raise status_error(status)
-        return self._parse_reply(raw)
+        return self._parse_reply(raw, form)
 
     def _post(self, url, body):
         return self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"), TIMEOUT_SECONDS)
@@ -300,7 +334,7 @@ class ClaudeReader(ReaderProvider):
                 "content-type": "application/json"}
 
     @staticmethod
-    def _parse_reply(raw):
+    def _parse_reply(raw, form=None):
         data = load_json(raw)
         if not isinstance(data, dict):
             raise ProviderError(NO_REPLY)
@@ -316,7 +350,7 @@ class ClaudeReader(ReaderProvider):
                        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
         if not text:
             raise ProviderError(NO_REPLY)
-        return ProviderReply(map_reply(text), *_tokens(data))
+        return ProviderReply(map_reply(_in_contract_form(text, form)), *_tokens(data))
 
     # --- models and the key test ---------------------------------------------------------------------------------
 
@@ -347,6 +381,25 @@ class ClaudeReader(ReaderProvider):
         except ProviderError as error:
             return ("Invalid key" if str(error) in (KEY_REFUSED, NO_KEY) else "Offline"), False
         return "Connected", self._model in models
+
+
+def _add_note(body, retry_note):
+    """The retry's one fixed sentence (validator.RETRY_NOTES) as a last text block of the user's turn."""
+    if retry_note:
+        body["messages"][0]["content"].append({"type": "text", "text": retry_note})
+
+
+def _in_contract_form(text, form):
+    """A reply sent in a smaller form, as the contract shape (still wrapped); anything else unchanged."""
+    if not form:
+        return text
+    try:
+        data = json.loads(text, object_pairs_hook=_once_or_refuse)
+    except (ValueError, TypeError, RecursionError):
+        return text
+    if isinstance(data, dict) and set(data) == {WRAPPER_KEY}:
+        return json.dumps({WRAPPER_KEY: to_contract(data[WRAPPER_KEY], form)})
+    return text
 
 
 def _tokens(data):

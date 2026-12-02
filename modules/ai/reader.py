@@ -39,8 +39,9 @@ def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, dat
     tokens_in = tokens_out = 0
     result = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        note = result.retry_note if isinstance(result, V.ReadFailure) and result.retry_note else None
         try:
-            reply = provider.read_document(schema, file_bytes, mime_type, type_hint)
+            reply = provider.read_document(schema, file_bytes, mime_type, type_hint, retry_note=note)
         except ProviderError as error:            # the provider's own fixed sentence and status (prompt 3, item 5)
             failure = V.ReadFailure(V.PROVIDER, retry_allowed=False, detail="the provider did not answer",
                                     message=str(error), status=error.status)

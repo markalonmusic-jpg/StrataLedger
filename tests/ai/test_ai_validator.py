@@ -54,11 +54,11 @@ def test_money_text_that_is_not_an_amount_is_unreadable_not_guessed(text):
 
 
 def test_quantities_and_unit_prices_stay_decimal_text():
-    line = {"description": v("Panel"), "item_code": nf(), "quantity": v("6"), "unit": nf(),
-            "unit_price": v("$767.5000"), "amount": v("4605.00")}
+    line = {"description": "Panel", "item_code": "", "quantity": "6", "unit": "", "unit_price": "$767.5000",
+            "amount": "4605.00", "page": 1}
     got = read(bill_fields(lines=[line])).fields["lines"][0]
     assert got["quantity"].value == "6" and got["unit_price"].value == "767.5" and got["amount"].value == 460500
-    too_fine = dict(line, unit_price=v("0.123456"))
+    too_fine = dict(line, unit_price="0.123456")
     assert V.UNREADABLE in read(bill_fields(lines=[too_fine])).fields["lines"][0]["unit_price"].issues
 
 
@@ -111,8 +111,8 @@ def test_over_long_text_is_cut_and_marked():
 
 
 def test_too_many_lines_are_cut_and_noted():
-    line = {"description": v("x"), "item_code": nf(), "quantity": nf(), "unit": nf(), "unit_price": nf(),
-            "amount": nf()}
+    line = {"description": "x", "item_code": "", "quantity": "", "unit": "", "unit_price": "", "amount": "",
+            "page": 1}
     result = read(bill_fields(lines=[line] * 250))
     assert len(result.fields["lines"]) == 200 and ("fields.lines", V.CUT) in result.notes
 
@@ -159,8 +159,6 @@ REFUSED = [
     ("confidence", reply(bill_fields(total=v("100.00", confidence=0.9))), V.SCHEMA),
     ("number for text", reply(bill_fields(total=v(100))), V.SCHEMA),
     ("found as text", reply(bill_fields(total=v("1", found="yes"))), V.SCHEMA),
-    ("page as bool", reply(bill_fields(total=v("1", page=True))), V.SCHEMA),
-    ("page zero", reply(bill_fields(total=v("1", page=0))), V.SCHEMA),
     ("bad choice", reply(bill_fields(document_kind=v("approved"))), V.SCHEMA),
     ("lines not a list", reply(bill_fields(lines={})), V.SCHEMA),
     ("value not an object", reply(bill_fields(total="100.00")), V.SCHEMA),

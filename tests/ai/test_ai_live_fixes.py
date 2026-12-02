@@ -229,8 +229,8 @@ def test_on_a_longer_file_out_of_range_pages_are_one_reason_with_the_count():
 def test_the_page_is_cleared_on_a_value_that_could_not_be_read_and_on_a_line():
     bad = read(page_count=3, city=v(None, "smudge", page=5)).fields["city"]
     assert bad.page is None and set(bad.issues) == {V.PAGE_RANGE, V.UNREADABLE}
-    line = {f.name: nf() for f in F.VENDOR_BILL.fields[-1].item_fields}
-    line["item_code"] = v("A-1", page=5)
+    line = {f.name: "" for f in F.VENDOR_BILL.fields[-1].item_fields}
+    line.update(item_code="A-1", page=5)                  # a compact line (build prompt 7)
     result = read(F.VENDOR_BILL, page_count=3, lines=[line], vendor_name=v("Made-Up Supply", page=4))
     assert result.fields["lines"][0]["item_code"].page is None
     checks = {(c.code, c.field) for c in summary_for(result).checks}

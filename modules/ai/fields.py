@@ -3,8 +3,9 @@
 One definition per document type serves two purposes: `reply_schema` builds the JSON schema sent with the model
 call, and the validator checks the reply against the same definitions, so the two can never drift apart.
 
-Every value comes back in one shape (contract section 1 item 4):
+Every header value comes back in one shape (contract section 1 item 4):
     {"value": ..., "as_printed": "...", "page": 1, "found": true, "alternatives": [...]}
+Bill and ticket lines are compact (build prompt 7): {"description": "...", ..., "amount": "4605.00", "page": 1}.
 `alternatives` is optional. Every field key must be present in a reply (with found false when the page does not
 show it), and unknown keys are refused.
 
@@ -40,9 +41,15 @@ class Field:
 
 @dataclass(frozen=True)
 class ListField:
+    """A list of rows. A compact list (bill and ticket lines, build prompt 7) has one object per printed line with
+    plain text values ("" when not printed) and one `page` for the line, like a statement line; no per-value wrapper."""
     name: str
     item_fields: tuple
     max_items: int = 200
+    compact: bool = False
+
+
+LINE_PAGE = "page"                 # the one page key of a compact row
 
 
 @dataclass(frozen=True)
@@ -86,7 +93,7 @@ VENDOR_BILL = DocumentType("vendor_bill", "Vendor bill", (
         Field("unit", TEXT, max_length=20),
         Field("unit_price", RATE),
         Field("amount", MONEY),
-    )),
+    ), compact=True),
 ))
 
 # --- Delivery ticket (contract 3.1) --------------------------------------------------------------------------
@@ -111,7 +118,7 @@ DELIVERY_TICKET = DocumentType("delivery_ticket", "Delivery ticket", (
         Field("quantity_ordered", NUMBER),
         Field("quantity_backordered", NUMBER),
         Field("condition_note", TEXT, max_length=500, multiline=True),
-    )),
+    ), compact=True),
     GroupField("ready_mix", (
         Field("mix", TEXT, max_length=100),
         Field("yards", NUMBER),
@@ -228,9 +235,17 @@ def _object_schema(fields):
     }
 
 
+def compact_row_schema(entry):
+    """One compact row: every field plain text ("" when not printed) and the line's page."""
+    properties = {f.name: {"type": "string"} for f in entry.item_fields}
+    properties[LINE_PAGE] = {"type": "integer", "minimum": 1}
+    return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
 def _entry_schema(entry):
     if isinstance(entry, ListField):
-        return {"type": "array", "items": _object_schema(entry.item_fields), "maxItems": entry.max_items}
+        items = compact_row_schema(entry) if entry.compact else _object_schema(entry.item_fields)
+        return {"type": "array", "items": items, "maxItems": entry.max_items}
     if isinstance(entry, GroupField):
         return _nullable(_object_schema(entry.item_fields))
     return value_schema(entry)

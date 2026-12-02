@@ -151,10 +151,16 @@ def test_a_line_outside_the_page_range_refuses_the_part_then_the_one_retry():
     assert codes(result) == [] and result.calls == 3
 
 
-@pytest.mark.parametrize("page", [0, True, "1", 4, None])
-def test_the_page_of_a_line_is_a_whole_number_in_the_range(page):
-    failure = SV.validate_lines(lines(line("1.00", page=page)), (1, 3), today=TODAY)
-    assert isinstance(failure, V.ReadFailure) and "page" in failure.detail
+def test_a_line_from_a_page_not_asked_for_is_refused():
+    failure = SV.validate_lines(lines(line("1.00", page=4)), (1, 3), today=TODAY)
+    assert isinstance(failure, V.ReadFailure) and failure.detail == "lines[0].page: is outside the page range asked for"
+
+
+@pytest.mark.parametrize("page, cleared", [(0, True), (True, True), ("1", True), (None, False), ("", False)])
+def test_a_line_page_that_is_not_a_page_number_is_cleared_not_refused(page, cleared):
+    """Build prompt 7, item 2: a page value never refuses a read; only a page outside the range asked for does."""
+    [only] = SV.validate_lines(lines(line("1.00", page=page)), (1, 3), today=TODAY)
+    assert only.page is None and (("page", V.PAGE_RANGE) in only.issues) is cleared
 
 
 def test_a_cut_off_reply_is_retried_on_a_smaller_range_that_is_kept():

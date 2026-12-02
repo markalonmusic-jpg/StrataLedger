@@ -1,149 +1,120 @@
 {
- "note": "",
- "type_hint": "vendor_bill",
- "possible_duplicate": false,
- "replies": [
-  {
-   "type": "vendor_bill",
-   "fields": {
-    "document_kind": {
-     "value": "invoice",
-     "as_printed": "invoice",
-     "page": 1,
-     "found": true
-    },
-    "vendor_name": {
-     "value": "Sunbelt Panel Supply",
-     "as_printed": "Sunbelt Panel Supply",
-     "page": 1,
-     "found": true
-    },
-    "vendor_address": {
-     "value": "1200 Industrial Way, Phoenix, AZ 85043",
-     "as_printed": "1200 Industrial Way, Phoenix, AZ 85043",
-     "page": 1,
-     "found": true
-    },
-    "bill_number": {
-     "value": "SPS-88231",
-     "as_printed": "SPS-88231",
-     "page": 1,
-     "found": true
-    },
-    "bill_date": {
-     "value": "2026-11-12",
-     "as_printed": "Nov 12, 2026",
-     "page": 1,
-     "found": true
-    },
-    "due_date": {
-     "value": "2026-12-12",
-     "as_printed": "12/12/2026",
-     "page": 1,
-     "found": true
-    },
-    "terms_text": {
-     "value": "Net 30",
-     "as_printed": "Net 30",
-     "page": 1,
-     "found": true
-    },
-    "po_number": {
-     "value": "1042",
-     "as_printed": "1042",
-     "page": 1,
-     "found": true
-    },
-    "job_reference": {
-     "value": "RI0001-002",
-     "as_printed": "RI0001-002",
-     "page": 1,
-     "found": true
-    },
-    "currency": {
-     "value": null,
-     "as_printed": null,
-     "page": null,
-     "found": false
-    },
-    "subtotal": {
-     "value": "4605.00",
-     "as_printed": "$4,605.00",
-     "page": 1,
-     "found": true
-    },
-    "tax_amount": {
-     "value": null,
-     "as_printed": null,
-     "page": null,
-     "found": false
-    },
-    "freight_amount": {
-     "value": null,
-     "as_printed": null,
-     "page": null,
-     "found": false
-    },
-    "total": {
-     "value": "4605.00",
-     "as_printed": "$4,605.00",
-     "page": 1,
-     "found": true
-    },
-    "lines": [
-     {
-      "description": {
-       "value": "Solar module 400 W",
-       "as_printed": "Solar module 400 W",
-       "page": 1,
-       "found": true
-      },
-      "item_code": {
-       "value": "SP-400",
-       "as_printed": "SP-400",
-       "page": 1,
-       "found": true
-      },
-      "quantity": {
-       "value": "6",
-       "as_printed": "6",
-       "page": 1,
-       "found": true
-      },
-      "unit": {
-       "value": "ea",
-       "as_printed": "ea",
-       "page": 1,
-       "found": true
-      },
-      "unit_price": {
-       "value": "767.50",
-       "as_printed": "767.50",
-       "page": 1,
-       "found": true
-      },
-      "amount": {
-       "value": "4605.00",
-       "as_printed": "4605.00",
-       "page": 1,
-       "found": true
+  "note": "",
+  "type_hint": "vendor_bill",
+  "possible_duplicate": false,
+  "replies": [
+    {
+      "type": "vendor_bill",
+      "fields": {
+        "document_kind": {
+          "value": "invoice",
+          "as_printed": "invoice",
+          "page": 1,
+          "found": true
+        },
+        "vendor_name": {
+          "value": "Sunbelt Panel Supply",
+          "as_printed": "Sunbelt Panel Supply",
+          "page": 1,
+          "found": true
+        },
+        "vendor_address": {
+          "value": "1200 Industrial Way, Phoenix, AZ 85043",
+          "as_printed": "1200 Industrial Way, Phoenix, AZ 85043",
+          "page": 1,
+          "found": true
+        },
+        "bill_number": {
+          "value": "SPS-88231",
+          "as_printed": "SPS-88231",
+          "page": 1,
+          "found": true
+        },
+        "bill_date": {
+          "value": "2026-11-12",
+          "as_printed": "Nov 12, 2026",
+          "page": 1,
+          "found": true
+        },
+        "due_date": {
+          "value": "2026-12-12",
+          "as_printed": "12/12/2026",
+          "page": 1,
+          "found": true
+        },
+        "terms_text": {
+          "value": "Net 30",
+          "as_printed": "Net 30",
+          "page": 1,
+          "found": true
+        },
+        "po_number": {
+          "value": "1042",
+          "as_printed": "1042",
+          "page": 1,
+          "found": true
+        },
+        "job_reference": {
+          "value": "RI0001-002",
+          "as_printed": "RI0001-002",
+          "page": 1,
+          "found": true
+        },
+        "currency": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "subtotal": {
+          "value": "4605.00",
+          "as_printed": "$4,605.00",
+          "page": 1,
+          "found": true
+        },
+        "tax_amount": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "freight_amount": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "total": {
+          "value": "4605.00",
+          "as_printed": "$4,605.00",
+          "page": 1,
+          "found": true
+        },
+        "lines": [
+          {
+            "description": "Solar module 400 W",
+            "item_code": "SP-400",
+            "quantity": "6",
+            "unit": "ea",
+            "unit_price": "767.50",
+            "amount": "4605.00",
+            "page": 1
+          }
+        ]
       }
-     }
-    ]
-   }
+    }
+  ],
+  "expect": {
+    "outcome": "read",
+    "type": "vendor_bill",
+    "attempts": 1,
+    "label": "All match",
+    "check_codes": [],
+    "values": {
+      "total": 460500,
+      "lines[0].amount": 460500,
+      "bill_date": "2026-11-12",
+      "lines[0].unit_price": "767.5"
+    }
   }
- ],
- "expect": {
-  "outcome": "read",
-  "type": "vendor_bill",
-  "attempts": 1,
-  "label": "All match",
-  "check_codes": [],
-  "values": {
-   "total": 460500,
-   "lines[0].amount": 460500,
-   "bill_date": "2026-11-12",
-   "lines[0].unit_price": "767.5"
-  }
- }
 }

@@ -64,6 +64,14 @@ LOOKUP_INSTRUCTIONS = (
 )
 
 
+# The schema probe (build prompt 7, item 6): a tiny made-up text, no document, to see whether a provider accepts a
+# candidate reply schema. Nothing from a company is ever in it.
+PROBE_INSTRUCTIONS = ("This is a test of the reply schema only. Fill the schema from the user's made-up text and leave "
+                      "anything it does not show empty.")
+PROBE_TEXT = "Made-up test text, not a document: Invoice 1001 from Example Supply, dated 2026-11-12, total 12.50."
+PROBE_MAX_TOKENS = 1024
+
+
 def statement_text(pages):
     """The user-turn text for one statement call; `pages` is None for the header, else (first, last)."""
     if pages is None:

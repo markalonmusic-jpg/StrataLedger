@@ -42,9 +42,10 @@ def intake(**over):
 
 
 def line(**over):
-    base = {"description": v("x"), "item_code": nf(), "quantity": v("2"), "unit": nf(), "unit_price": v("50"),
-            "amount": v("100.00")}
-    base.update(over)
+    """A compact line (build prompt 7); a per-value override gives its value only, as a line has no printed text."""
+    base = {"description": "x", "item_code": "", "quantity": "2", "unit": "", "unit_price": "50", "amount": "100.00",
+            "page": 1}
+    base.update({k: (x["value"] if isinstance(x, dict) else x) for k, x in over.items()})
     return base
 
 
@@ -100,9 +101,18 @@ def test_matching_or_unparsable_printed_text_adds_nothing(printed):
     assert V.PRINTED_MISMATCH not in bill(total=v("4605.00", printed)).fields["total"].issues
 
 
-def test_quantity_and_unit_price_must_agree_with_their_printed_text():
-    got = bill(lines=[line(quantity=v("2", "20"), unit_price=v("50", "$50.00"))]).fields["lines"][0]
-    assert V.PRINTED_MISMATCH in got["quantity"].issues and V.PRINTED_MISMATCH not in got["unit_price"].issues
+def test_a_number_must_agree_with_its_printed_text_and_a_line_has_none():
+    """Build prompt 7: a compact line has no printed text, so a header number (ready-mix yards) is what is compared."""
+    fields = {e.name: nf() for e in F.DELIVERY_TICKET.fields}
+    fields.update(lines=[], ready_mix={"mix": nf(), "yards": v("9.5", "95"), "batch_time": nf(),
+                                       "truck_number": nf()})
+    got = V.validate_reply(json.dumps({"type": "delivery_ticket", "fields": fields}), today=TODAY).fields
+    assert V.PRINTED_MISMATCH in got["ready_mix"]["yards"].issues
+    fields["ready_mix"]["yards"] = v("9.5", "9.50 yd")
+    got = V.validate_reply(json.dumps({"type": "delivery_ticket", "fields": fields}), today=TODAY).fields
+    assert V.PRINTED_MISMATCH not in got["ready_mix"]["yards"].issues
+    quantity = bill(lines=[line(quantity="2", unit_price="50")]).fields["lines"][0]["quantity"]
+    assert quantity.as_printed is None and quantity.issues == ()
 
 
 def test_a_tax_id_whose_printed_layout_has_another_number_of_digits_is_checked():
