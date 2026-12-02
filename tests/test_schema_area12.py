@@ -10,7 +10,7 @@ import sqlite3
 import pytest
 
 import modules.database as database
-from tests.ledger_helpers import ensure_period, make_account, post, rejects
+from tests.ledger_helpers import atomic, ensure_period, make_account, post, rejects, seal_columns
 from tests.test_schema_replan import ALL, columns, insert, insert_sql, missing_audit, table_sql
 
 AT = "2026-04-01T09:00:00+00:00"
@@ -679,6 +679,62 @@ def test_the_rule_guards_leave_other_origins_alone(conn):
     for origin in ("Human", "System", "Import"):
         entry = rule_entry(conn, account, amount=99999999, origin=origin)
         assert post_error(conn, entry) is None, origin
+
+
+def post_as(conn, entry, origin):
+    """Post `entry` as ledger_helpers.post does, setting its origin in the same update; the refusal, or None."""
+    try:
+        with atomic(conn, "post_as"):
+            conn.execute("UPDATE entry_number_sequence SET last_number = last_number + 1 WHERE id = 1")
+            number = conn.execute("SELECT last_number FROM entry_number_sequence WHERE id = 1").fetchone()[0]
+            seal = seal_columns(conn, entry, number, 1, AT)
+            conn.execute("UPDATE journal_entry SET is_posted = 1, origin = ?, entry_number = ?, posted_by = 1, "
+                         "posted_at = ?, chain_version = ?, chain_key_id = ?, chain_prev_hash = ?, chain_hash = ? "
+                         "WHERE entry_id = ?", (origin, number, AT, seal["chain_version"], seal["chain_key_id"],
+                                                seal["chain_prev_hash"], seal["chain_hash"], entry))
+    except sqlite3.IntegrityError as error:
+        return str(error)
+    return None
+
+
+def entry_state(conn, entry):
+    return conn.execute("SELECT is_posted, origin FROM journal_entry WHERE entry_id = ?", (entry,)).fetchone()[:]
+
+
+@pytest.mark.parametrize("origin", ["Human", "System", "Import", "Agent"])
+@pytest.mark.parametrize("amount", [4218, 90000])  # inside the limit, and the $900.00 line that needs a person
+def test_posting_a_rule_entry_under_another_origin_is_refused(conn, origin, amount):
+    _, account = bank(conn, rules_posting_enabled=1)
+    settings(conn, 1)
+    entry = rule_entry(conn, account, amount=amount)
+    assert post_as(conn, entry, origin) == "Cannot post: an entry made by a rule keeps its origin"
+    assert entry_state(conn, entry) == (0, "Rule")
+
+
+def test_a_valid_rule_post_that_keeps_its_origin_is_accepted(conn):
+    _, account = bank(conn, rules_posting_enabled=1)
+    settings(conn, 1)
+    entry = rule_entry(conn, account, amount=4218)
+    assert post_as(conn, entry, "Rule") is None
+    assert entry_state(conn, entry) == (1, "Rule")
+    over = rule_entry(conn, account, amount=90000)
+    assert "over this account's limit" in post_as(conn, over, "Rule")  # naming Rule again skips no guard
+
+
+@pytest.mark.parametrize("origin", ["Human", "System", "Import"])
+def test_a_draft_not_made_by_a_rule_still_posts(conn, origin):
+    _, account = bank(conn)  # switch and control off
+    settings(conn, 0)
+    entry = rule_entry(conn, account, amount=90000, origin=origin)
+    assert post_as(conn, entry, origin) is None
+    assert entry_state(conn, entry) == (1, origin)
+
+
+def test_the_rule_guards_run_on_a_draft_relabelled_rule_as_it_posts(conn):
+    _, account = bank(conn, rules_posting_enabled=1)
+    settings(conn, 0)
+    entry = rule_entry(conn, account, origin="Human")
+    assert "turned off for the company" in post_as(conn, entry, "Rule")
 
 
 def test_every_area12_table_is_audited(conn):

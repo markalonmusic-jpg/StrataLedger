@@ -2011,6 +2011,15 @@ END;
 -- (owner 2026-12-01 13:50), and an amount within each account's limit.
 -- Guards only. The open-period condition is Area 13's triggers; "never when the approval matrix would require
 -- approval" stays in the service, which does not offer a post that needs one.
+-- The update that posts an entry cannot relabel it away from 'Rule' (owner 2026-12-01 15:10), so the guards below,
+-- which read the new origin, run on it. An earlier update of the draft's origin is not covered.
+CREATE TRIGGER journal_entry_post_rule_keeps_origin
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND OLD.origin = 'Rule' AND NEW.origin IS NOT 'Rule'
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post: an entry made by a rule keeps its origin');
+END;
+
 CREATE TRIGGER journal_entry_post_rule_control_off
 BEFORE UPDATE OF is_posted ON journal_entry
 WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND NEW.origin = 'Rule'

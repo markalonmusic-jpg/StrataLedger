@@ -807,3 +807,6 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
     (`journal_entry_post_rule_account_inactive`).
   - **Event reasons:** a Changed, Reopened or Undone event needs a non-blank reason; a history link does not replace it.
   - **Audit:** `import_batch` has audit triggers, so setting Voided is logged.
+- **Amended 2026-12-01 (owner 15:10):** the update that posts an entry cannot change its origin away from 'Rule'
+  (`journal_entry_post_rule_keeps_origin`), so the rule guards run on that update. Example: a script posting a $900.00 card line
+  by rule and relabelling it Human in the same step is refused.
