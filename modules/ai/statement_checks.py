@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from modules.ai import validator as V
 from modules.ai.checks import pages_cleared_reason
+from modules.ai.statement_validator import OUTSIDE_EITHER_WAY
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,8 @@ def _marks(header, lines):
 def _line_reason(i, key, code):
     if key == "date" and code == V.AMBIGUOUS_DATE:
         return f"The date of line {i} can be read two ways, and the statement period does not settle which."
+    if key == "date" and code == OUTSIDE_EITHER_WAY:
+        return f"The date of line {i} is outside the statement period, read either way."
     return f"The {_LINE_LABELS[key]} of line {i} {_ISSUES[code]}."
 
 
@@ -90,7 +93,8 @@ def _period(header, lines):
         return [StatementReason("period_unknown",
                                 "The statement period was not read, so the line dates are not checked.")]
     return [StatementReason("date_outside_period", f"The line of {line.date} for {money(line.amount_cents)} is outside "
-                            "the statement period.") for line in lines if not start <= line.date <= end]
+                            "the statement period.") for line in lines
+            if not start <= line.date <= end and ("date", OUTSIDE_EITHER_WAY) not in line.issues]
 
 
 def _account(header, account_last4):

@@ -18,7 +18,7 @@ from modules.ai.pages import known_page_count, visible_page_count
 from modules.ai.provider import CutOffError, ProviderError
 from modules.ai.statement_checks import statement_reasons, ties_out
 from modules.ai.statement_fields import STATEMENT_KINDS, header_schema, lines_schema
-from modules.ai.statement_validator import validate_header, validate_lines
+from modules.ai.statement_validator import settle_line_dates, validate_header, validate_lines
 
 # Planning figures (build prompt 5).
 MAX_PAGES = 40
@@ -137,22 +137,21 @@ def _read(reading, today, date_order, account_last4):
     if page_count > MAX_PAGES:
         raise _Stop(TOO_MANY_PAGES)
     reading.pages = page_count
-    lines = _all_lines(reading, page_count, today, (header.fields["period_start"].value,
-                                                    header.fields["period_end"].value))
+    lines = settle_line_dates(_all_lines(reading, page_count, today),
+                              (header.fields["period_start"].value, header.fields["period_end"].value))
     if not ties_out(header, lines):
         raise _Stop(NO_TIE_OUT)
     return Statement(header.fields, page_count, tuple(lines), statement_reasons(header, lines, account_last4))
 
 
-def _all_lines(reading, page_count, today, period):
+def _all_lines(reading, page_count, today):
     lines, first, size = [], 1, PAGES_PER_CALL
     while first <= page_count:
         pages = (first, min(first + size - 1, page_count))
         try:
             lines += reading.part(lines_schema(), pages,
                                   lambda raw, n, asked=pages: validate_lines(raw, asked, today=today, attempt=n,
-                                                                      page_count=reading.known_pages,
-                                                                      period=period))
+                                                                      page_count=reading.known_pages))
         except CutOffError:
             if pages[0] == pages[1]:
                 raise _Stop(PAGE_TOO_LONG) from None

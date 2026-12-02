@@ -281,19 +281,27 @@ STATEMENT_LINE = dict(description="x", amount="1.00", direction="in", check_numb
 NOV = ("2026-11-01", "2026-11-30")
 
 
-@pytest.mark.parametrize("day, period, kept, marked", [
-    ("2026-11-03", NOV, "2026-11-03", False),          # 2026-03-11 is outside: the value stands
-    ("2026-03-11", NOV, "2026-11-03", False),          # the other reading is the one inside
-    ("2026-03-04", ("2026-03-01", "2026-04-30"), "2026-03-04", True),   # both inside
-    ("2026-03-04", NOV, "2026-03-04", True),           # neither inside
-    ("2026-03-04", None, "2026-03-04", True), ("2026-03-04", (None, "2026-11-30"), "2026-03-04", True),
-    ("2026-11-13", NOV, "2026-11-13", False), ("2026-11-11", NOV, "2026-11-11", False),
-    ("2026-12-01", ("2026-11-15", "2026-12-14"), "2026-12-01", False),
-    ("2026-01-12", ("2026-11-15", "2026-12-14"), "2026-12-01", False)])
-def test_a_line_date_takes_the_reading_inside_the_period(day, period, kept, marked):
-    raw = json.dumps({"type": "bank_statement_lines", "lines": [dict(STATEMENT_LINE, date=day)]})
-    line = SV.validate_lines(raw, (1, 1), today=TODAY, period=period)[0]
-    assert line.date == kept and (("date", V.AMBIGUOUS_DATE) in line.issues) is marked
+TWO_WAYS, EITHER_WAY = ("date", V.AMBIGUOUS_DATE), ("date", SV.OUTSIDE_EITHER_WAY)
+
+
+def statement_lines(*days):
+    raw = json.dumps({"type": "bank_statement_lines", "lines": [dict(STATEMENT_LINE, date=day) for day in days]})
+    return SV.validate_lines(raw, (1, 1), today=TODAY)
+
+
+@pytest.mark.parametrize("day, period, kept, mark", [
+    ("2026-11-03", NOV, "2026-11-03", None),           # 2026-03-11 is outside: the value stands
+    ("2026-03-11", NOV, "2026-11-03", None),           # the other reading is the one inside
+    ("2026-03-04", ("2026-03-01", "2026-04-30"), "2026-03-04", TWO_WAYS),   # both inside
+    ("2026-03-04", NOV, "2026-03-04", EITHER_WAY),     # neither inside
+    ("2026-03-04", None, "2026-03-04", TWO_WAYS), ("2026-03-04", (None, "2026-11-30"), "2026-03-04", TWO_WAYS),
+    ("2026-03-04", ("2026-03-01", None), "2026-03-04", TWO_WAYS),
+    ("2026-11-13", NOV, "2026-11-13", None), ("2026-11-11", NOV, "2026-11-11", None),
+    ("2026-12-01", ("2026-11-15", "2026-12-14"), "2026-12-01", None),
+    ("2026-01-12", ("2026-11-15", "2026-12-14"), "2026-12-01", None)])
+def test_a_line_date_takes_the_reading_inside_the_period(day, period, kept, mark):
+    line = SV.settle_line_dates(statement_lines(day), period)[0]
+    assert line.date == kept and line.issues == ((mark,) if mark else ())
 
 
 @pytest.mark.parametrize("day, reasons", [
@@ -399,8 +407,10 @@ def test_the_value_and_its_printed_text_are_masked_separately_and_alternatives_t
     assert "123456789" not in repr(result.fields["signature_date"].alternatives)
 
 
-def test_another_document_type_is_left_alone():
-    assert read(F.VENDOR_BILL, vendor_name=v("Supply 123-45-6789")).fields["vendor_name"].value == "Supply 123-45-6789"
+def test_another_document_type_keeps_ein_shaped_text_and_bare_numbers():
+    """Build prompt 6, A2: SSN-shaped text is masked on every type (tests/ai/test_ai_step4_leftovers.py)."""
+    value = read(F.VENDOR_BILL, vendor_name=v("Supply 12-3456789 123456789")).fields["vendor_name"].value
+    assert value == "Supply 12-3456789 123456789"
 
 
 def test_both_providers_are_told_the_tin_types_printed_text_is_the_label_only():

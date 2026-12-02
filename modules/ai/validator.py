@@ -147,6 +147,8 @@ def _validate(raw, type_hint, opts):
             values["tin"] = replace(values["tin"], value=tin)
         values = {name: checked if name == "tin" else _without_tax_ids(checked, tin)
                   for name, checked in values.items()}
+    else:
+        values = _ssn_masked(values)
     return CheckedRead(doc_type, values, tuple(notes))
 
 
@@ -154,8 +156,27 @@ def _validate(raw, type_hint, opts):
 
 _SSN_SHAPE = re.compile(r"(?<![0-9])[0-9]{3}[ ]*[- ][ ]*[0-9]{2}[ ]*[- ][ ]*([0-9]{4})(?![0-9])")
 _EIN_SHAPE = re.compile(r"(?<![0-9])[0-9]{2}[ ]*[- ][ ]*[0-9]{3}([0-9]{4})(?![0-9])")
+_BARE_NINE = re.compile(r"(?<![0-9])[0-9]{5}([0-9]{4})(?![0-9])")
 _TIN_SEPARATORS = r"[\s\-./]*"
 MIN_TIN_DIGITS_TO_MASK = 6
+
+
+def _mask_ssn(text):
+    """Text shaped like a social security number (###-##-####, dashes or spaces) masked, on every document type
+    (build prompt 6, A2). EIN-shaped text is masked only on a vendor intake read."""
+    return _SSN_SHAPE.sub(lambda m: "***-**-" + m.group(1), text) if isinstance(text, str) else text
+
+
+def _ssn_masked(item):
+    """Every value, as_printed and alternative of a checked read (any type but vendor intake) with SSNs masked."""
+    if isinstance(item, CheckedValue):
+        return replace(item, value=_mask_ssn(item.value), as_printed=_mask_ssn(item.as_printed),
+                       alternatives=tuple(_mask_ssn(a) for a in item.alternatives))
+    if isinstance(item, dict):
+        return {name: _ssn_masked(value) for name, value in item.items()}
+    if isinstance(item, list):
+        return [_ssn_masked(value) for value in item]
+    return item
 
 
 def _without_tax_ids(checked, tin):
@@ -174,7 +195,9 @@ def _mask_tax_ids(text, tin):
     if len(digits) >= MIN_TIN_DIGITS_TO_MASK:
         run = re.compile("(?<![0-9])" + _TIN_SEPARATORS.join(digits) + "(?![0-9])")
         text = run.sub(lambda m: tin.masked(), text)
-    text = _SSN_SHAPE.sub(lambda m: "***-**-" + m.group(1), text)
+    elif tin is None:                               # no tin read: any bare 9-digit number (build prompt 6, A1)
+        text = _BARE_NINE.sub(lambda m: "***-**-" + m.group(1), text)
+    text = _mask_ssn(text)
     return _EIN_SHAPE.sub(lambda m: "**-***" + m.group(1), text)
 
 
