@@ -968,8 +968,11 @@ def test_a_batch_cannot_start_complete_unless_it_states_no_lines(conn, status):
 def test_a_batch_cannot_drop_its_type_to_skip_the_guard(conn):
     bank_id, _ = bank(conn)
     batch_id = stated(conn, bank_id, -1, total=-25050, file_format="CSV")
+    assert rejects(conn, "UPDATE import_batch SET batch_type = 'Bills', status = 'Approved' WHERE batch_id = ?",
+                   (batch_id,))  # the completion guard and, since 23:45, the type lock both refuse it
+    tied = stated(conn, bank_id, -25050, total=-25050, file_format="CSV")  # lines add up: only the type lock refuses
     assert refusal(conn, "UPDATE import_batch SET batch_type = 'Bills', status = 'Approved' WHERE batch_id = ?",
-                   (batch_id,)) == "A statement import is complete only when its lines add up to its stated lines total"
+                   (tied,)) == "A finished statement import keeps its type and bank account"
 
 
 def test_the_completion_guard_leaves_other_batches_alone(conn):
@@ -1132,14 +1135,215 @@ def test_undo_import_works_on_a_finished_import(conn, status):
     assert conn.execute("SELECT COUNT(*) FROM bank_statement_line WHERE statement_line_id = ?", (line_id,)).fetchone()[0] == 0
 
 
+# --- no move back to Imported (owner 2026-12-01 23:45) -------------------------------------------------------------
+
 @pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
-def test_an_import_moved_back_is_editable_and_checked_again(conn, status):
+def test_a_finished_import_cannot_move_back(conn, status):
     _, batch_id, line_id = finished(conn, status)
-    assert complete(conn, batch_id, "Imported") is None
-    assert edit_line(conn, line_id, "amount_cents", -2505) is None
-    assert refusal(conn, "UPDATE import_batch SET statement_beginning_balance_cents = 2000000, "
-                         "statement_ending_balance_cents = 1974950 WHERE batch_id = ?", (batch_id,)) is None
-    assert complete(conn, batch_id, status) == "A statement import is complete only when its lines add up to its stated lines total"
-    assert edit_line(conn, line_id, "amount_cents", -25050) is None
-    assert complete(conn, batch_id, status) is None
-    assert edit_line(conn, line_id, "amount_cents", -2505) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"  # locked again
+    assert complete(conn, batch_id, "Imported") == "A finished statement import cannot move back to Imported; undo the import and import it again"
+    assert complete(conn, batch_id, None) == "A statement import always has a status"  # no status would lift the lock too
+    assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == status
+    assert edit_line(conn, line_id, "amount_cents", -2505) == \
+        "A finished statement import is locked: its lines cannot be added, removed, moved or changed"
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_undo_import_is_the_way_out_of_a_finished_import(conn, status):
+    _, batch_id, _ = finished(conn, status)
+    assert complete(conn, batch_id, "Voided") is None
+    assert refusal(conn, "DELETE FROM bank_statement_line WHERE import_batch_id = ?", (batch_id,)) is None
+
+
+@pytest.mark.parametrize("start, to", [("Imported", "In review"), ("Imported", "Approved"), ("Imported", "Posted"),
+                                       ("In review", "Approved"), ("Approved", "Posted"), ("In review", "Posted"),
+                                       ("Posted", "Approved"), ("Approved", "In review"), ("Posted", "In review"),
+                                       ("Imported", "Imported"), (None, "Imported"), (None, "Approved"),
+                                       (None, None)])
+def test_other_status_moves_are_unchanged(conn, start, to):
+    bank_id, _ = bank(conn)
+    if start is None:  # an active batch inserted with no status yet
+        batch_id = conn.execute(*pdf(bank_id, 1000000, -25050, 974950)).lastrowid
+        conn.execute(*line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=-25050))
+    else:
+        batch_id = stated(conn, bank_id, -25050, total=-25050)
+        conn.execute("UPDATE import_batch SET status = ? WHERE batch_id = ?", (start, batch_id))
+    assert complete(conn, batch_id, to) is None
+
+
+
+def test_other_batch_types_may_still_move_back(conn):
+    bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Approved")).lastrowid
+    assert complete(conn, bills, "Imported") is None
+
+
+# --- figures fixed in the update that finishes an import (owner 2026-12-01 23:45) --------------------------------
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+@pytest.mark.parametrize("column, value", [("statement_lines_total_cents", None),  # a CSV approved with its total cleared
+                                           ("statement_lines_total_cents", -25051),
+                                           ("statement_beginning_balance_cents", 5), ("statement_ending_balance_cents", 5)])
+def test_figures_cannot_change_in_the_update_that_finishes_an_import(conn, status, column, value):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050, file_format="CSV")
+    assert refusal(conn, f"UPDATE import_batch SET status = ?, {column} = ? WHERE batch_id = ?",
+                   (status, value, batch_id)) == "The balance figures of a finished statement import cannot be edited"
+    assert conn.execute("SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,)).fetchone()[0] == "Imported"
+    assert refusal(conn, f"UPDATE import_batch SET {column} = ? WHERE batch_id = ?", (value, batch_id)) is None  # alone
+    assert refusal(conn, "UPDATE import_batch SET status = 'Voided', statement_lines_total_cents = 1 "
+                         "WHERE batch_id = ?", (batch_id,)) is None  # Voided is not finished
+
+
+def test_a_total_changed_to_tie_as_an_import_finishes_is_refused(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25051, file_format="CSV")  # off by a cent
+    assert refusal(conn, "UPDATE import_batch SET status = 'Approved', statement_lines_total_cents = -25050 "
+                         "WHERE batch_id = ?", (batch_id,)) == "The balance figures of a finished statement import cannot be edited"
+    assert refusal(conn, "UPDATE import_batch SET statement_lines_total_cents = -25050 WHERE batch_id = ?",
+                   (batch_id,)) is None  # corrected first, while Imported
+    assert complete(conn, batch_id, "Approved") is None
+
+
+def test_figures_written_back_unchanged_as_an_import_finishes_are_fine(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    assert refusal(conn, "UPDATE import_batch SET status = 'Approved', statement_lines_total_cents = -25050, "
+                         "statement_beginning_balance_cents = 1000000 WHERE batch_id = ?", (batch_id,)) is None
+
+
+# --- CSV and OFX balances are not tied out (owner 2026-12-01 23:15) ----------------------------------------------
+
+@pytest.mark.parametrize("file_format", ["CSV", "OFX"])
+def test_a_csv_or_ofx_whose_balances_do_not_add_up_is_accepted_and_completes(conn, file_format):
+    bank_id, _ = bank(conn)
+    batch_id = conn.execute(*batch(bank_id, file_format=file_format, status="Imported",
+                                   statement_beginning_balance_cents=1000000, statement_lines_total_cents=-25050,
+                                   statement_ending_balance_cents=5)).lastrowid  # 1,000,000 - 25,050 is not 5
+    conn.execute(*line(bank_id, import_batch_id=batch_id, amount_cents=-25050))
+    assert complete(conn, batch_id, "Approved") is None  # the app warns; bank reconciliation finds it
+    assert rejects(conn, *pdf(bank_id, 1000000, -25050, 5))  # a PDF keeps its strict tie-out
+
+
+# --- verifier findings on 6afa008 (owner 2026-12-01 23:45) -------------------------------------------------------
+
+@pytest.mark.parametrize("status", ["Imported", "In review", "Approved", "Posted", "Voided"])
+def test_a_statement_imports_status_is_never_emptied(conn, status):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    conn.execute("UPDATE import_batch SET status = ? WHERE batch_id = ?", (status, batch_id))
+    assert rejects(conn, "UPDATE import_batch SET status = NULL WHERE batch_id = ?", (batch_id,))
+    bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status=status)).lastrowid
+    assert complete(conn, bills, None) is None  # other batch types as before
+
+
+def test_emptying_an_imported_statement_status_names_the_rule(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, total=0)
+    assert complete(conn, batch_id, None) == "A statement import always has a status"
+
+
+@pytest.mark.parametrize("to", ["Imported", "In review", "Approved", "Posted"])
+def test_a_voided_import_stays_voided(conn, to):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, -25050, total=-25050)
+    assert complete(conn, batch_id, "Voided") is None
+    assert complete(conn, batch_id, to) == "A voided statement import stays voided; import the file again"
+    assert complete(conn, batch_id, "Voided") is None  # written back unchanged
+    bills = conn.execute(*insert_sql("import_batch", batch_type="Bills", status="Voided")).lastrowid
+    assert complete(conn, bills, to) is None  # other batch types as before
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+def test_a_locked_lines_bank_account_cannot_change(conn, status):
+    _, _, line_id = finished(conn, status)
+    other, _ = bank(conn, "1050")
+    assert edit_line(conn, line_id, "bank_account_id", other) == "A finished statement import is locked: its lines cannot be added, removed, moved or changed"
+
+
+def test_an_imported_lines_bank_account_can_change(conn):
+    _, _, line_id = finished(conn, "Imported")
+    other, _ = bank(conn, "1050")
+    assert edit_line(conn, line_id, "bank_account_id", other) is None
+
+
+@pytest.mark.parametrize("status", ["In review", "Approved", "Posted"])
+@pytest.mark.parametrize("change", ["batch_type = 'Card transactions'", "bank_account_id = ?"])
+def test_a_finished_import_keeps_its_type_and_bank_account(conn, status, change):
+    bank_id, batch_id, _ = finished(conn, status, file_format="CSV")  # a PDF batch must stay a Bank statement anyway
+    other, _ = bank(conn, "1050")
+    params = (other, batch_id) if "?" in change else (batch_id,)
+    assert refusal(conn, f"UPDATE import_batch SET {change} WHERE batch_id = ?", params) == "A finished statement import keeps its type and bank account"
+    imported = stated(conn, bank_id, total=0, file_format="CSV")  # the same change while Imported is allowed
+    params = (other, imported) if "?" in change else (imported,)
+    assert refusal(conn, f"UPDATE import_batch SET {change} WHERE batch_id = ?", params) is None
+
+
+def test_type_and_account_cannot_change_in_the_update_that_finishes_an_import(conn):
+    bank_id, _ = bank(conn)
+    other, _ = bank(conn, "1050")
+    batch_id = stated(conn, bank_id, total=0)
+    assert refusal(conn, "UPDATE import_batch SET status = 'Approved', bank_account_id = ? WHERE batch_id = ?",
+                   (other, batch_id)) == "A finished statement import keeps its type and bank account"
+
+
+def line_audit(conn, line_id):
+    return [r[0] for r in conn.execute("SELECT action FROM audit_log WHERE table_name = 'bank_statement_line' "
+                                       "AND record_id = ? ORDER BY log_id", (line_id,))]
+
+
+def line_row(conn, line_id):
+    return conn.execute("SELECT import_batch_id, amount_cents, external_id FROM bank_statement_line "
+                        "WHERE statement_line_id = ?", (line_id,)).fetchone()
+
+
+@pytest.mark.parametrize("status", ["Imported", "Approved"])  # a locked line, and an open one: neither is replaced
+def test_insert_or_replace_never_removes_a_line(conn, status):
+    bank_id, batch_id, line_id = finished(conn, status)
+    if status == "Imported":
+        conn.execute("UPDATE bank_statement_line SET external_id = 'T-1' WHERE statement_line_id = ?", (line_id,))
+    open_batch = stated(conn, bank_id, total=0)
+    before = (line_row(conn, line_id)[:], line_audit(conn, line_id))
+    by_id = line(bank_id, source="PDF", import_batch_id=open_batch, statement_line_id=line_id, fingerprint="fp-r")
+    assert refusal(conn, by_id[0].replace("INSERT INTO", "INSERT OR REPLACE INTO"), by_id[1]) == "A statement line cannot replace another line; delete it first"
+    if status == "Imported":
+        by_key = line(bank_id, source="PDF", import_batch_id=open_batch, external_id="T-1", fingerprint="fp-k")
+        assert refusal(conn, by_key[0].replace("INSERT INTO", "INSERT OR REPLACE INTO"), by_key[1]) == "A statement line cannot replace another line; delete it first"
+    assert (line_row(conn, line_id)[:], line_audit(conn, line_id)) == before
+
+
+def test_insert_or_replace_through_the_external_id_of_a_locked_line_is_refused(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, total=-25050)
+    line_id = conn.execute(*line(bank_id, source="PDF", import_batch_id=batch_id, amount_cents=-25050,
+                                 external_id="T-1")).lastrowid
+    assert complete(conn, batch_id, "Posted") is None
+    open_batch = stated(conn, bank_id, total=0)
+    by_key = line(bank_id, source="PDF", import_batch_id=open_batch, external_id="T-1", fingerprint="fp-k")
+    assert refusal(conn, by_key[0].replace("INSERT INTO", "INSERT OR REPLACE INTO"), by_key[1]) == "A statement line cannot replace another line; delete it first"
+    assert line_row(conn, line_id)[:] == (batch_id, -25050, "T-1")
+    assert line_audit(conn, line_id) == ["Insert"]
+
+
+def test_update_or_replace_never_moves_a_line_onto_another(conn):
+    bank_id, batch_id, line_id = finished(conn, "Posted")
+    open_batch = stated(conn, bank_id, total=0)
+    mover = conn.execute(*line(bank_id, source="PDF", import_batch_id=open_batch, fingerprint="fp-m",
+                               external_id="M-1")).lastrowid
+    conn.execute("UPDATE bank_statement_line SET external_id = 'T-1' WHERE statement_line_id = ?", (line_id,))
+    for sql, params in (("UPDATE OR REPLACE bank_statement_line SET statement_line_id = ? WHERE statement_line_id = ?",
+                         (line_id, mover)),
+                        ("UPDATE OR REPLACE bank_statement_line SET external_id = 'T-1' WHERE statement_line_id = ?",
+                         (mover,))):
+        assert refusal(conn, sql, params) == "A statement line cannot replace another line; delete it first", sql
+    assert line_row(conn, line_id)[:] == (batch_id, -25050, "T-1")
+    assert refusal(conn, "UPDATE bank_statement_line SET external_id = 'M-2', description = 'x' WHERE statement_line_id = ?",
+                   (mover,)) is None  # a new key that collides with nothing is fine
+    assert refusal(conn, "UPDATE bank_statement_line SET external_id = 'M-2' WHERE statement_line_id = ?",
+                   (mover,)) is None  # and so is writing its own key back
+
+
+def test_a_plain_insert_of_a_new_line_is_unaffected(conn):
+    bank_id, _ = bank(conn)
+    batch_id = stated(conn, bank_id, total=0)
+    assert refusal(conn, *line(bank_id, source="PDF", import_batch_id=batch_id, external_id="N-1")) is None
+    other, _ = bank(conn, "1050")
+    assert refusal(conn, *line(other, external_id="N-1", fingerprint="fp-o")) is None  # same key, other account

@@ -846,5 +846,26 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   - matching and coding a line (status, exclusion, posting fields, description, payee) stay allowed.
   - **Undo import** works as before: the service sets the batch to Voided first, which unlocks it, and then deletes its
     lines in the same transaction. Deleting the lines before setting Voided is refused.
-  - **Moving back:** this plan defines no move out of a finished status, and the schema does not forbid one. An import
-    moved back to Imported is editable again, and the completion guard runs when it moves forward again.
+  - **Moving back:** see the amendment of owner 23:45 and 23:15 below: a finished import never moves back to Imported.
+- **Amended 2026-12-01 (owner 23:45, 23:15):**
+  - **No move back:** a finished statement import (In review, Approved or Posted) cannot move back to Imported
+    (`import_batch_finished_no_move_back`). Undo import, then importing again, is the only way to change it. Moves
+    forward and to Voided are unchanged. Moves between the finished statuses (Posted to Approved or In review, Approved
+    to In review) are not described in this plan and stay allowed; the import stays locked in all of them.
+  - **Status never empty; Voided stays Voided** (planning readings, verifier findings): a statement import's status
+    cannot be set to empty (`import_batch_status_never_empty`; a batch inserted with no status is unchanged), and a
+    Voided import cannot move to any other status (`import_batch_voided_stays_voided`).
+  - **Type and bank account:** a finished import keeps its `batch_type` and `bank_account_id`, including in the update
+    that finishes it (`import_batch_finished_identity_locked`), and a locked line keeps its `bank_account_id`.
+  - **Replace writes:** `INSERT OR REPLACE` and `UPDATE OR REPLACE` remove the old row without the delete guards or the
+    audit trigger firing. A write that would collide with another statement line, by id or by account and external id,
+    is refused for every line, finished import or not (`bank_statement_line_no_replace_insert`, `_update`), so no line
+    is removed without an audited delete. The same gap in the other Area 12 tables goes to the audit's final pass.
+  - **Figures fixed as an import finishes:** the stated lines total and the beginning and ending balances cannot be
+    changed or cleared in the same update that moves an import to In review, Approved or Posted
+    (`import_batch_finished_figures_locked` now checks the new status too). Example: a CSV import approved while its
+    stated total is set to empty is refused, and so is changing a total that is a cent out so that it ties; correct it
+    first, while Imported.
+  - **CSV and OFX balances (owner 23:15):** a CSV or OFX import whose beginning balance plus its lines does not equal its
+    ending balance is not refused. The app warns and bank reconciliation finds the difference; there is no database
+    rule for it. A PDF keeps its strict tie-out.

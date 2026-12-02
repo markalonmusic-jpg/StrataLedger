@@ -4427,8 +4427,7 @@ END;
 -- Area 12 (owner 2026-12-01 22:45): a finished statement import (In review, Approved or Posted) is locked. Its lines
 -- gain no rows, lose none, and keep their amount, date, source and batch; no line moves in or out; its three balance
 -- figures stay. Matching and coding a line stay allowed. Undo import sets the batch to Voided first, which unlocks it,
--- and then deletes its lines. An import moved back to Imported is editable again, and the completion guard above runs
--- when it moves forward again.
+-- and then deletes its lines. The figures also cannot change in the update that finishes an import (owner 23:45).
 CREATE TRIGGER bank_statement_line_finished_import_insert
 BEFORE INSERT ON bank_statement_line
 WHEN EXISTS (SELECT 1 FROM import_batch WHERE batch_id = NEW.import_batch_id AND status IN ('In review', 'Approved', 'Posted'))
@@ -4437,9 +4436,10 @@ BEGIN
 END;
 
 CREATE TRIGGER bank_statement_line_finished_import_update
-BEFORE UPDATE OF amount_cents, posted_date, source, import_batch_id ON bank_statement_line
+BEFORE UPDATE OF amount_cents, posted_date, source, import_batch_id, bank_account_id ON bank_statement_line
 WHEN (NEW.amount_cents IS NOT OLD.amount_cents OR NEW.posted_date IS NOT OLD.posted_date
-      OR NEW.source IS NOT OLD.source OR NEW.import_batch_id IS NOT OLD.import_batch_id)
+      OR NEW.source IS NOT OLD.source OR NEW.import_batch_id IS NOT OLD.import_batch_id
+      OR NEW.bank_account_id IS NOT OLD.bank_account_id)
  AND EXISTS (SELECT 1 FROM import_batch
              WHERE batch_id IN (OLD.import_batch_id, NEW.import_batch_id) AND status IN ('In review', 'Approved', 'Posted'))
 BEGIN
@@ -4456,12 +4456,71 @@ END;
 CREATE TRIGGER import_batch_finished_figures_locked
 BEFORE UPDATE OF statement_beginning_balance_cents, statement_lines_total_cents, statement_ending_balance_cents
     ON import_batch
-WHEN OLD.status IN ('In review', 'Approved', 'Posted')
+WHEN (OLD.status IN ('In review', 'Approved', 'Posted') OR NEW.status IN ('In review', 'Approved', 'Posted'))
  AND (NEW.statement_beginning_balance_cents IS NOT OLD.statement_beginning_balance_cents
       OR NEW.statement_lines_total_cents IS NOT OLD.statement_lines_total_cents
       OR NEW.statement_ending_balance_cents IS NOT OLD.statement_ending_balance_cents)
 BEGIN
     SELECT RAISE(ABORT, 'The balance figures of a finished statement import cannot be edited');
+END;
+
+-- Area 12 (owner 2026-12-01 23:45): a finished statement import never moves back to Imported; Undo import, then
+-- importing again, is the only way to change it. Moves forward, to Voided and between the finished statuses are
+-- unchanged. A statement import's status is never emptied, and a Voided one stays Voided (planning readings).
+CREATE TRIGGER import_batch_finished_no_move_back
+BEFORE UPDATE OF status ON import_batch
+WHEN OLD.status IN ('In review', 'Approved', 'Posted') AND NEW.status = 'Imported'
+ AND (OLD.batch_type = 'Bank statement' OR NEW.batch_type = 'Bank statement')
+BEGIN
+    SELECT RAISE(ABORT, 'A finished statement import cannot move back to Imported; undo the import and import it again');
+END;
+
+CREATE TRIGGER import_batch_status_never_empty
+BEFORE UPDATE OF status ON import_batch
+WHEN NEW.status IS NULL AND OLD.status IS NOT NULL AND (OLD.batch_type = 'Bank statement' OR NEW.batch_type = 'Bank statement')
+BEGIN
+    SELECT RAISE(ABORT, 'A statement import always has a status');
+END;
+
+CREATE TRIGGER import_batch_voided_stays_voided
+BEFORE UPDATE OF status ON import_batch
+WHEN OLD.status = 'Voided' AND NEW.status IS NOT 'Voided' AND (OLD.batch_type = 'Bank statement' OR NEW.batch_type = 'Bank statement')
+BEGIN
+    SELECT RAISE(ABORT, 'A voided statement import stays voided; import the file again');
+END;
+
+-- A finished statement import keeps its type and bank account, including in the update that finishes it.
+CREATE TRIGGER import_batch_finished_identity_locked
+BEFORE UPDATE OF batch_type, bank_account_id ON import_batch
+WHEN (OLD.status IN ('In review', 'Approved', 'Posted') OR NEW.status IN ('In review', 'Approved', 'Posted')) AND (OLD.batch_type = 'Bank statement' OR NEW.batch_type = 'Bank statement')
+ AND (NEW.batch_type IS NOT OLD.batch_type OR NEW.bank_account_id IS NOT OLD.bank_account_id)
+BEGIN
+    SELECT RAISE(ABORT, 'A finished statement import keeps its type and bank account');
+END;
+
+-- A replace write (INSERT OR REPLACE, UPDATE OR REPLACE) would remove a line without the delete guards or the audit
+-- trigger firing (recursive_triggers is off), so a write that would collide with another line, by id or by
+-- account and external id, is refused for every statement line.
+CREATE TRIGGER bank_statement_line_no_replace_insert
+BEFORE INSERT ON bank_statement_line
+WHEN EXISTS (SELECT 1 FROM bank_statement_line WHERE statement_line_id = NEW.statement_line_id)
+  OR (NEW.external_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM bank_statement_line
+                  WHERE bank_account_id = NEW.bank_account_id AND external_id = NEW.external_id))
+BEGIN
+    SELECT RAISE(ABORT, 'A statement line cannot replace another line; delete it first');
+END;
+
+CREATE TRIGGER bank_statement_line_no_replace_update
+BEFORE UPDATE OF statement_line_id, bank_account_id, external_id ON bank_statement_line
+WHEN (NEW.statement_line_id IS NOT OLD.statement_line_id
+      AND EXISTS (SELECT 1 FROM bank_statement_line WHERE statement_line_id = NEW.statement_line_id))
+  OR (NEW.external_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM bank_statement_line
+                  WHERE bank_account_id = NEW.bank_account_id AND external_id = NEW.external_id
+                    AND statement_line_id IS NOT OLD.statement_line_id))
+BEGIN
+    SELECT RAISE(ABORT, 'A statement line cannot replace another line; delete it first');
 END;
 
 CREATE TRIGGER import_batch_pdf_format_kept
