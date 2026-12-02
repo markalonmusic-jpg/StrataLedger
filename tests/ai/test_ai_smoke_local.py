@@ -105,8 +105,10 @@ def test_options_that_need_a_key_or_an_api_are_not_available(monkeypatch, capsys
     assert "Not available for claude-code-local" in capsys.readouterr().out and seen == []
 
 
-@pytest.mark.parametrize("extra", [["--detect"], ["--model", "m", "made_up.pdf"], ["--list-models"]])
-def test_codex_local_is_refused(monkeypatch, capsys, extra):
+def test_claude_code_detection_never_asks_codex(monkeypatch, capsys):
+    """Prompt 13 brought codex-local back (tests/ai/test_ai_smoke_codex.py); each provider asks only its own agent."""
     seen = here(monkeypatch, FOUND_SIGNED_IN)
-    assert ai_smoke_read.main(["--test-data-only", "--provider", "codex-local", *extra]) == 2
-    assert capsys.readouterr().out.strip() == ai_smoke_read.CODEX_NOT_OFFERED and seen == []
+    from modules.ai import codex_agent
+    monkeypatch.setattr(codex_agent, "detect", lambda: pytest.fail("Codex was asked about"))
+    assert ai_smoke_read.main(["--test-data-only", "--provider", "claude-code-local", "--detect"]) == 0
+    assert seen == [1]
