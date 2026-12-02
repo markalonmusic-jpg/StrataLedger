@@ -983,3 +983,6 @@ area 18 O6)?
 - **Amendment 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes a
   `fiscal_period` or a `period_status_history` row (`*_never_by_agent_*`, replace writes included); periods are made at
   setup and by the year upkeep, and closed or reopened by people.
+- **Amendment 2026-12-02 (owner, decisions v175):** the assistant's writer never inserts, updates or deletes a
+  `fiscal_year` (`fiscal_year_never_by_agent_*`, replace writes included); people keep the year upkeep, year close and
+  reopen.

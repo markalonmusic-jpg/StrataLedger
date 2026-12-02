@@ -24,6 +24,7 @@ WHO = "The assistant never changes who is writing"
 ONE_ROW = "audit_context has one row; it is never replaced"
 CONTROLS = "The assistant never changes company settings, periods, bank accounts or chain keys"
 OWN = "The assistant makes and posts only its own entries"
+LINE_REPLACE = "A journal line cannot replace another line"
 
 
 def stamp(conn):
@@ -265,9 +266,9 @@ def test_the_assistant_never_replaces_a_persons_line(conn, drafts):
     theirs, mine = drafts
     before = lines_of(conn, theirs)
     as_agent(conn)
-    assert refusal(conn, *line_sql(mine, line_id=first_line(conn, theirs))) == OWN
+    assert refusal(conn, *line_sql(mine, line_id=first_line(conn, theirs))) == LINE_REPLACE   # for everyone (v175)
     sql, params = line_sql(mine, line_id=first_line(conn, theirs))
-    assert refusal(conn, sql.replace("INSERT INTO", "INSERT OR REPLACE INTO"), params) == OWN
+    assert refusal(conn, sql.replace("INSERT INTO", "INSERT OR REPLACE INTO"), params) == LINE_REPLACE
     assert lines_of(conn, theirs) == before
 
 
@@ -276,7 +277,7 @@ def test_the_assistant_never_moves_its_line_onto_a_persons_line_id(conn, drafts)
     before = lines_of(conn, theirs)
     as_agent(conn)
     assert refusal(conn, "UPDATE OR REPLACE journal_line SET line_id = ? WHERE line_id = ?",
-                   (first_line(conn, theirs), first_line(conn, mine))) == OWN
+                   (first_line(conn, theirs), first_line(conn, mine))) in (OWN, LINE_REPLACE)   # either fires first
     assert lines_of(conn, theirs) == before
 
 

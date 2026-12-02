@@ -630,3 +630,8 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
   never onto an existing line id (`journal_line_agent_own_draft_*`; a replace write would delete another entry's
   line). A person still edits any draft's lines, the assistant's preview included. Project scope and the use of
   approval limits stay in the service layer.
+- **Amendment 2026-12-02 (owner, decisions v175):** a journal line is never replaced, by anyone
+  (`journal_line_no_replace_insert`, `_update`): an insert onto an existing line id, or an UPDATE OR REPLACE moving a
+  line onto one, is refused, so an INSERT OR REPLACE can no longer delete a posted line without the posted-line locks
+  firing (the `journal_entry` approach of ae25bcb). The assistant's writer also never inserts, updates or deletes an
+  `approval_step` (`approval_step_never_by_agent_*`); people keep the approvals and company setup services.

@@ -9408,12 +9408,11 @@ BEFORE DELETE ON ledger_chain_key WHEN (SELECT origin FROM audit_context WHERE i
 BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
 
 -- 3. The assistant's writer writes journal lines only on its own draft entries (origin 'Agent', not posted): never
--- on a person's entry, and never on a posted one (the posted-line locks refuse that for everyone). Its replace writes
--- are closed too: an insert onto an existing line id, or a line id change, would delete another entry's line.
+-- on a person's entry, and never on a posted one (the posted-line locks refuse that for everyone). It never changes a
+-- line id; an insert onto an existing line id is refused for everyone (journal_line_no_replace_insert, below).
 CREATE TRIGGER journal_line_agent_own_draft_insert
 BEFORE INSERT ON journal_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
- AND (NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = NEW.entry_id AND origin = 'Agent' AND is_posted = 0)
-      OR EXISTS (SELECT 1 FROM journal_line WHERE line_id = NEW.line_id))
+ AND NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = NEW.entry_id AND origin = 'Agent' AND is_posted = 0)
 BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
 
 CREATE TRIGGER journal_line_agent_own_draft_update
@@ -9427,6 +9426,44 @@ CREATE TRIGGER journal_line_agent_own_draft_delete
 BEFORE DELETE ON journal_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
  AND NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = OLD.entry_id AND origin = 'Agent' AND is_posted = 0)
 BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
+-- Owner 2026-12-02 (decisions v175). 1. A journal line is never replaced, by anyone: an INSERT OR REPLACE onto an
+-- existing line id, or an UPDATE OR REPLACE moving a line onto one, would delete that line without the posted-line
+-- locks firing (the journal_entry approach of ae25bcb). A posted line stays append-only.
+CREATE TRIGGER journal_line_no_replace_insert
+BEFORE INSERT ON journal_line
+WHEN EXISTS (SELECT 1 FROM journal_line WHERE line_id = NEW.line_id)
+BEGIN SELECT RAISE(ABORT, 'A journal line cannot replace another line'); END;
+
+CREATE TRIGGER journal_line_no_replace_update
+BEFORE UPDATE OF line_id ON journal_line
+WHEN NEW.line_id IS NOT OLD.line_id AND EXISTS (SELECT 1 FROM journal_line WHERE line_id = NEW.line_id)
+BEGIN SELECT RAISE(ABORT, 'A journal line cannot replace another line'); END;
+
+-- 2. The assistant's writer never changes the fiscal years or the approval steps either (replace writes included).
+CREATE TRIGGER fiscal_year_never_by_agent_insert
+BEFORE INSERT ON fiscal_year WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER fiscal_year_never_by_agent_update
+BEFORE UPDATE ON fiscal_year WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER fiscal_year_never_by_agent_delete
+BEFORE DELETE ON fiscal_year WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER approval_step_never_by_agent_insert
+BEFORE INSERT ON approval_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER approval_step_never_by_agent_update
+BEFORE UPDATE ON approval_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER approval_step_never_by_agent_delete
+BEFORE DELETE ON approval_step WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
 
 -- Area 9: units and material codes are never deleted, only made inactive (integrity, like approval_request's).
 CREATE TRIGGER unit_of_measure_no_delete
