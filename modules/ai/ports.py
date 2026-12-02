@@ -29,9 +29,29 @@ class AiSettings:
     person_cap_cents: Optional[int] = None         # optional per-person cap (owner O14)
     provider: Optional[str] = None                 # claude, gemini or openai; none until the Admin chooses (prompt 10)
     model: Optional[str] = None
+    fallback_model: Optional[str] = None           # the same provider's stronger model, once on a refusal (prompt 10)
     secret_ref: Optional[str] = None
     date_order: str = "MDY"
     lookup_merchants: bool = False                 # "Look up merchants on the web" (build prompt 6, B3); off
+
+
+# The read model and the fallback model per provider (build prompt 10, Part C; owner 12/02: "Haiku, Sonnet on failure").
+# A refused read is tried ONCE more on the fallback model of the SAME provider, never on another provider.
+MODEL_CHOICES = {
+    "claude": ("claude-haiku-5-5", "claude-sonnet-5-5"),
+    "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
+    "openai": ("gpt-6-luna", "gpt-6.1-sol"),
+}
+assert set(MODEL_CHOICES) == set(PROVIDER_CODES)
+
+
+def choose_provider(settings, provider):
+    """The settings with this provider and its two models. The key is not touched: each provider keeps its own
+    credential entry (providers.key_store). An unknown provider is a ValueError."""
+    if provider not in MODEL_CHOICES:
+        raise ValueError("Unknown AI provider")
+    read, fallback = MODEL_CHOICES[provider]
+    return replace(settings, provider=provider, model=read, fallback_model=fallback)
 
 
 @dataclass(frozen=True)
