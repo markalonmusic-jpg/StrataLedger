@@ -1593,3 +1593,13 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
   (`user_permission_override`, `user_approval_limit` and the other approval-limit tables) take the same guard when they
   are built. `ai_model_price` refuses a replace write (by price id, or by provider and model), so a price changes in
   place and the audit log keeps the old price.
+- **Amendment 2026-12-02 (owner 12:35, decisions v174: the assistant's second wall):** every assistant guard keys on
+  `audit_context.origin`, so while it is 'Agent' nobody changes who is writing (`audit_context_agent_stamp_locked`):
+  the origin, user and agent run stay as `tx.py` stamped them, through UPDATE or UPDATE OR REPLACE. The one change
+  allowed is `tx.py`'s clear before COMMIT, which empties every stamp column in one statement (`AuditStamp.end`); the
+  next transaction stamps a person. The stamp row is never deleted (as before) or replaced, by anyone
+  (`audit_context_no_replace`). The assistant's writer never inserts, updates or deletes `company_settings` or
+  `ledger_chain_key` (`*_never_by_agent_*`; Areas 12, 13 and 14 amend the other control tables). People's paths (the
+  company setup, settings and key services) are unchanged; project scope and approval limits stay service checks.
+  Limit, for the record: the schema cannot tell `tx.py`'s clear from the same statement run inside an assistant
+  transaction; the agent runtime (Phase 6) never runs SQL itself, only services.

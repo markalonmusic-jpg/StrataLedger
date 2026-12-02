@@ -980,3 +980,6 @@ area 18 O6)?
 - **Amendment 2026-11-25 (pointer, Area 21 revision; owner A21-Q9): [Updated: the pointer above said Q9 open; it is answered.]** A mid-month go-live is allowed: the conversion posts the day before go-live and Special cutoff closes through that day; the full close still happens at month end.
 
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q13g; Planning reading, owner may correct): Opening Balance Equity on the close checklist.** While Opening Balance Equity is open, a non-zero balance shows as an open item on the close checklist until an Admin turns the account off (needs a zero balance); see Area 21 §5.
+- **Amendment 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes a
+  `fiscal_period` or a `period_status_history` row (`*_never_by_agent_*`, replace writes included); periods are made at
+  setup and by the year upkeep, and closed or reopened by people.

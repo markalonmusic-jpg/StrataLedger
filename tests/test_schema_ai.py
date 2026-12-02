@@ -355,6 +355,7 @@ def test_a_master_only_actor_still_writes_with_no_origin(fresh_company):
 def test_the_audit_context_never_holds_an_agent_without_a_run(conn):
     assert rejects(conn, "UPDATE audit_context SET origin = 'Agent', agent_run_id = NULL WHERE id = 1")
     assert not rejects(conn, "UPDATE audit_context SET origin = 'Agent', agent_run_id = 7 WHERE id = 1")
+    assert not rejects(conn, "UPDATE audit_context SET origin = NULL, agent_run_id = NULL WHERE id = 1")   # tx.py's clear
     assert not rejects(conn, "UPDATE audit_context SET origin = 'Human', agent_run_id = NULL WHERE id = 1")
 
 

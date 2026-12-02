@@ -97,13 +97,17 @@ class AuditStamp:
                          (self.context.origin, self.context.agent_run_id))
 
     def end(self, conn):
-        """Cleared before COMMIT, so a user never leaks into a later write."""
+        """Cleared before COMMIT, so a user never leaks into a later write. In the company file every stamp column is
+        cleared in one statement: while the origin is 'Agent' that is the only change the schema allows
+        (audit_context_agent_stamp_locked, owner 2026-12-02 12:35)."""
+        if self.company:
+            conn.execute("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_version_tag = NULL, "
+                         "origin = NULL, agent_run_id = NULL WHERE id = 1")
+            return
         conn.execute(
             "UPDATE audit_context SET user_id = NULL, terminal_id = NULL, "
             "software_version_tag = NULL WHERE id = 1"
         )
-        if self.company:
-            conn.execute("UPDATE audit_context SET origin = NULL, agent_run_id = NULL WHERE id = 1")
 
 
 def read_connection(db_path):

@@ -624,3 +624,9 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
   (`approval_request_columns_never_by_agent`): `chain_json`, `amount_cents` and the rest; `completed_at` moves only
   with that cancel. A changed entry amount cancels the request and raises a new one; it never edits the old one.
   People's normal paths (the approvals service) are unchanged.
+- **Amendment 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes an
+  `approval_policy` (`approval_policy_never_by_agent_*`). It writes `journal_line` rows only on its own draft entries
+  (origin 'Agent', not posted): never on a person's entry or a posted one, never moving a line between entries, and
+  never onto an existing line id (`journal_line_agent_own_draft_*`; a replace write would delete another entry's
+  line). A person still edits any draft's lines, the assistant's preview included. Project scope and the use of
+  approval limits stay in the service layer.

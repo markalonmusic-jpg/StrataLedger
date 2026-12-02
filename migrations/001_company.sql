@@ -9315,6 +9315,119 @@ CREATE TRIGGER ai_removal_term_never_by_agent_delete
 BEFORE DELETE ON ai_removal_term WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
 BEGIN SELECT RAISE(ABORT, 'The assistant never changes AI settings, roles or permissions'); END;
 
+-- The assistant's second wall (owner 2026-12-02 12:35, decisions v174).
+-- 1. Every assistant guard keys on audit_context.origin, so while it is 'Agent' nobody changes who is writing: the
+-- origin, user and agent run stay as tx.py stamped them. The one way out is tx.py's own clear before COMMIT, which
+-- empties every stamp column in one statement. The stamp row is never replaced (it is inserted once, above).
+CREATE TRIGGER audit_context_agent_stamp_locked
+BEFORE UPDATE ON audit_context
+WHEN OLD.origin IS 'Agent'
+ AND (NEW.origin IS NOT OLD.origin OR NEW.user_id IS NOT OLD.user_id OR NEW.agent_run_id IS NOT OLD.agent_run_id
+      OR NEW.id IS NOT OLD.id)
+ AND NOT (NEW.id IS OLD.id AND NEW.origin IS NULL AND NEW.user_id IS NULL AND NEW.agent_run_id IS NULL
+          AND NEW.terminal_id IS NULL AND NEW.software_version_tag IS NULL)
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes who is writing'); END;
+
+CREATE TRIGGER audit_context_no_replace
+BEFORE INSERT ON audit_context
+WHEN EXISTS (SELECT 1 FROM audit_context)
+BEGIN SELECT RAISE(ABORT, 'audit_context has one row; it is never replaced'); END;
+
+-- 2. The assistant's writer never changes the company's controls: settings, approval policies, periods and their
+-- history, bank accounts and chain keys (a replace write is an insert or an update first, so it is refused too).
+CREATE TRIGGER company_settings_never_by_agent_insert
+BEFORE INSERT ON company_settings WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER company_settings_never_by_agent_update
+BEFORE UPDATE ON company_settings WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER company_settings_never_by_agent_delete
+BEFORE DELETE ON company_settings WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER approval_policy_never_by_agent_insert
+BEFORE INSERT ON approval_policy WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER approval_policy_never_by_agent_update
+BEFORE UPDATE ON approval_policy WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER approval_policy_never_by_agent_delete
+BEFORE DELETE ON approval_policy WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER fiscal_period_never_by_agent_insert
+BEFORE INSERT ON fiscal_period WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER fiscal_period_never_by_agent_update
+BEFORE UPDATE ON fiscal_period WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER fiscal_period_never_by_agent_delete
+BEFORE DELETE ON fiscal_period WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER period_status_history_never_by_agent_insert
+BEFORE INSERT ON period_status_history WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER period_status_history_never_by_agent_update
+BEFORE UPDATE ON period_status_history WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER period_status_history_never_by_agent_delete
+BEFORE DELETE ON period_status_history WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER bank_account_never_by_agent_insert
+BEFORE INSERT ON bank_account WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER bank_account_never_by_agent_update
+BEFORE UPDATE ON bank_account WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER bank_account_never_by_agent_delete
+BEFORE DELETE ON bank_account WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER ledger_chain_key_never_by_agent_insert
+BEFORE INSERT ON ledger_chain_key WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER ledger_chain_key_never_by_agent_update
+BEFORE UPDATE ON ledger_chain_key WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+CREATE TRIGGER ledger_chain_key_never_by_agent_delete
+BEFORE DELETE ON ledger_chain_key WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes company settings, periods, bank accounts or chain keys'); END;
+
+-- 3. The assistant's writer writes journal lines only on its own draft entries (origin 'Agent', not posted): never
+-- on a person's entry, and never on a posted one (the posted-line locks refuse that for everyone). Its replace writes
+-- are closed too: an insert onto an existing line id, or a line id change, would delete another entry's line.
+CREATE TRIGGER journal_line_agent_own_draft_insert
+BEFORE INSERT ON journal_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = NEW.entry_id AND origin = 'Agent' AND is_posted = 0)
+      OR EXISTS (SELECT 1 FROM journal_line WHERE line_id = NEW.line_id))
+BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
+CREATE TRIGGER journal_line_agent_own_draft_update
+BEFORE UPDATE ON journal_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = OLD.entry_id AND origin = 'Agent' AND is_posted = 0)
+      OR NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = NEW.entry_id AND origin = 'Agent' AND is_posted = 0)
+      OR NEW.line_id IS NOT OLD.line_id)
+BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
+CREATE TRIGGER journal_line_agent_own_draft_delete
+BEFORE DELETE ON journal_line WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND NOT EXISTS (SELECT 1 FROM journal_entry WHERE entry_id = OLD.entry_id AND origin = 'Agent' AND is_posted = 0)
+BEGIN SELECT RAISE(ABORT, 'The assistant makes and posts only its own entries'); END;
+
 -- Area 9: units and material codes are never deleted, only made inactive (integrity, like approval_request's).
 CREATE TRIGGER unit_of_measure_no_delete
 BEFORE DELETE ON unit_of_measure

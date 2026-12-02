@@ -10,7 +10,8 @@ import sqlite3
 import pytest
 
 import modules.database as database
-from tests.ledger_helpers import ensure_period, make_account, make_contact, post, set_period_closed
+from tests.ledger_helpers import (ensure_period, ensure_test_chain_key, make_account, make_contact, post,
+                                  set_period_closed)
 from tests.test_schema_area12 import bank, line, stated
 from tests.test_schema_replan import insert, insert_sql
 
@@ -21,6 +22,8 @@ FROZEN = "An entry made by the assistant keeps its origin, and no entry becomes 
 PAYS = "The assistant never pays or records a pay run"
 APPROVES = "The assistant never approves"
 BANK = "A bank or card line never posts as the assistant's"
+CLEAR = ("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_version_tag = NULL, "
+         "origin = NULL, agent_run_id = NULL WHERE id = 1")   # tx.py's clear before COMMIT
 
 
 @pytest.fixture
@@ -70,11 +73,11 @@ def post_error(conn, entry_id):
 
 def auto_post_error(conn, entry_id):
     """The assistant posts it by itself: the writer in audit_context is 'Agent', as tx.py sets it."""
-    conn.execute("UPDATE audit_context SET user_id = 3, origin = 'Agent', agent_run_id = 1 WHERE id = 1")
+    as_agent(conn)
     try:
         return post_error(conn, entry_id)
     finally:
-        conn.execute("UPDATE audit_context SET user_id = NULL, origin = NULL, agent_run_id = NULL WHERE id = 1")
+        conn.execute(CLEAR)
 
 
 def is_posted(conn, entry_id):
@@ -175,7 +178,17 @@ def test_posting_cannot_relabel_an_assistant_entry_to_skip_the_guards(conn):
 # --- never pays, never approves -------------------------------------------------------------------------------------
 
 def as_agent(conn):
+    """The assistant's writer, as tx.py stamps it. A company has its chain key from setup (companies.py); the test
+    company gets its key here, before the assistant writes, since the assistant never adds one."""
+    ensure_test_chain_key(conn)
+    conn.execute(CLEAR)
     conn.execute("UPDATE audit_context SET user_id = 3, origin = 'Agent', agent_run_id = 1 WHERE id = 1")
+
+
+def as_human(conn):
+    """A person's writer: tx.py clears the assistant's stamp before COMMIT, and the next transaction stamps a person."""
+    conn.execute(CLEAR)
+    conn.execute("UPDATE audit_context SET user_id = 1, origin = 'Human' WHERE id = 1")
 
 
 def payment_sql(conn):
@@ -187,7 +200,7 @@ def test_the_assistant_never_records_a_payment(conn):
     sql = payment_sql(conn)
     as_agent(conn)
     assert refusal(conn, *sql) == PAYS
-    conn.execute("UPDATE audit_context SET origin = 'Human' WHERE id = 1")
+    as_human(conn)
     assert refusal(conn, *sql) is None
 
 
@@ -196,7 +209,7 @@ def test_the_assistant_never_starts_a_pay_run(conn):
     sql = insert_sql("pay_run", run_number="PR-1", bank_account_id=bank_id)
     as_agent(conn)
     assert refusal(conn, *sql) == PAYS
-    conn.execute("UPDATE audit_context SET origin = 'Human' WHERE id = 1")
+    as_human(conn)
     assert refusal(conn, *sql) is None
 
 
@@ -228,7 +241,7 @@ def test_the_assistant_never_approves(conn):
     sql = approval_sql(conn)
     as_agent(conn)
     assert refusal(conn, *sql) == APPROVES
-    conn.execute("UPDATE audit_context SET origin = 'Human' WHERE id = 1")
+    as_human(conn)
     assert refusal(conn, *sql) is None
 
 
@@ -276,5 +289,5 @@ def test_the_assistant_never_matches_a_bank_line(conn):
     _, sql = matched(conn, "Human")
     as_agent(conn)
     assert refusal(conn, *sql) == BANK
-    conn.execute("UPDATE audit_context SET origin = 'Human' WHERE id = 1")
+    as_human(conn)
     assert refusal(conn, *sql) is None

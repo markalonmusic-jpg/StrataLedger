@@ -906,3 +906,5 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
   after review may post it to a bank or card account, and may match a statement line to it.
 - **Amended 2026-12-02 (verifier findings on 579beba, owner 09:10):** the assistant's writer also never releases or
   removes a match (`bank_statement_match_never_agent_update`, `_delete`); a person still releases one.
+- **Amended 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes a
+  `bank_account` (`bank_account_never_by_agent_*`, replace writes included); people keep the bank accounts service.
