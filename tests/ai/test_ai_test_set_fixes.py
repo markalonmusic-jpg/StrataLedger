@@ -315,7 +315,6 @@ def test_the_forms_largest_first():
     sizes = [len(json.dumps(claude_reply_schema(SF.form_reply_schema("vendor_bill", f)))) for f in SF.FORMS]
     assert sizes == sorted(sizes, reverse=True) and len(set(sizes)) == len(sizes)
     assert SF.form_reply_schema("vendor_bill", "compact_lines") == F.reply_schema("vendor_bill")
-    assert SF.ACCEPTED_FORMS == {}                       # set after the owner reports the probe
 
 
 def as_form(document, form):
@@ -417,6 +416,7 @@ def test_an_accepted_form_is_sent_and_its_reply_mapped_back(monkeypatch, adapter
 
 
 def test_no_accepted_form_sends_the_contract_schema(monkeypatch):
+    monkeypatch.setattr(SF, "ACCEPTED_FORMS", {})
     wire = Wire(claude_body(json.dumps({"document": BILL})))
     read_document(ClaudeReader("m-1", FakeKeyStore("k-1"), transport=wire), PDF, "application/pdf", today=TODAY,
                   type_hint="vendor_bill")

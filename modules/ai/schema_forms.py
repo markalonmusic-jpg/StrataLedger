@@ -27,8 +27,14 @@ CONTRACT_FORM = COMPACT_LINES
 PRINTED_SUFFIX = "_printed"
 
 # The largest form the provider accepted for a type, as the owner reports the probe: (provider, type code) -> form.
-# Empty until then, so every reader sends the contract form (and Claude falls back to the plain-JSON text form).
-ACCEPTED_FORMS = {}
+# Claude, the owner's probe of 2026-12-02 1:24 AM PT (claude-haiku-5-5, strict mode): per_value_lines and
+# compact_lines refused as "compiled grammar is too large" for every type, no_page refused for vendor_intake too.
+# Gemini was not probed, so it sends the contract form. A type not listed sends the contract form.
+ACCEPTED_FORMS = {
+    ("claude", "vendor_bill"): NO_PAGE,
+    ("claude", "delivery_ticket"): NO_PAGE,
+    ("claude", "vendor_intake"): NO_PAGE_FOUND,
+}
 
 FORM_TYPES = tuple(F.DOCUMENT_TYPES)
 

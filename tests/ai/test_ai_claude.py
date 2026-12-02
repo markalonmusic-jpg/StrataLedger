@@ -14,6 +14,7 @@ import pytest
 from modules.ai import claude as C
 from modules.ai import fields as F
 from modules.ai import https as H
+from modules.ai import schema_forms as SCHEMA_FORMS
 from modules.ai import statement_fields as SF
 from modules.ai.ai_key import FakeKeyStore
 from modules.ai.instructions import CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, READER_INSTRUCTIONS
@@ -60,7 +61,8 @@ def _walk(schema):
 
 # --- The request ------------------------------------------------------------------------------------------------
 
-def test_a_pdf_is_one_messages_call_with_a_document_block_the_system_prompt_and_a_json_schema():
+def test_a_pdf_is_one_messages_call_with_a_document_block_the_system_prompt_and_a_json_schema(monkeypatch):
+    monkeypatch.setattr(SCHEMA_FORMS, "ACCEPTED_FORMS", {})     # the contract form; the probe's forms: build prompt 8
     transport = Recorder((200, fixture("claude_message_reply.json")))
     reader(transport).read_document(F.reply_schema("vendor_bill"), PDF, "application/pdf", "vendor_bill")
     (request,) = transport.requests
