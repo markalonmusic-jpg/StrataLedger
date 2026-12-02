@@ -75,9 +75,21 @@ def _known_refusal(error):
     if error.code != 400:
         return b""
     try:
-        return GRAMMAR_MARK if grammar_too_large(error.read(_MAX_ERROR_BODY)) else b""
+        return GRAMMAR_MARK if schema_refused(error.read(_MAX_ERROR_BODY)) else b""
     except Exception:  # noqa: BLE001  (a body that cannot be read is no body)
         return b""
+
+
+def schema_refused(raw):
+    """True for a 400 body that refuses the reply schema: Claude's grammar too large or schema too complex, or
+    OpenAI's invalid_json_schema code (structured-outputs guide, read 2026-12-02). The marker above counts too."""
+    if grammar_too_large(raw):
+        return True
+    try:
+        error = json.loads(raw)["error"]
+        return error.get("code") == "invalid_json_schema"
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return False
 
 
 def grammar_too_large(raw):

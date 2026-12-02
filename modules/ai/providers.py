@@ -1,14 +1,15 @@
 """Choosing the reader for a provider (build prompt 4, section 2 item 4).
 
-`reader_for(provider, model, key_source, **options)` returns a GeminiReader or a ClaudeReader; an unknown name is a
-ValueError. Each provider has its own key entry per company: `key_ref(provider, company_ref)` names it, so a
-company's Gemini key and Claude key never replace each other in the credential store.
+`reader_for(provider, model, key_source, **options)` returns a GeminiReader, a ClaudeReader or an OpenAIReader (build
+prompt 10); an unknown name is a ValueError. Each provider has its own key entry per company: `key_ref(provider,
+company_ref)` names it, so one provider's key never replaces another's in the credential store.
 """
 from modules.ai.claude import ClaudeReader
 from modules.ai.gemini import GeminiReader
+from modules.ai.openai import OpenAIReader
 
-PROVIDERS = {"gemini": GeminiReader, "claude": ClaudeReader}
-DISPLAY_NAMES = {"gemini": "Google Gemini", "claude": "Anthropic Claude"}
+PROVIDERS = {"gemini": GeminiReader, "claude": ClaudeReader, "openai": OpenAIReader}
+DISPLAY_NAMES = {"gemini": "Google Gemini", "claude": "Anthropic Claude", "openai": "OpenAI"}
 
 
 def reader_for(provider, model, key_source, **options):
