@@ -30,7 +30,7 @@ passed on as it came, a repeated key included, and the validator, which checks e
 
 A 400 saying the grammar is too large or the schema too complex is sent once more
 without `output_config`, the schema as text in the system
-prompt. That happens at most once per call, and the reader then goes straight to the text form for the same
+prompt; that plain reply is taken when it holds exactly one JSON object (reply_text.one_object, build prompt 14). That happens at most once per call, and the reader then goes straight to the text form for the same
 model and document type.
 
 A reply cut at `max_tokens` is "This file is too long to read in one go." (no retry); a `refusal` has its own
@@ -51,6 +51,7 @@ from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLA
                                      TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import _once as _once_or_refuse, accepted_form, form_reply_schema, to_contract
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.reply_text import one_object
 from modules.ai.statement_fields import LINES_CODE, STATEMENT
 
 BASE_URL = "https://api.anthropic.com/v1"
@@ -331,14 +332,15 @@ class ClaudeReader(ReaderProvider):
         schema = json.dumps(body["output_config"]["format"]["schema"], separators=(",", ":"))
         as_text = dict(body, system=body["system"] + [{"type": "text", "text": CLAUDE_SCHEMA_TEXT + schema}])
         del as_text["output_config"]
-        known = key in self._too_large
-        status, raw = self._post(url, as_text if known else body)
-        if not known and status == 400 and grammar_too_large(raw):
+        plain = key in self._too_large
+        status, raw = self._post(url, as_text if plain else body)
+        if not plain and status == 400 and grammar_too_large(raw):
             self._too_large.add(key)
+            plain = True
             status, raw = self._post(url, as_text)     # the only retry of this kind
         if status != 200:
             raise status_error(status)
-        return self._parse_reply(raw, form)
+        return self._parse_reply(raw, form, plain=plain)
 
     def _post(self, url, body):
         return self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"), TIMEOUT_SECONDS)
@@ -351,7 +353,7 @@ class ClaudeReader(ReaderProvider):
                 "content-type": "application/json"}
 
     @staticmethod
-    def _parse_reply(raw, form=None):
+    def _parse_reply(raw, form=None, plain=False):
         data = load_json(raw)
         if not isinstance(data, dict):
             raise ProviderError(NO_REPLY)
@@ -367,6 +369,8 @@ class ClaudeReader(ReaderProvider):
                        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
         if not text:
             raise ProviderError(NO_REPLY)
+        if plain:                                      # the plain-JSON fallback: one object taken (build prompt 14)
+            text = one_object(text) or text
         return ProviderReply(map_reply(_in_contract_form(text, form)), *_tokens(data))
 
     # --- models and the key test ---------------------------------------------------------------------------------

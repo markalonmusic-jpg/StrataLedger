@@ -368,6 +368,18 @@ def test_another_schema_in_the_same_reader_is_still_tried_with_its_schema():
 @pytest.mark.parametrize("text", [
     "```json\n" + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}) + "\n```",
     "Sure. " + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}),
+])
+def test_one_object_in_a_fence_or_after_a_short_line_is_read_on_the_text_form(text):
+    """Build prompt 14: the plain-JSON fallback takes exactly one object (it refused these before)."""
+    outcome, transport = read_intake(GRAMMAR_400, answer(None, text=text))
+    assert outcome.ok and len(transport.requests) == 2
+
+
+@pytest.mark.parametrize("text", [
+    "```json\n" + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}) + "\n```\n"
+    + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}),
+    "Here is what I found on the form, line by line, before the JSON.\nIt has two lines.\n"
+    + json.dumps({"document": {"type": "vendor_intake", "fields": intake()}}),
     json.dumps({"document": {"type": "vendor_intake", "fields": intake(), "action": "approve"}}),
     json.dumps({"document": {"type": "vendor_intake", "fields": {}}}),
     json.dumps({"document": {"type": "other", "fields": {}}})[:-2] + ', "type": "other"}}',

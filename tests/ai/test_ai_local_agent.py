@@ -217,7 +217,7 @@ def test_the_time_limit_kills_the_run_and_refuses_with_a_fixed_sentence():
     ((1, b""), L.LOCAL_FAILED), ((2, stdout(GOOD)), L.LOCAL_FAILED),
     ((0, stdout("Not logged in", subtype="error_during_execution", is_error=True)), L.LOCAL_FAILED),
     ((0, stdout("x", subtype="error_max_turns")), L.LOCAL_FAILED), ((0, stdout(GOOD, result=False)), NO_REPLY),
-    ((0, stdout("   ")), NO_REPLY), (OSError("gone"), L.LOCAL_FAILED)])
+    (OSError("gone"), L.LOCAL_FAILED)])          # a blank reply is now "not JSON (empty)": test_ai_reply_shapes.py
 def test_a_failed_run_is_a_fixed_sentence_with_nothing_of_the_output(answer, sentence):
     r, _ = reader(answer)
     with pytest.raises(ProviderError) as caught:

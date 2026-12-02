@@ -19,9 +19,13 @@ The instruction and the reply schema are the Claude adapter's own (claude.py: CL
 the small schema), and the reply is mapped back and goes through the same validator, with its one retry. The reply
 is plain JSON with the schema as text (CLAUDE_SCHEMA_TEXT), not `--json-schema`: the docs say that output appears
 "after the agent completes its workflow" and do not say whether it needs a tool that the tools-off flags remove, so
-the plain form (the Claude adapter's own fallback form) is used until a hand-run smoke test shows otherwise. Usage: the tokens the tool reports in its result line (input, cache
-creation and cache read counted as input); the cost is computed at the price table's API price for the model
-(ports.PRICE_PROVIDER), so the caps work the same way.
+the plain form (the Claude adapter's own fallback form) is the default. Build prompt 14: `json_schema=True` (the
+smoke tool's --cc-json-schema, opt-in) sends it through --json-schema with every tools-off flag kept and reads
+`structured_output`; neither the docs nor `claude --help` say it needs a tool. A plain reply holding exactly one
+JSON object (alone, in one fence, or with one short line of prose around it) is taken (reply_text.one_object); any
+other reply goes to the validator, whose "not JSON" reason names its shape only. Usage: the tokens the tool reports
+in its result line (input, cache creation and cache read counted as input); the cost is computed at the price
+table's API price for the model (ports.API_PROVIDER), so the caps work the same way.
 
 Claude Code: documentation read 2026-12-02; version found on this computer: 2.1.332 (`claude --version`), flags
 checked against `claude --help` on this computer the same day.
@@ -78,6 +82,7 @@ from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, LO
                                      STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
 from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.reply_text import one_object
 
 COMMAND = "claude"
 TIME_LIMIT_SECONDS = 120              # planning figure (prompt 11, Part A item 5)
@@ -94,7 +99,6 @@ LOCAL_NOT_FOUND = "Claude Code was not found on this computer. Install it here, 
 LOCAL_NOT_SIGNED_IN = "Claude Code on this computer is not signed in. Sign in to Claude Code, then try again."
 LOCAL_TIMED_OUT = "Claude Code did not finish within 120 seconds, so the read was stopped."
 LOCAL_FAILED = "Claude Code on this computer could not read the file. Try again later."
-_FENCE = re.compile(r"\A```(?:json)?\s*\n(.*)\n```\s*\Z", re.DOTALL)
 _VERSION = re.compile(r"\b(\d+\.\d+\.\d+[0-9A-Za-z.\-]*)")
 
 
@@ -178,23 +182,26 @@ class ClaudeCodeReader(ReaderProvider):
 
     def __init__(self, model, key_source=None, *, command=None, runner=local_run.run, folder=local_run.empty_folder,
                  environment=local_run.child_environment, find=local_run.find_command,
-                 time_limit=TIME_LIMIT_SECONDS):
+                 time_limit=TIME_LIMIT_SECONDS, json_schema=False):
         if model_id(model) is None:
             raise ValueError("A model id is letters, digits, dot, dash and underscore")
         self._model = model_id(model)
         self._command, self._find = command, find
         self._runner, self._folder, self._environment = runner, folder, environment
         self._time_limit = time_limit
+        self._json_schema = bool(json_schema)           # opt-in: the smoke tool's --cc-json-schema (prompt 14)
 
     def __repr__(self):
         return f"ClaudeCodeReader(model={self._model!r})"
 
-    def command_line(self, system_text):
-        """The argv for one call, without the document (it goes on stdin)."""
+    def command_line(self, system_text, json_schema=None):
+        """The argv for one call, without the document (it goes on stdin). With `json_schema` (the opt-in, build
+        prompt 14) the reply schema goes through Claude Code's own --json-schema; every tools-off flag stays."""
         command = self._command or self._find(COMMAND)
         if not command:
             raise ProviderError(LOCAL_NOT_FOUND)
-        return [command, "-p", *STREAM, "--model", self._model, "--system-prompt", system_text, *TOOLS_OFF]
+        schema = ("--json-schema", json.dumps(json_schema, separators=(",", ":"))) if json_schema is not None else ()
+        return [command, "-p", *STREAM, "--model", self._model, "--system-prompt", system_text, *schema, *TOOLS_OFF]
 
     def build_message(self, content):
         """The one stdin line: a user message with the content blocks (the SDK's streaming-input shape)."""
@@ -221,15 +228,17 @@ class ClaudeCodeReader(ReaderProvider):
 
     def _read(self, schema, content, text, retry_note, file_bytes, mime_type):
         small = claude_reply_schema(schema)
-        system = "\n\n".join([CLAUDE_INSTRUCTIONS, reply_guide(schema),
-                              CLAUDE_SCHEMA_TEXT + json.dumps(small, separators=(",", ":"))])
+        parts = [CLAUDE_INSTRUCTIONS, reply_guide(schema)]
+        if not self._json_schema:                      # the schema as text, unless --json-schema carries it
+            parts.append(CLAUDE_SCHEMA_TEXT + json.dumps(small, separators=(",", ":")))
         content = list(content) + ([{"type": "text", "text": text}] if text else []) \
             + ([{"type": "text", "text": retry_note}] if retry_note else [])
-        reply = self._call(system, content, file_bytes, mime_type)
+        reply = self._call("\n\n".join(parts), content, file_bytes, mime_type,
+                           small if self._json_schema else None)
         return ProviderReply(map_reply(reply.text), reply.input_tokens, reply.output_tokens)
 
-    def _call(self, system, content, file_bytes, mime_type):
-        argv = self.command_line(system)
+    def _call(self, system, content, file_bytes, mime_type, json_schema=None):
+        argv = self.command_line(system, json_schema)
         stdin = self.build_message(content)
         with self._folder(mime_type, file_bytes) as (folder, _document):
             try:
@@ -271,11 +280,15 @@ def parse_output(code, out):
         raise ProviderError(DECLINED)
     if code or result.get("is_error") or result.get("subtype") != "success":
         raise ProviderError(LOCAL_FAILED)
+    structured = result.get("structured_output")
+    if isinstance(structured, dict):                 # --json-schema: the validated object (opt-in, prompt 14)
+        return ProviderReply(json.dumps(structured), *tokens)
     text = result.get("result")
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str):
         raise ProviderError(NO_REPLY)
-    fenced = _FENCE.match(text.strip())
-    return ProviderReply(fenced.group(1) if fenced else text.strip(), *tokens)
+    # Exactly one JSON object, alone, in one fence or with one short line of prose around it, is taken (prompt 14);
+    # anything else goes on as it came, and the validator says "not JSON" with its shape (empty, two objects, ...).
+    return ProviderReply(one_object(text) or text, *tokens)
 
 
 def _tokens(result):

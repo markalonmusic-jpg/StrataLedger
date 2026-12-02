@@ -33,6 +33,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from modules.ai import fields as F
+from modules.ai.reply_text import shape_of
 
 MAX_REPLY_CHARS = 500_000
 COULD_NOT_READ = "This file could not be read. Type it in; the file is attached."
@@ -253,8 +254,8 @@ def _load_reply(raw):
         return json.loads(raw, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constants)
     except _Refused:
         raise
-    except (ValueError, RecursionError):
-        raise _Refused("reply", "is not JSON", NOT_JSON) from None
+    except (ValueError, RecursionError):              # why, by its shape only, never its text (build prompt 14)
+        raise _Refused("reply", f"is not JSON ({shape_of(raw) or 'not one object'})", NOT_JSON) from None
 
 
 def _no_duplicate_keys(pairs):

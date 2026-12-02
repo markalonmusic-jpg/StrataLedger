@@ -26,7 +26,11 @@ The owner runs it by hand with MADE-UP documents only:
   --detect prints "Found, signed in", "Found, not signed in" or "Not found", and the version, from Claude Code's own
   version and status commands (no model call). A single file or --batch first checks the same and stops before any
   read when Claude Code is not found or not signed in. --list-models, --probe-schema, --show-schema, --categorize,
-  --set-key and --delete-key are not available for it.
+  --set-key and --delete-key are not available for it. --cc-json-schema (build prompt 14, opt-in) sends the reply
+  schema through Claude Code's own --json-schema, with every tool still off; without it the reply is plain JSON.
+* A reply that is not JSON prints why by its shape only, never its text (empty, text before the JSON, text after it,
+  wrapped in a code fence, cut off, more than one JSON object, no JSON object), on the "Detail:" line and in the
+  batch summary's "first reason".
 * --provider codex-local (build prompt 13) reads through the Codex installed on this computer (on the PATH or inside
   the ChatGPT VS Code extension), with the person's own sign-in, locked down as far as it goes
   (modules/ai/codex_agent.py). The same three uses as claude-code-local; --detect also prints the tools still on
@@ -132,6 +136,9 @@ def _arguments(argv):
     parser.add_argument("--model", help="the model id to use (see --list-models)")
     parser.add_argument("--fallback-model",
                         help="the same provider's stronger model, tried once when a document read is refused")
+    parser.add_argument("--cc-json-schema", action="store_true",
+                        help="claude-code-local only: send the reply schema through Claude Code's --json-schema "
+                             "(every tool still off; build prompt 14)")
     parser.add_argument("--type", choices=TYPES, help="the document type, as a drop place would suggest it")
     parser.add_argument("--account-last4", help="the chosen account's last 4 digits (bank_statement only)")
     parser.add_argument("--schema-style", choices=SCHEMA_STYLES, default="responseJsonSchema",
@@ -179,6 +186,8 @@ def _key_store(args):
 
 def _reader(args, store, model):
     options = {"schema_style": args.schema_style} if args.provider == "gemini" else {}
+    if args.provider == "claude_code_local" and args.cc_json_schema:
+        options = {"json_schema": True}
     reader = reader_for(args.provider, model, store, **options)
     transport = getattr(reader, "_transport", None)
     if transport is not None:
@@ -587,6 +596,9 @@ def main(argv=None):
         return 2
     if args.detect and not local:
         print("--detect is for --provider claude-code-local or codex-local. Nothing was sent.")
+        return 2
+    if args.cc_json_schema and args.provider != "claude_code_local":
+        print("--cc-json-schema is for --provider claude-code-local. Nothing was sent.")
         return 2
     if args.categorize is not None:
         return _categorize(args)
