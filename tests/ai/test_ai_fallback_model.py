@@ -42,7 +42,7 @@ def run(two, first, second=None):
 
 def test_a_read_and_a_fallback_model_per_provider():
     assert MODEL_CHOICES == {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5"),
-                             "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
+                             "gemini": ("gemini-3.1-flash-lite", "gemini-3.8-flash"),
                              "openai": ("gpt-6-luna", "gpt-6.1-sol"),
                              "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5"),   # prompt 11
                              "codex_local": ("gpt-6-luna", "gpt-6.1-sol")}                       # prompt 13
@@ -61,11 +61,26 @@ def test_choosing_an_unknown_provider_is_refused():
         choose_provider(AiSettings(), "mistral")
 
 
-def test_the_seeded_prices_cover_the_read_models_and_two_fallbacks():
-    for provider, (read, fallback) in MODEL_CHOICES.items():
-        assert (api_provider(provider), read) in SEED_PRICES       # Claude Code on this computer: Claude's rows
-    assert ("claude", "claude-sonnet-5-5") in SEED_PRICES and ("openai", "gpt-6.1-sol") in SEED_PRICES
-    assert ("gemini", "gemini-3.5-flash") not in SEED_PRICES          # not on Google's page today: no price, no call
+def test_the_seeded_prices_cover_every_read_and_fallback_model():
+    for provider, (read, fallback) in MODEL_CHOICES.items():      # a local agent uses its API's rows
+        assert (api_provider(provider), read) in SEED_PRICES and (api_provider(provider), fallback) in SEED_PRICES
+
+
+def test_geminis_fallback_is_3_8_flash_at_its_standard_price():
+    """Build prompt 14: 3.8 Flash at its standard price from January 1, 2027 ($1.50 / $7.50), not the lower
+    introductory one, so the estimate errs high."""
+    assert MODEL_CHOICES["gemini"] == ("gemini-3.1-flash-lite", "gemini-3.8-flash")
+    assert SEED_PRICES[("gemini", "gemini-3.8-flash")] == Price(150, 750)
+
+
+def test_geminis_fallback_read_is_priced_and_no_longer_refused(setup):
+    _, context, ports = setup
+    settings = choose_provider(ON, "gemini")
+    ports = replace(ports, settings=InMemorySettings({context.company_id: settings}), prices=InMemoryPrices.seeded())
+    result = RF.read_file(context, ports, FakeProvider(["not json", "not json"]), ports.key, PDF, "application/pdf",
+                          "vendor_bill", fallback_provider=FakeProvider([good_reply()]))
+    assert result.ok and result.refusal == "" and result.fell_back and result.model == "gemini-3.8-flash"
+    assert result.rows[-1].cost_millicents == cost_millicents(Price(150, 750), 1000, 200)
 
 
 # --- When it falls back ---------------------------------------------------------------------------------------------------

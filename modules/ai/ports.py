@@ -58,7 +58,7 @@ class AiSettings:
 # A refused read is tried ONCE more on the fallback model of the SAME provider, never on another provider.
 MODEL_CHOICES = {
     "claude": ("claude-haiku-5-5", "claude-sonnet-5-5"),
-    "gemini": ("gemini-3.1-flash-lite", "gemini-3.5-flash"),
+    "gemini": ("gemini-3.1-flash-lite", "gemini-3.8-flash"),   # 3.8 Flash: "the current Flash" (build prompt 14)
     "openai": ("gpt-6-luna", "gpt-6.1-sol"),
     "claude_code_local": ("claude-haiku-5-5", "claude-sonnet-5-5"),     # Claude Code's own --model flag (prompt 11)
     "codex_local": ("gpt-6-luna", "gpt-6.1-sol"),                        # Codex's own -m flag (prompt 13)
@@ -164,7 +164,8 @@ def estimate_millicents(price, input_tokens, output_tokens, web_searches=0):
 def usage_millicents(price, input_tokens, output_tokens, web_searches=0):
     """The usage row's cost after a call that was made. A call that came back longer than its price covers (its
     estimate was under the threshold, its real prompt over it, and no long rates) is recorded at the short rates,
-    the only figure there is, rather than at nothing."""
+    the only figure there is, rather than at nothing. That can err low; accepted by the architect chat (build prompt
+    14, item 4: prompt 12's answer 3), and no seed row today has a threshold without long rates."""
     try:
         return cost_millicents(price, input_tokens, output_tokens, web_searches)
     except UnpricedCall:
@@ -222,7 +223,7 @@ SEARCH_PRICE_DEFAULTS = {"claude": 1_000}  # planning figure, Admin-editable: An
 # tier where a page lists one. PLANNING FIGURES, read 2026-12-02 from each provider's pricing page; Admin-editable
 # later. Note for the real price table (Area 20 / 18): it needs the same three long-prompt columns.
 #   Anthropic  https://platform.claude.com/docs/en/about-claude/pricing  (Haiku 5.5: prompts up to 100,000 tokens)
-#   Google     https://aistudio.google.com/docs/pricing                   (gemini-3.5-flash is not listed: no row)
+#   Google     https://aistudio.google.com/docs/pricing                   (ai.google.dev/pricing redirects here)
 #   OpenAI     https://developers.openai.com/api/docs/pricing              (short context, up to 272K input tokens)
 SEED_PRICES = {
     # $0.10 / $0.50 up to 100,000 tokens; "for prompts over 100,000 tokens" $0.50 / $2.50. Planning figure, read 2026-12-02
@@ -231,6 +232,10 @@ SEED_PRICES = {
     ("claude", "claude-sonnet-5-5"): Price(200, 1_000),        # $2 / $10, no long tier ("full 1M ... at standard
     #                                                            pricing"). Planning figure, read 2026-12-02
     ("gemini", "gemini-3.1-flash-lite"): Price(25, 150),       # $0.25 / $1.50, no tier. Planning figure, read 2026-12-02
+    # Gemini 3.8 Flash: "$1.50 starting January 1, 2027" input, "$7.50 starting January 1, 2027" output; NOT the
+    # introductory $0.75 / $3.75 "through December 31, 2026", so the estimate errs high (build prompt 14). No prompt-
+    # length tier. Planning figure, read 2026-12-02
+    ("gemini", "gemini-3.8-flash"): Price(150, 750),
     # Short context (<=272K input tokens) $0.10 / $0.50; long context (>272K) $0.20 / $0.75. Planning figure, read 2026-12-02
     ("openai", "gpt-6-luna"): Price(10, 50, long_prompt_over_tokens=272_000,
                                     long_input_cents_per_million=20, long_output_cents_per_million=75),
@@ -238,7 +243,8 @@ SEED_PRICES = {
     ("openai", "gpt-6.1-sol"): Price(200, 1_000, long_prompt_over_tokens=272_000,
                                      long_input_cents_per_million=400, long_output_cents_per_million=1_500),
 }
-# OpenAI's threshold is read as 272,000 tokens (the page says "272K"); the lower reading errs high.
+# OpenAI's threshold is read as 272,000 tokens (the page says "272K"); the lower reading errs high. That reading and
+# the whole-call rule for OpenAI's long tier were accepted by the architect chat (build prompt 14, item 4).
 
 
 @dataclass
