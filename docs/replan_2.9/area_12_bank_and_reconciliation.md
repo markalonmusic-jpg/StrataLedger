@@ -895,3 +895,9 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
 - **Amended 2026-12-02 (planning reading 02:40, carried into the "AI and vendor enablers" slice):** a finished
   import's lines also keep their `external_id` and `fingerprint` (identity, not coding), like amount and date
   (`bank_statement_line_finished_import_update`). `description`, `payee_text` and `check_number` stay editable (coding).
+- **Amended 2026-12-02 (owner 12/01 23:50, recorded 12/02 00:55; "AI and vendor enablers" part 2):** a bank or card
+  line never posts with origin 'Agent'. A line posts by itself only on an exact match or the company's own rule; a guess
+  waits for a person and offers to save a rule. Guards: an 'Agent' entry never posts to a bank or card account
+  (`journal_entry_post_agent_bank_account`), and no statement line is matched to an 'Agent' entry or matched by the
+  assistant (`bank_statement_match_never_agent`). Example: a $38.12 card line "SHELL OIL 5521" with no rule, which the
+  assistant would code as Fuel, waits for a person.

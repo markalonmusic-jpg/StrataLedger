@@ -582,3 +582,16 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
 - **Amendment 2026-11-25 (pointer, Area 19 draft): 'Payroll import' row.** Area 19 reviews the exact mapped rows through a stored `review_digest` (always on); when this row is ON the entry posts on final approval, and any row, mapping or batch change after review voids the review and the approval (Area 19 §5). Planning proposal, owner may revise.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): row version.** `row_version` and the stale-save refusal are Area 21 §3 (`tx.update_versioned`, `StaleVersionError`, mapped to `conflict`; insert-only tables exempt). Applies to `approval_kind`, `approval_policy` and `approval_request` (Area 21 §3).
+- **Amendment 2026-12-02 (owner 2026-12-01 20:40; "AI and vendor enablers" part 2): assistant auto-post.** A new
+  Company control, OFF by default (`ai_setting.assistant_auto_post`, with `assistant_auto_post_limit_cents`, default
+  $500.00 per entry): an entry with origin 'Agent' whose checks all pass may post by itself, shown "Posted by assistant"
+  and listed in a "Posted by assistant" review list. Guards when the assistant posts by itself (the writer in
+  `audit_context` is 'Agent'): the control must be on (`journal_entry_post_agent_control_off`) and the entry's total
+  within the limit (`journal_entry_post_agent_over_limit`). A person posting an 'Agent' entry after their OK on the
+  preview is the O5 approval path, not auto-post, and these two don't apply. For every entry: Area 13's open, unlocked period rule;
+  "never when the approval matrix would require approval" stays in the service; an 'Agent' origin is fixed from
+  creation and no entry becomes 'Agent' later (`journal_entry_agent_origin_frozen`); the assistant never approves
+  (`approval_action_never_by_agent`) and never pays (`payment_never_by_agent_*`, `pay_run_never_by_agent_*`, and no
+  'Agent' entry with source Payment). "The assistant never approves or pays" reads the writer's origin from
+  `audit_context`, which `tx.py` sets. Example: a $240.00 vendor bill whose checks all pass posts by itself; a $610.00
+  bill waits in the Capture inbox for a person.

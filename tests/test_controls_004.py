@@ -156,8 +156,9 @@ def test_new_entry_columns(conn):
     row = entry(conn, entry_id)
     assert row["origin"] == "Human"
     assert {"entry_number", "posted_by", "posted_at", "approved_by", "approved_at"} <= set(row)
-    for origin in ("Agent", "Import", "System"):
+    for origin in ("Import", "System"):
         conn.execute("UPDATE journal_entry SET origin = ? WHERE entry_id = ?", (origin, entry_id))
+    assert entry(conn, make_entry(conn, [], origin="Agent"))["origin"] == "Agent"  # 'Agent' is set at creation (12/01 20:40)
     assert rejects(conn, "UPDATE journal_entry SET origin = 'Robot' WHERE entry_id = ?", (entry_id,))
 
 

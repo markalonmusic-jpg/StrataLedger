@@ -8770,3 +8770,106 @@ BEGIN
         ctx.software_version_tag, ctx.terminal_id, ctx.origin, ctx.agent_run_id
     FROM (SELECT 1) LEFT JOIN audit_context AS ctx ON ctx.id = 1;
 END;
+
+-- "AI and vendor enablers" part 2 (owner 2026-12-01 20:40; 2026-12-02 00:55): the assistant auto-post guards, like
+-- the 'Rule' guards. An entry with origin 'Agent' posts only with the assistant auto-post control on and within the
+-- per-entry limit when the assistant posts it by itself (the writer in audit_context is 'Agent'); a person posting an
+-- 'Agent' entry after their OK on the preview is the approval path (O5), not auto-post. The open, unlocked period rule
+-- is Area 13's, for every entry; "never when the approval matrix would
+-- require approval" stays in the service. Its origin is fixed from creation, so the post guards read OLD.origin (a
+-- 'Rule' entry relabelled while posting meets the Rule guard alone). The assistant never pays or approves
+-- (it is the writer named in audit_context, set by tx.py), and a bank or card line never posts as the assistant's: a
+-- guess waits for a person (owner 12/01 23:50).
+CREATE TRIGGER journal_entry_post_agent_control_off
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND OLD.origin = 'Agent'
+ AND (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'   -- the assistant posting by itself (tx.py)
+ AND COALESCE((SELECT assistant_auto_post FROM ai_setting WHERE id = 1), 0) = 0
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post by assistant: the assistant auto-post control is off');
+END;
+
+CREATE TRIGGER journal_entry_post_agent_over_limit
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND OLD.origin = 'Agent'
+ AND (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'   -- the assistant posting by itself (tx.py)
+ AND (SELECT COALESCE(SUM(debit_cents), 0) FROM journal_line WHERE entry_id = NEW.entry_id)
+     > COALESCE((SELECT assistant_auto_post_limit_cents FROM ai_setting WHERE id = 1), 0)
+BEGIN
+    SELECT RAISE(ABORT, 'Cannot post by assistant: the entry is over the auto-post limit');
+END;
+
+CREATE TRIGGER journal_entry_post_agent_bank_account
+BEFORE UPDATE OF is_posted ON journal_entry
+WHEN NEW.is_posted = 1 AND OLD.is_posted = 0 AND OLD.origin = 'Agent'
+ AND EXISTS (SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id
+             WHERE l.entry_id = NEW.entry_id)
+BEGIN
+    SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s');
+END;
+
+CREATE TRIGGER journal_entry_agent_origin_frozen
+BEFORE UPDATE OF origin ON journal_entry
+WHEN NEW.origin IS NOT OLD.origin AND (OLD.origin = 'Agent' OR NEW.origin = 'Agent')
+ AND OLD.origin IS NOT 'Rule'   -- a 'Rule' entry is already fixed by journal_entry_rule_origin_frozen
+BEGIN
+    SELECT RAISE(ABORT, 'An entry made by the assistant keeps its origin, and no entry becomes the assistant''s later');
+END;
+
+CREATE TRIGGER journal_entry_agent_never_a_payment_insert
+BEFORE INSERT ON journal_entry
+WHEN NEW.origin = 'Agent' AND NEW.source = 'Payment'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never pays or records a pay run');
+END;
+
+CREATE TRIGGER journal_entry_agent_never_a_payment_update
+BEFORE UPDATE OF source, origin ON journal_entry
+WHEN NEW.origin = 'Agent' AND NEW.source = 'Payment'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never pays or records a pay run');
+END;
+
+CREATE TRIGGER payment_never_by_agent_insert
+BEFORE INSERT ON payment
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never pays or records a pay run');
+END;
+
+CREATE TRIGGER payment_never_by_agent_update
+BEFORE UPDATE ON payment
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never pays or records a pay run');
+END;
+
+CREATE TRIGGER pay_run_never_by_agent_insert
+BEFORE INSERT ON pay_run
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never pays or records a pay run');
+END;
+
+CREATE TRIGGER pay_run_never_by_agent_update
+BEFORE UPDATE ON pay_run
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never pays or records a pay run');
+END;
+
+CREATE TRIGGER approval_action_never_by_agent
+BEFORE INSERT ON approval_action
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+BEGIN
+    SELECT RAISE(ABORT, 'The assistant never approves');
+END;
+
+CREATE TRIGGER bank_statement_match_never_agent
+BEFORE INSERT ON bank_statement_match
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+  OR EXISTS (SELECT 1 FROM journal_line AS l JOIN journal_entry AS e ON e.entry_id = l.entry_id
+             WHERE l.line_id = NEW.journal_line_id AND e.origin = 'Agent')
+BEGIN
+    SELECT RAISE(ABORT, 'A bank or card line never posts as the assistant''s');
+END;
