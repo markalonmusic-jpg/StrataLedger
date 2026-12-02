@@ -1,15 +1,17 @@
-"""The three assistant guards the owner settled on 2026-12-02 10:15 (the OWNER? items of ae25bcb).
+"""The assistant guards the owner settled on 2026-12-02 10:15 and 11:25 (the OWNER? items of ae25bcb and f6a2183).
 
 1. The assistant never deletes a payment or a pay run.
 2. The assistant never decides an approval request: it submits a request only as 'Pending', never approves, rejects
-   or reopens one, and may only cancel one (R15: its edit after approval voids the OK). No request is ever replaced,
-   by anyone.
+   or reopens one, and may only cancel a pending or approved one (R15, owner 11:25: an edit made at its user's request
+   goes through approval again). Every other column is read-only for it (owner 11:25): a changed amount cancels the
+   request and raises a new one. No request is ever replaced, by anyone.
 3. Only people (admins) keep the AI removal terms; the assistant never inserts, updates or deletes one.
 People keep their normal permissions on each, and every replace path (INSERT OR REPLACE, UPDATE OR REPLACE) is closed.
 """
 import pytest
 
 from tests.test_schema_ai_guards import AT, PAYS, APPROVES, as_agent, conn, refusal  # noqa: F401 (conn: the fixture)
+from tests.test_roles_schema import make_project
 from tests.test_schema_ai_verifier import PERMS, as_person
 from tests.test_schema_area12 import bank
 from tests.test_schema_replan import insert, make_payment
@@ -87,7 +89,7 @@ def test_the_assistant_never_decides_a_request(conn, status):
     decide = ("UPDATE approval_request SET status = ?, completed_at = ? WHERE request_id = ? AND status = 'Pending'",
               (status, AT, request_id))   # the approvals service's own update
     as_agent(conn)
-    assert refusal(conn, *decide) == APPROVES
+    assert refusal(conn, *decide) in (APPROVES, LOCKED)   # completed_at moves too: either guard may fire first
     assert status_of(conn, request_id) == "Pending"
     as_person(conn)
     assert refusal(conn, *decide) is None   # a person's decision still moves it
@@ -110,15 +112,17 @@ def test_the_assistant_never_reopens_a_decided_request(conn, start):
     request_id = request(conn, start)
     as_agent(conn)
     assert refusal(conn, "UPDATE approval_request SET status = 'Pending', completed_at = NULL WHERE request_id = ?",
-                   (request_id,)) == APPROVES
+                   (request_id,)) in (APPROVES, LOCKED)   # completed_at moves too
     assert status_of(conn, request_id) == start
 
 
-def test_the_assistant_never_turns_a_rejection_into_an_approval(conn):
-    request_id = request(conn, "Rejected")
+@pytest.mark.parametrize("start, to", [("Rejected", "Approved"), ("Approved", "Rejected")])
+def test_the_assistant_never_overturns_a_decision(conn, start, to):
+    """Only the status moves (completed_at stays), so the status guard's own message shows."""
+    request_id = request(conn, start)
     as_agent(conn)
-    assert refusal(conn, "UPDATE approval_request SET status = 'Approved' WHERE request_id = ?",
-                   (request_id,)) == APPROVES
+    assert refusal(conn, "UPDATE approval_request SET status = ? WHERE request_id = ?", (to, request_id)) == APPROVES
+    assert status_of(conn, request_id) == start
 
 
 REPLACE_REQUEST = ("INSERT OR REPLACE INTO approval_request (request_id, document_type, record_type, record_id, "
@@ -140,8 +144,10 @@ def test_a_request_is_never_moved_onto_another(conn, writer):
     decided = request(conn, "Approved")
     pending = request(conn)
     writer(conn)
-    assert refusal(conn, "UPDATE OR REPLACE approval_request SET request_id = ? WHERE request_id = ?",
-                   (decided, pending)) == REQUEST_REPLACE
+    error = refusal(conn, "UPDATE OR REPLACE approval_request SET request_id = ? WHERE request_id = ?",
+                    (decided, pending))
+    # a person gets the replace guard; for the assistant the column lock may fire first (trigger order is not fixed)
+    assert error == REQUEST_REPLACE if writer is as_person else error in (REQUEST_REPLACE, LOCKED)
     assert status_of(conn, decided) == "Approved"
     assert status_of(conn, pending) == "Pending"
 
@@ -149,6 +155,93 @@ def test_a_request_is_never_moved_onto_another(conn, writer):
 def test_a_person_still_submits_any_request(conn):
     as_person(conn)
     assert status_of(conn, request(conn, "Approved")) == "Approved"
+
+
+def test_the_assistant_never_cancels_a_persons_rejection(conn):
+    request_id = request(conn, "Rejected")
+    as_agent(conn)
+    assert refusal(conn, "UPDATE approval_request SET status = 'Cancelled' WHERE request_id = ?",
+                   (request_id,)) == APPROVES
+    assert status_of(conn, request_id) == "Rejected"
+
+
+# --- 2b. every other column is read-only for the assistant (owner 11:25) ----------------------------------------------
+
+LOCKED = "The assistant never changes an approval request; cancel it and submit a new one"
+NEW_VALUES = {"request_id": 999, "document_type": "Journal entry", "record_type": "purchase_order", "record_id": 2,
+              "amount_cents": 99900, "policy_id": None, "created_by": 3, "project_id": None,
+              "chain_json": '[{"step": 1, "role_code": "Admin"}]', "submitted_by": 3,
+              "submitted_at": "2026-03-21T09:00:00+00:00", "completed_at": "2026-03-21T09:00:00+00:00",
+              "document_digest": "a" * 64}
+
+
+def request_columns(conn):
+    return [row[1] for row in conn.execute("PRAGMA table_info(approval_request)")]
+
+
+def test_every_column_has_a_lock_test(conn):
+    """A new approval_request column must be added to the column lock and to NEW_VALUES."""
+    assert set(request_columns(conn)) == set(NEW_VALUES) | {"status"}
+
+
+def locked_request(conn, column):
+    """A request whose `column` differs from NEW_VALUES, so the update is a real change."""
+    request_id = request(conn, "Approved" if column == "completed_at" else "Pending")
+    if column == "policy_id":   # set a value, so moving it to NULL is a change
+        value = insert(conn, "approval_policy", name="Bills", document_type="Bill")
+    elif column == "project_id":
+        value = make_project(conn)
+    else:
+        return request_id
+    conn.execute(f"UPDATE approval_request SET {column} = ? WHERE request_id = ?", (value, request_id))
+    return request_id
+
+
+@pytest.mark.parametrize("column", sorted(NEW_VALUES))
+def test_the_assistant_never_edits_a_request_column(conn, column):
+    request_id = locked_request(conn, column)
+    before = conn.execute("SELECT * FROM approval_request WHERE request_id = ?", (request_id,)).fetchone()
+    as_agent(conn)
+    assert refusal(conn, f"UPDATE approval_request SET {column} = ? WHERE request_id = ?",
+                   (NEW_VALUES[column], request_id)) == LOCKED
+    assert conn.execute("SELECT * FROM approval_request WHERE request_id = ?", (request_id,)).fetchone() == before
+
+
+def test_the_assistant_never_edits_the_amount_while_cancelling(conn):
+    """A changed amount cancels the request and raises a new one; the cancel never carries an edit with it."""
+    request_id = request(conn)
+    as_agent(conn)
+    assert refusal(conn, "UPDATE approval_request SET status = 'Cancelled', completed_at = ?, amount_cents = 1 "
+                         "WHERE request_id = ?", (AT, request_id)) == LOCKED
+    assert status_of(conn, request_id) == "Pending"
+
+
+def test_the_assistants_cancel_and_new_request(conn):
+    """The owner's path: cancel the old request (completed_at set with it), then submit a new one as 'Pending'."""
+    old = request(conn, "Approved")
+    as_agent(conn)
+    assert refusal(conn, "UPDATE approval_request SET status = 'Cancelled', completed_at = ? WHERE request_id = ?",
+                   ("2026-03-22T09:00:00+00:00", old)) is None
+    new = insert(conn, "approval_request", document_type="Bill", record_type="invoice", record_id=1,
+                 amount_cents=99900, created_by=1, chain_json="[]", status="Pending", submitted_by=3,
+                 submitted_at=AT)
+    assert (status_of(conn, old), status_of(conn, new)) == ("Cancelled", "Pending")
+
+
+def test_the_assistant_never_moves_a_cancelled_requests_completion_time(conn):
+    request_id = request(conn, "Cancelled")
+    as_agent(conn)
+    assert refusal(conn, "UPDATE approval_request SET completed_at = ? WHERE request_id = ?",
+                   ("2026-03-22T09:00:00+00:00", request_id)) == LOCKED
+
+
+@pytest.mark.parametrize("column", sorted(set(NEW_VALUES) - {"request_id"}))   # request_id: the replace guard's case
+def test_a_person_may_still_edit_a_request_column(conn, column):
+    """The lock is the assistant's only: the schema leaves a person's writes to the approvals service."""
+    request_id = locked_request(conn, column)
+    as_person(conn)
+    assert refusal(conn, f"UPDATE approval_request SET {column} = ? WHERE request_id = ?",
+                   (NEW_VALUES[column], request_id)) is None
 
 
 # --- 3. AI removal terms ----------------------------------------------------------------------------------------------

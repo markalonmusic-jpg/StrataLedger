@@ -613,7 +613,14 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
 - **Amendment 2026-12-02 (owner answers 10:15, the OWNER? items of ae25bcb):** an approval request's status changes
   only by a person's decision. The assistant's writer submits a request only as 'Pending'
   (`approval_request_pending_by_agent_insert`) and never approves, rejects or reopens one
-  (`approval_request_status_never_by_agent`). It may only cancel one: the service cancels the request when the
-  assistant edits its own entry after approval (R15), which only takes the OK away (OWNER? to confirm).
+  (`approval_request_status_never_by_agent`). It may only cancel a 'Pending' or 'Approved' request, never a person's
+  rejection.
   No request is replaced, by anyone (`approval_request_no_replace_insert`, `_update`): a replace would delete it
   without `approval_request_no_delete` firing and could turn a decided request back into a pending one.
+- **Amendment 2026-12-02 (owner answers 11:25, decisions v172):** when the assistant edits an entry because its
+  user asked it to, the edit goes through the approval process again: the approvals service cancels the old request
+  (R15), the only status change the assistant's writer may make, and the entry is submitted again as a new 'Pending'
+  request. Every other `approval_request` column is read-only under the assistant's writer
+  (`approval_request_columns_never_by_agent`): `chain_json`, `amount_cents` and the rest; `completed_at` moves only
+  with that cancel. A changed entry amount cancels the request and raises a new one; it never edits the old one.
+  People's normal paths (the approvals service) are unchanged.

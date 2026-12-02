@@ -9263,8 +9263,10 @@ BEFORE DELETE ON pay_run WHEN (SELECT origin FROM audit_context WHERE id = 1) = 
 BEGIN SELECT RAISE(ABORT, 'The assistant never pays or records a pay run'); END;
 
 -- 2. An approval request's status changes only by a person's decision: the assistant submits a request only as
--- 'Pending' and never approves, rejects or reopens one. It may only cancel one, as the service does when the
--- assistant edits its own entry after approval (R15: an edit voids the approval; cancelling only takes an OK away).
+-- 'Pending' and never approves, rejects or reopens one. It may only cancel a pending or approved one, as the service
+-- does when the assistant edits its own entry at its user's request (owner 2026-12-02 11:25, R15: the edit goes
+-- through approval again). Every other column is read-only under the assistant's writer (owner 11:25): a changed
+-- amount cancels the request and raises a new one, never edits the old one.
 -- A request is never replaced (by anyone): a replace would delete it without approval_request_no_delete firing, and
 -- could turn a decided request back into a pending one.
 CREATE TRIGGER approval_request_pending_by_agent_insert
@@ -9275,8 +9277,20 @@ BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
 CREATE TRIGGER approval_request_status_never_by_agent
 BEFORE UPDATE OF status ON approval_request
 WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent' AND NEW.status IS NOT OLD.status
- AND NEW.status IS NOT 'Cancelled'
+ AND NOT (NEW.status IS 'Cancelled' AND OLD.status IN ('Pending', 'Approved'))
 BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
+
+CREATE TRIGGER approval_request_columns_never_by_agent
+BEFORE UPDATE ON approval_request
+WHEN (SELECT origin FROM audit_context WHERE id = 1) = 'Agent'
+ AND (NEW.request_id IS NOT OLD.request_id OR NEW.document_type IS NOT OLD.document_type
+      OR NEW.record_type IS NOT OLD.record_type OR NEW.record_id IS NOT OLD.record_id
+      OR NEW.amount_cents IS NOT OLD.amount_cents OR NEW.policy_id IS NOT OLD.policy_id
+      OR NEW.created_by IS NOT OLD.created_by OR NEW.project_id IS NOT OLD.project_id
+      OR NEW.chain_json IS NOT OLD.chain_json OR NEW.submitted_by IS NOT OLD.submitted_by
+      OR NEW.submitted_at IS NOT OLD.submitted_at OR NEW.document_digest IS NOT OLD.document_digest
+      OR (NEW.completed_at IS NOT OLD.completed_at AND NOT (NEW.status IS 'Cancelled' AND OLD.status IS NOT 'Cancelled')))
+BEGIN SELECT RAISE(ABORT, 'The assistant never changes an approval request; cancel it and submit a new one'); END;
 
 CREATE TRIGGER approval_request_no_replace_insert
 BEFORE INSERT ON approval_request
