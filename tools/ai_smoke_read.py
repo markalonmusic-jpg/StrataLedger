@@ -15,6 +15,16 @@ The owner runs it by hand with MADE-UP documents only:
   validator refused it, or the provider or model refused) is read ONCE more with it, as the app does (build prompt 10,
   Part C). It prints "Model: <id>." for the model that made the read; --price-in and --price-out price the --model
   calls only. Statements do not fall back.
+* --provider claude-code-local (build prompt 11) reads through the Claude Code installed on this computer, with the
+  person's own sign-in and every tool off (modules/ai/local_agent.py); no key is used, stored or asked for.
+      python -m tools.ai_smoke_read --test-data-only --provider claude-code-local --detect
+      python -m tools.ai_smoke_read --test-data-only --provider claude-code-local --model <id> made_up_bill.pdf
+      python -m tools.ai_smoke_read --test-data-only --provider claude-code-local --model <id> --batch <in> --out <out>
+  --detect prints "Found, signed in", "Found, not signed in" or "Not found", and the version, from Claude Code's own
+  version and status commands (no model call). A single file or --batch first checks the same and stops before any
+  read when Claude Code is not found or not signed in. --list-models, --probe-schema, --show-schema, --categorize,
+  --set-key and --delete-key are not available for it. --provider codex-local is refused: Codex is not offered,
+  because its tools cannot all be turned off.
 
 * The key is typed at a hidden prompt (nothing echoed) the first time, or with --set-key, and stored in Windows
   Credential Manager for this Windows user under the --secret-ref name (default "smoke-test"). --delete-key removes it.
@@ -67,6 +77,8 @@ from modules.ai.banklines import UNKNOWN, clean_merchant, local_kind  # noqa: E4
 from modules.ai.gemini import SCHEMA_STYLES  # noqa: E402
 from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
 from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
+from modules.ai import local_agent  # noqa: E402
+from modules.ai.ports import FOUND_SIGNED_IN, LOCAL_PROVIDERS  # noqa: E402
 from modules.ai.ports import SEARCH_PRICE_DEFAULTS, Price, cost_millicents  # noqa: E402
 from modules.ai.provider import ProviderError  # noqa: E402
 from modules.ai.read_file import is_refused  # noqa: E402
@@ -82,6 +94,18 @@ TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake", "bank_statement")
 MAX_ERROR_BODY = 64 * 1024
 MAX_ERROR_TEXT = 2_000
 KEY_REMOVED = "[key removed]"
+CODEX_LOCAL = "codex_local"
+CODEX_NOT_OFFERED = "Codex on this computer is not offered: its tools cannot all be turned off. Nothing was sent."
+NOT_FOR_LOCAL = "Not available for claude-code-local (it uses the person's own sign-in and no key). Nothing was sent."
+
+
+def _local_ready(args):
+    """claude-code-local: True when Claude Code is found and signed in; otherwise prints why (nothing is sent)."""
+    found = local_agent.detect()
+    if found.status == FOUND_SIGNED_IN:
+        return True
+    print(f"Claude Code on this computer: {found.status}. Nothing was sent.")
+    return False
 
 
 def _arguments(argv):
@@ -89,7 +113,11 @@ def _arguments(argv):
     parser.add_argument("file", nargs="?", help="a made-up PDF or image")
     parser.add_argument("--test-data-only", action="store_true",
                         help="required: confirms the file is made up and holds no real company data")
-    parser.add_argument("--provider", choices=sorted(PROVIDERS), default="gemini")
+    parser.add_argument("--provider", choices=sorted(PROVIDERS) + [CODEX_LOCAL], default="gemini",
+                        type=lambda name: name.replace("-", "_"),
+                        help="claude-code-local: the Claude Code on this computer (build prompt 11)")
+    parser.add_argument("--detect", action="store_true",
+                        help="claude-code-local only: is Claude Code found and signed in (no model call)")
     parser.add_argument("--model", help="the model id to use (see --list-models)")
     parser.add_argument("--fallback-model",
                         help="the same provider's stronger model, tried once when a document read is refused")
@@ -356,10 +384,15 @@ def _batch(args):
     if mapping is None:
         print('--account-last4-map is like "card=9031,default=4417". Nothing was sent.')
         return 2
-    store = _store(args)
-    if not store.has_key():
-        print("No key is stored. Store one with --set-key first. Nothing was sent.")
-        return 2
+    if args.provider in LOCAL_PROVIDERS:
+        if not _local_ready(args):
+            return 2
+        store = None
+    else:
+        store = _store(args)
+        if not store.has_key():
+            print("No key is stored. Store one with --set-key first. Nothing was sent.")
+            return 2
     files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in BATCH_SUFFIXES)
     reader = _reader(args, store, args.model)
     fallback = _reader(args, store, args.fallback_model) if args.fallback_model else None
@@ -467,6 +500,17 @@ def _categorize(args):
 
 def main(argv=None):
     args = _arguments(sys.argv[1:] if argv is None else argv)
+    if args.provider == CODEX_LOCAL:
+        print(CODEX_NOT_OFFERED)
+        return 2
+    local = args.provider in LOCAL_PROVIDERS
+    if local and (args.categorize is not None or args.show_schema or args.delete_key or args.set_key
+                  or args.list_models or args.probe_schema):
+        print(NOT_FOR_LOCAL)
+        return 2
+    if args.detect and not local:
+        print("--detect is for --provider claude-code-local. Nothing was sent.")
+        return 2
     if args.categorize is not None:
         return _categorize(args)
     if args.show_schema:
@@ -483,9 +527,15 @@ def main(argv=None):
     if last4 is not None and not (len(last4) == 4 and last4.isascii() and last4.isdigit()):
         print("--account-last4 is 4 digits. Nothing was sent.")
         return 2
+    if args.detect:
+        found = local_agent.detect()
+        print(f"Claude Code on this computer: {found.status}." + (f" Version {found.version}." if found.version else ""))
+        return 0
     if args.batch:
         return _batch(args)
-    store = _key_store(args)
+    if local and not _local_ready(args):
+        return 2
+    store = None if local else _key_store(args)
     if args.probe_schema:
         return _probe(args, store)
     if args.list_models:
