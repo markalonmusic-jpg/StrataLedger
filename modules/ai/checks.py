@@ -105,7 +105,8 @@ def _issue_checks(values, prefix):
 # --- Vendor bill ---------------------------------------------------------------------------------------------
 
 def bill_checks(read):
-    """Kind and arithmetic (contract 2.2 items 1 and 7). A failed sum is always flagged (contract section 7)."""
+    """Kind and arithmetic (contract 2.2 items 1 and 7): each line, the lines against a printed subtotal, and the
+    total. A failed sum is always flagged, never corrected (contract section 7)."""
     found = []
     kind = read.fields["document_kind"].value
     if kind is not None and kind not in F.BILL_KINDS_THAT_BECOME_A_BILL:
@@ -119,6 +120,11 @@ def bill_checks(read):
             if V.cents_of(str(Decimal(qty) * Decimal(price))) != amount:
                 found.append(Check("line_math", f"lines[{i}].amount",
                                    "Quantity times unit price does not equal the line amount."))
+    subtotal = read.fields["subtotal"].value
+    if lines and subtotal is not None:              # owner 12/01 21:30: marked even when the total ties
+        amounts = [line["amount"].value for line in lines]
+        if None not in amounts and sum(amounts) != subtotal:
+            found.append(Check("subtotal_math", "subtotal", "The lines do not add up to the subtotal."))
     total = read.fields["total"].value
     if total is not None:
         extras = [read.fields[name].value or 0 for name in ("tax_amount", "freight_amount")]

@@ -385,8 +385,19 @@ def _check_json_type(value, field, path):
             raise _Refused(path, "is not true or false")
     elif not isinstance(value, str):
         raise _Refused(path, "is not text")
-    elif field.kind == F.ENUM and value not in field.choices:
+    elif field.kind == F.ENUM and choice_of(value, field.choices) is None:
         raise _Refused(path, "is not one of the allowed choices")
+
+
+def choice_of(value, choices):
+    """The allowed code `value` names: itself, or the one code it differs from only by capital letters (build
+    prompt 8, A3: the same on every provider). Anything else is None, and the reply is refused."""
+    if not isinstance(value, str):
+        return None
+    if value in choices:
+        return value
+    same = [code for code in choices if code.lower() == value.lower()]
+    return same[0] if len(same) == 1 else None
 
 
 def _printed_for(field, printed):
@@ -401,7 +412,9 @@ def _convert(value, field, printed, alternatives, opts, issues):
     if field.name == "signed" and _is_placeholder(printed):
         issues.append(PLACEHOLDER)
         return False, ()
-    if kind in (F.YES_NO, F.ENUM):
+    if kind == F.ENUM:
+        return choice_of(value, field.choices), ()
+    if kind == F.YES_NO:
         return value, ()
     if kind == F.TEXT:
         return _clean_text(value, field.max_length, issues, field.multiline), ()

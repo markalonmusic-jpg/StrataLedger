@@ -71,6 +71,6 @@ def record_usage(context, ports, *, provider, model, form_code, input_tokens, ou
     """Append one usage row. Takes no file, field or key, so none can be written."""
     row = UsageRow(used_at=context.now, company_id=context.company_id, user_id=context.user_id, provider=provider,
                    model=model, form_code=form_code, input_tokens=int(input_tokens), output_tokens=int(output_tokens),
-                   cost_millicents=int(cost_millicents), outcome=outcome)
+                   cost_millicents=int(cost_millicents), outcome=outcome, month=context.today[:7])
     ports.usage.append(row)
     return row

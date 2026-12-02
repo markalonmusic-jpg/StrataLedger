@@ -127,7 +127,8 @@ def _line(item, path, pages, opts):
             raise V._Refused(f"{path}.{key}", "is not text")
     if _is_page(item["page"]) and not pages[0] <= item["page"] <= pages[1]:     # a line from pages not asked for
         raise V._Refused(f"{path}.page", "is outside the page range asked for")
-    if item["direction"] not in DIRECTIONS:
+    direction = V.choice_of(item["direction"], DIRECTIONS)     # "IN" is in; build prompt 8, A3
+    if direction is None:
         raise V._Refused(f"{path}.direction", "is not one of the allowed choices")
     issues = []
 
@@ -157,5 +158,5 @@ def _line(item, path, pages, opts):
     page = V.page_of(item["page"], opts, page_issues)
     issues.extend(("page", code) for code in page_issues)
     description = V._mask_ssn(text("description", DESCRIPTION_MAX)) or ""
-    return StatementLine(day, description, amount, item["direction"], check_number,
+    return StatementLine(day, description, amount, direction, check_number,
                          balance, page, tuple(issues))

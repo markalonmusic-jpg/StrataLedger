@@ -22,8 +22,9 @@ required, and `alternatives` is not sent. A missing value is "", a missing page 
 the schema no longer says (the type code, the choices, true / false) is a second, fixed system block built from it.
 
 The reply is mapped back before the validator sees it: found false clears the value, "" and page 0 become null, a group
-with nothing found becomes null, "true" / "false" become a yes or no, a choice that differs only in capitalization takes
-the contract's spelling, and type `other` with nothing found gets the empty fields the contract wants. Anything else is
+with nothing found becomes null, "true" / "false" become a yes or no, and type `other` with nothing found gets the
+empty fields the contract wants. A choice that differs only in capital letters is the shared validator's (build
+prompt 8, A3), the same for every provider. Anything else is
 passed on as it came, a repeated key included, and the validator, which checks every reply in full, refuses it.
 
 A 400 saying the grammar is too large or the schema too complex is sent once more
@@ -46,7 +47,7 @@ from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLA
                                      PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT, TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import _once as _once_or_refuse, accepted_form, form_reply_schema, to_contract
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
-from modules.ai.statement_fields import DIRECTIONS, LINES_CODE, STATEMENT
+from modules.ai.statement_fields import LINES_CODE, STATEMENT
 
 BASE_URL = "https://api.anthropic.com/v1"
 ANTHROPIC_VERSION = "2026-10-21"
@@ -139,10 +140,6 @@ def _map_value(item, field):
         item["value"] = None
     elif field.kind == YES_NO and isinstance(value, str) and value.lower() in ("true", "false"):
         item["value"] = value.lower() == "true"
-    elif field.choices and isinstance(value, str) and value not in field.choices:
-        same = [c for c in field.choices if c.lower() == value.lower()]
-        if len(same) == 1:
-            item["value"] = same[0]
     if item.get("as_printed") == "":
         item["as_printed"] = None
     if item.get("page") == 0:
@@ -193,14 +190,6 @@ def _once(pairs):
     return dict(pairs)
 
 
-def _map_line(line):
-    """A statement line whose direction differs from the schema's only in capitalization takes its spelling."""
-    direction = line.get("direction") if isinstance(line, dict) else None
-    if isinstance(direction, str) and direction.lower() in DIRECTIONS:
-        return dict(line, direction=direction.lower())
-    return line
-
-
 def map_reply(text):
     """Claude's reply mapped back to the contract shape (unwrapped), or the text unchanged if it is not the shape."""
     try:
@@ -218,8 +207,6 @@ def map_reply(text):
         document = dict(document, fields=_map_object(document["fields"], known.fields))
     if doc_type == OTHER and isinstance(document.get("fields"), dict) and _nothing_found(document["fields"]):
         document = dict(document, fields={})
-    if doc_type == LINES_CODE and isinstance(document.get("lines"), list):
-        document = dict(document, lines=[_map_line(line) for line in document["lines"]])
     return json.dumps(document)                        # `other`, or a shape the validator will refuse
 
 

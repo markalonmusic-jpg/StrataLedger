@@ -17,6 +17,7 @@ from modules.ai.provider import ProviderError
 from modules.ai.vendor_intake import intake_checks
 
 MAX_ATTEMPTS = 2
+STOPPED = "stopped"           # the kind of a read stopped before a call by `before_call` (build prompt 8, A2)
 
 
 @dataclass(frozen=True)
@@ -31,28 +32,47 @@ class ReadOutcome:
         return isinstance(self.result, V.CheckedRead)
 
 
-def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, date_order="MDY"):
+def read_document(provider, file_bytes, mime_type, *, today, type_hint=None, date_order="MDY", before_call=None,
+                  after_call=None):
     """`today` is the company's date (YYYY-MM-DD) from the caller's ServiceContext; the package never reads the
-    clock (H2)."""
+    clock (H2). `before_call()` runs before every call, the retry included, and may return a refusal sentence: the
+    read then stops with kind STOPPED and that sentence, and `attempts` counts only the calls made.
+    `after_call(tokens_in, tokens_out, outcome)` runs after every call with what that call used."""
+    before_call = before_call or (lambda: "")
+    after_call = after_call or (lambda tokens_in, tokens_out, outcome: None)
     schema = F.reply_schema(type_hint)
     page_count = known_page_count(bytes(file_bytes or b""), mime_type)
     tokens_in = tokens_out = 0
     result = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        refusal = before_call()
+        if refusal:
+            stopped = V.ReadFailure(STOPPED, retry_allowed=False, detail="stopped before the call", message=refusal)
+            return ReadOutcome(stopped, attempt - 1, tokens_in, tokens_out)
         note = result.retry_note if isinstance(result, V.ReadFailure) and result.retry_note else None
         try:
             reply = provider.read_document(schema, file_bytes, mime_type, type_hint, retry_note=note)
         except ProviderError as error:            # the provider's own fixed sentence and status (prompt 3, item 5)
             failure = V.ReadFailure(V.PROVIDER, retry_allowed=False, detail="the provider did not answer",
                                     message=str(error), status=error.status)
-            return ReadOutcome(failure, attempt, tokens_in, tokens_out)
+            used_in, used_out = int(getattr(error, "input_tokens", 0) or 0), int(getattr(error, "output_tokens", 0) or 0)
+            after_call(used_in, used_out, outcome_word(failure))
+            return ReadOutcome(failure, attempt, tokens_in + used_in, tokens_out + used_out)
         tokens_in += int(reply.input_tokens or 0)
         tokens_out += int(reply.output_tokens or 0)
         result = V.validate_reply(reply.text, type_hint=type_hint, attempt=attempt, date_order=date_order,
                                   today=today, page_count=page_count)
+        after_call(int(reply.input_tokens or 0), int(reply.output_tokens or 0), outcome_word(result))
         if isinstance(result, V.CheckedRead) or not result.retry_allowed:
             return ReadOutcome(result, attempt, tokens_in, tokens_out)
     return ReadOutcome(result, MAX_ATTEMPTS, tokens_in, tokens_out)
+
+
+def outcome_word(result):
+    """The usage row's outcome for one call: "read", or "failed: <kind>" with the provider's status when it had one."""
+    if isinstance(result, V.CheckedRead):
+        return "read"
+    return f"failed: {result.kind}" + (f" {result.status}" if result.status is not None else "")
 
 
 def checks_for(read, *, possible_duplicate=False):

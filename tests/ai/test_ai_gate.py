@@ -116,9 +116,9 @@ def test_no_price_means_the_cap_cannot_be_checked(setup):
     assert gate.check_before_read(context, ports, None).refusal == gate.NO_PRICE
 
 
-def _row(context, cost, user_id=None, used_at=NOW):
+def _row(context, cost, user_id=None, used_at=NOW, month="2026-12"):
     return UsageRow(used_at, context.company_id, user_id or context.user_id, "Google Gemini", "m", "read.any", 1, 1,
-                    cost, "read")
+                    cost, "read", month)
 
 
 def test_the_company_cap(setup):
@@ -126,7 +126,7 @@ def test_the_company_cap(setup):
     ports.usage.append(_row(context, 2_499_000, user_id=999))               # $24.99 used by someone else
     assert gate.check_before_read(context, ports, 1000).ok                  # exactly $25.00 after this call
     assert gate.check_before_read(context, ports, 1001).refusal == gate.COMPANY_CAP
-    ports.usage.append(_row(context, 5_000_000, used_at="2026-11-30T23:00:00+00:00"))   # last month: not counted
+    ports.usage.append(_row(context, 5_000_000, used_at="2026-11-30T23:00:00+00:00", month="2026-11"))   # not counted
     assert gate.check_before_read(context, ports, 1000).ok
 
 
@@ -167,19 +167,23 @@ def test_a_read_writes_exactly_this_usage_row(setup):
     assert row == UsageRow(used_at=NOW, company_id=context.company_id, user_id=context.user_id,
                            provider="Google Gemini", model="model-under-test", form_code="read.vendor_bill",
                            input_tokens=1834, output_tokens=652,
-                           cost_millicents=cost_millicents(PRICE, 1834, 652), outcome="read")
+                           cost_millicents=cost_millicents(PRICE, 1834, 652), outcome="read", month="2026-12")
     assert row.cost_millicents == 219              # (1834*30 + 652*250) / 1e6 cents = 0.21802 cents, rounded up
     assert set(UsageRow.__dataclass_fields__) == {"used_at", "company_id", "user_id", "provider", "model",
                                                   "form_code", "input_tokens", "output_tokens", "cost_millicents",
-                                                  "outcome"}
+                                                  "outcome", "month"}
 
 
-def test_two_attempts_are_one_row_with_both_attempts_tokens(setup):
+def test_two_attempts_are_two_rows_each_with_what_it_used(setup):
+    """Build prompt 8, A2 (prompt 7 item 12): every call records what it really used when it returns."""
     _, context, ports = setup
     fake = FakeProvider([ProviderReply("not json", 100, 10), good_reply(1000, 200)])
     result = RF.read_file(context, ports, fake, ports.key, b"%PDF", "application/pdf", None)
-    (row,) = ports.usage.rows
-    assert result.ok and result.outcome.attempts == 2 and (row.input_tokens, row.output_tokens) == (1100, 210)
+    first, second = ports.usage.rows
+    assert result.ok and result.outcome.attempts == 2 and result.rows == (first, second)
+    assert (first.input_tokens, first.output_tokens, first.outcome) == (100, 10, "failed: not_json")
+    assert (second.input_tokens, second.output_tokens, second.outcome) == (1000, 200, "read")
+    assert (result.outcome.input_tokens, result.outcome.output_tokens) == (1100, 210)
 
 
 @pytest.mark.parametrize("replies, outcome", [(["junk", "junk"], "failed: not_json"),

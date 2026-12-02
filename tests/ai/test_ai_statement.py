@@ -245,7 +245,7 @@ def test_the_caller_passes_four_digits_or_none(last4):
 @pytest.mark.parametrize("changes", [
     {"amount": "-5.00"}, {"amount": "(5.00)"}, {"amount": "0.00"}, {"amount": ""}, {"amount": "1.234"},
     {"amount": "٥.00"}, {"amount": 5}, {"date": "11/10/2026"}, {"date": "2026-02-30"}, {"date": ""},
-    {"date": "２026-11-10"}, {"direction": "IN"}, {"direction": ""}, {"balance_after": None}, {"account": "1"}])
+    {"date": "２026-11-10"}, {"direction": "inward"}, {"direction": ""}, {"balance_after": None}, {"account": "1"}])
 def test_a_line_that_cannot_be_trusted_refuses_the_part(changes):
     failure = SV.validate_lines(lines({**line("5.00"), **changes}), (1, 1), today=TODAY)
     assert isinstance(failure, V.ReadFailure) and failure.kind == V.SCHEMA and failure.retry_allowed

@@ -6,6 +6,11 @@ gate needs; the database-backed versions come with the 2.9 baseline and must kee
 Costs are estimates in integer **millicents** (1/1000 of a cent): one reader call costs a fraction of a cent, so whole
 cents would overstate it several times. Caps are set in cents (Area 20: `monthly_cap_cents`, default 2500) and compared
 in millicents. Prices are cents per million tokens, from the price table, never written into code.
+
+One month for usage (build prompt 8, A4): a row's `month` is the company's local month ("YYYY-MM" of the context's
+`today`), and the caps sum by it; `used_at` stays the UTC time. Note for the real `ai_usage` table (Area 20): store
+the same local month on each row (or the company's local date) and sum by it, never by the UTC month of `used_at`,
+so a call late on the last evening of a month counts in the month the company sees.
 """
 from dataclasses import dataclass, field
 from typing import Optional
@@ -47,6 +52,7 @@ class UsageRow:
     output_tokens: int
     cost_millicents: int
     outcome: str
+    month: str                # the company's local month, "YYYY-MM" (A4); the caps sum by it
 
 
 @dataclass(frozen=True)
@@ -78,9 +84,9 @@ class InMemoryUsage:
     rows: list = field(default_factory=list)
 
     def month_to_date(self, company_id, month, user_id=None):
-        """Sum for a company (and one user when given) in the month "YYYY-MM"."""
+        """Sum for a company (and one user when given) in the company's local month "YYYY-MM"."""
         return sum(r.cost_millicents for r in self.rows
-                   if r.company_id == company_id and r.used_at[:7] == month
+                   if r.company_id == company_id and r.month == month
                    and (user_id is None or r.user_id == user_id))
 
     def append(self, row):
