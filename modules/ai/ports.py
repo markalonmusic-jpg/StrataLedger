@@ -24,6 +24,7 @@ class AiSettings:
     model: Optional[str] = None
     secret_ref: Optional[str] = None
     date_order: str = "MDY"
+    lookup_merchants: bool = False                 # "Look up merchants on the web" (build prompt 6, B3); off
 
 
 @dataclass(frozen=True)

@@ -37,12 +37,13 @@ sentence. Failures are ProviderError with a fixed sentence: no URL, header, key,
 import base64
 import json
 
+from modules.ai.banklines import LOOKUP_MAX_TOKENS, category_from_reply, lookup_schema, merchant_name
 from modules.ai.fields import DOCUMENT_TYPES, OTHER, YES_NO, Field, GroupField, ListField
 from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_SECONDS, TOO_LONG, WRAPPER_KEY,
                               WRONG_KIND, count, grammar_too_large, load_json, model_id, require_file, require_https,
                               safe_token, status_error, https_transport, wrap)
-from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, TYPE_HINT_TEXT,
-                                     statement_text)
+from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
+                                     TYPE_HINT_TEXT, statement_text)
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.statement_fields import DIRECTIONS, LINES_CODE, STATEMENT
 
@@ -256,6 +257,23 @@ class ClaudeReader(ReaderProvider):
     def read_statement_part(self, schema, file_bytes, mime_type, pages):
         return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)),
                           STATEMENT.code if pages is None else LINES_CODE)
+
+    def build_lookup_request(self, name):
+        """(url, body) for one merchant look-up (build prompt 6, B3): the fixed text, the category list as the reply's
+        choices, and the cleaned name. No tools: no web search, no fetch."""
+        body = {"model": self._model, "max_tokens": LOOKUP_MAX_TOKENS,
+                "system": [{"type": "text", "text": LOOKUP_INSTRUCTIONS}],
+                "messages": [{"role": "user", "content": [{"type": "text", "text": merchant_name(name)}]}],
+                "output_config": {"format": {"type": "json_schema", "schema": lookup_schema()}}}
+        return f"{self._base_url}/messages", body
+
+    def categorize_merchant(self, name):
+        """(category, tokens in, tokens out). A reply outside the list is `unknown`."""
+        status, raw = self._post(*self.build_lookup_request(name))
+        if status != 200:
+            raise status_error(status)
+        reply = self._parse_reply(raw)
+        return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
 
     def _send(self, url, body, doc_type):
         key = ("claude", self._model, doc_type)        # doc_type is None for a read with no hint

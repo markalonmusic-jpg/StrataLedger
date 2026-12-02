@@ -32,12 +32,13 @@ Failures are ProviderError with a fixed sentence: no URL, header, key, file or r
 import base64
 import json
 
+from modules.ai.banklines import LOOKUP_MAX_TOKENS, category_from_reply, lookup_schema, merchant_name
 from modules.ai.fields import DOCUMENT_TYPES
 from modules.ai.https import (BUSY, KEY_REFUSED, MAX_FILE_BYTES, NO_KEY, NO_REPLY, OFFLINE, PROVIDER_FAULT,  # noqa: F401
                               REFUSED, TIMED_OUT, TIMEOUT_SECONDS, TOO_BIG, TOO_LONG, WRAPPER_KEY, count, https_transport,
                               load_json, model_id, require_file, require_https, safe_token, status_error, unwrap,
                               wrap)
-from modules.ai.instructions import READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text
+from modules.ai.instructions import LOOKUP_INSTRUCTIONS, READER_INSTRUCTIONS, TYPE_HINT_TEXT, statement_text
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -109,6 +110,24 @@ class GeminiReader(ReaderProvider):
 
     def read_statement_part(self, schema, file_bytes, mime_type, pages):
         return self._send(*self._request(schema, file_bytes, mime_type, statement_text(pages)))
+
+    def build_lookup_request(self, name):
+        """(url, body) for one merchant look-up (build prompt 6, B3): the fixed text, the category list as the reply's
+        choices, and the cleaned name. No tools (no google_search), `store: false`."""
+        if self._schema_style == "responseJsonSchema":
+            config = {"responseMimeType": "application/json", "responseJsonSchema": lookup_schema()}
+        else:
+            config = {"responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": lookup_schema()}}}
+        config["maxOutputTokens"] = LOOKUP_MAX_TOKENS
+        body = {"systemInstruction": {"parts": [{"text": LOOKUP_INSTRUCTIONS}]},
+                "contents": [{"role": "user", "parts": [{"text": merchant_name(name)}]}],
+                "generationConfig": config, "store": False}
+        return f"{self._base_url}/models/{self._model}:generateContent", body
+
+    def categorize_merchant(self, name):
+        """(category, tokens in, tokens out). A reply outside the list is `unknown`."""
+        reply = self._send(*self.build_lookup_request(name))
+        return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
 
     def _send(self, url, body):
         status, raw = self._transport("POST", url, self._headers(), json.dumps(body).encode("utf-8"),

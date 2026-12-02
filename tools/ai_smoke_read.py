@@ -14,6 +14,8 @@ The owner runs it by hand with MADE-UP documents only:
 * It sends the one file named on the command line, inline, to the model named with --model (no model is built in).
 * It prints the checked fields (tax ID masked), the "All match / N to check" label with reasons, the token counts and,
   when --price-in and --price-out are given (cents per million tokens, from Google's current price page), the cost.
+* --categorize "RAW BANK DESCRIPTION" prints the cleaned merchant; with --test-data-only, a stored key and --model it
+  also asks the model for its category (the name and the category list only; no web search). It never asks for a key.
 * It refuses to send anything unless --test-data-only is given: a reminder that real company documents must not be
   used until the assistant is set up in the app with the data-sharing warning and a paid plan.
 
@@ -41,6 +43,7 @@ if str(ROOT) not in sys.path:
 from modules import platform_support  # noqa: E402
 from modules.ai import fields, https, statement_fields  # noqa: E402
 from modules.ai.ai_key import AiKeyStore  # noqa: E402
+from modules.ai.banklines import clean_merchant, local_kind  # noqa: E402
 from modules.ai.gemini import SCHEMA_STYLES  # noqa: E402
 from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
 from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
@@ -79,6 +82,9 @@ def _arguments(argv):
     parser.add_argument("--price-in", type=int, help="cents per million input tokens")
     parser.add_argument("--price-out", type=int, help="cents per million output tokens")
     parser.add_argument("--date-order", choices=("MDY", "DMY"), default="MDY")
+    parser.add_argument("--categorize", metavar="DESCRIPTION",
+                        help="print the cleaned merchant of one bank description; with a stored key, --model and "
+                             "--test-data-only, also its category (no web search)")
     return parser.parse_args(argv)
 
 
@@ -216,8 +222,37 @@ def _statement(args, reader, data, mime_type):
     return 0
 
 
+def _categorize(args):
+    """The cleaned merchant; the category only with --test-data-only, a stored key and --model. Never asks for a key."""
+    merchant = clean_merchant(args.categorize)
+    if merchant is None:
+        kind = local_kind(args.categorize)
+        print(f"Merchant: none ({kind.replace('_', ' ') if kind else 'no name found'}; no look-up is made).")
+        return 0
+    print(f"Merchant: {merchant}")
+    if not args.test_data_only or not args.model:
+        return 0
+    store = _store(args)
+    if not store.has_key():
+        return 0
+    try:
+        category, tokens_in, tokens_out = _reader(args, store, args.model).categorize_merchant(merchant)
+    except ProviderError as error:
+        print(f"Not looked up: {error}")
+        if error.status is not None:
+            print(f"HTTP status {error.status}.")
+        return 1
+    print(f"Category: {category}. Tokens: {tokens_in} in, {tokens_out} out.")
+    if args.price_in is not None and args.price_out is not None:
+        cost = cost_millicents(Price(args.price_in, args.price_out), tokens_in, tokens_out)
+        print(f"Estimated cost: {cost / 1000:.3f} cents.")
+    return 0
+
+
 def main(argv=None):
     args = _arguments(sys.argv[1:] if argv is None else argv)
+    if args.categorize is not None:
+        return _categorize(args)
     if args.show_schema:
         print(json.dumps(_schema_for(args), indent=1))
         return 0
