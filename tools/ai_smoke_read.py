@@ -6,8 +6,15 @@ The owner runs it by hand with MADE-UP documents only:
     python -m tools.ai_smoke_read --test-data-only --list-models
     python -m tools.ai_smoke_read --test-data-only --provider claude --model <model id> made_up_bill.pdf
 
-* --provider gemini (the default) or claude. Each provider has its own stored key ("<secret-ref>.gemini",
-  "<secret-ref>.claude"), so typing a Claude key never replaces the Gemini one.
+    python -m tools.ai_smoke_read --test-data-only --provider openai --model <id> --fallback-model <id> bill.pdf
+
+* --provider gemini (the default), claude or openai (build prompt 10), for every option below. Each provider has its
+  own stored key ("<secret-ref>.gemini", "<secret-ref>.claude", "<secret-ref>.openai"), so typing one provider's key
+  never replaces another's.
+* --fallback-model names the same provider's stronger model: a bill, ticket or vendor form whose read is refused (the
+  validator refused it, or the provider or model refused) is read ONCE more with it, as the app does (build prompt 10,
+  Part C). It prints "Model: <id>." for the model that made the read; --price-in and --price-out price the --model
+  calls only. Statements do not fall back.
 
 * The key is typed at a hidden prompt (nothing echoed) the first time, or with --set-key, and stored in Windows
   Credential Manager for this Windows user under the --secret-ref name (default "smoke-test"). --delete-key removes it.
@@ -19,7 +26,8 @@ The owner runs it by hand with MADE-UP documents only:
   answered, whether a search ran, and the category. Only with --search, and only on Claude, does a merchant the model
   did not know get one web search for the cleaned name (build prompt 9). It never asks for a key.
 * --batch <folder> --out <folder> reads every .pdf, .png and .jpg in the folder, the type taken from the file name's
-  first word (bill, ticket, intake or w9, statement), and writes one result file per document and summary.csv. For
+  first word (bill, ticket, intake or w9, statement), and writes one result file per document and summary.csv (with
+  the model that made each read). For
   statements, --account-last4-map "card=9031,default=4417" gives the last 4 digits by a word in the file name. It
   stops before the first file when no key is stored; it never asks for one.
 * --probe-schema sends, for --provider and --type, one tiny made-up text (no document) per candidate reply schema,
@@ -61,6 +69,7 @@ from modules.ai.https import MAX_FILE_BYTES  # noqa: E402
 from modules.ai.providers import DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
 from modules.ai.ports import SEARCH_PRICE_DEFAULTS, Price, cost_millicents  # noqa: E402
 from modules.ai.provider import ProviderError  # noqa: E402
+from modules.ai.read_file import is_refused  # noqa: E402
 from modules.ai.reader import read_document, summary_for  # noqa: E402
 from modules.ai.schema_forms import FORMS, FORM_TYPES, form_reply_schema  # noqa: E402
 from modules.ai.serialize import to_fields_json  # noqa: E402
@@ -82,6 +91,8 @@ def _arguments(argv):
                         help="required: confirms the file is made up and holds no real company data")
     parser.add_argument("--provider", choices=sorted(PROVIDERS), default="gemini")
     parser.add_argument("--model", help="the model id to use (see --list-models)")
+    parser.add_argument("--fallback-model",
+                        help="the same provider's stronger model, tried once when a document read is refused")
     parser.add_argument("--type", choices=TYPES, help="the document type, as a drop place would suggest it")
     parser.add_argument("--account-last4", help="the chosen account's last 4 digits (bank_statement only)")
     parser.add_argument("--schema-style", choices=SCHEMA_STYLES, default="responseJsonSchema",
@@ -200,6 +211,8 @@ def _schema_for(args):
         _, body = reader.build_request(schema, b"nothing is sent", "application/pdf", None)
         if args.provider == "claude":
             return body["output_config"]["format"]["schema"]
+        if args.provider == "openai":
+            return body["text"]["format"]["schema"]
         config = body["generationConfig"]
         return config.get("responseJsonSchema") or config["responseFormat"]["text"]["schema"]
     if args.type == "bank_statement":                   # a statement is two requests
@@ -214,12 +227,13 @@ def _worth_printing(detail, sentence):
                              or sentence in (https.TIMED_OUT, https.OFFLINE, https.NO_REPLY))
 
 
-SUMMARY_COLUMNS = ("file", "type", "outcome", "label", "attempts", "calls", "tokens in", "tokens out", "first reason")
+SUMMARY_COLUMNS = ("file", "type", "outcome", "label", "attempts", "calls", "model", "tokens in", "tokens out",
+                   "first reason")
 
 
-def _row(type_code, outcome, label="", attempts="", calls="", tokens=(0, 0), reason=""):
+def _row(type_code, outcome, label="", attempts="", calls="", tokens=(0, 0), reason="", model=""):
     return {"type": type_code, "outcome": outcome, "label": label, "attempts": attempts, "calls": calls,
-            "tokens in": tokens[0], "tokens out": tokens[1], "first reason": reason}
+            "model": model, "tokens in": tokens[0], "tokens out": tokens[1], "first reason": reason}
 
 
 def _statement(args, reader, data, mime_type, last4=None):
@@ -242,7 +256,8 @@ def _statement(args, reader, data, mime_type, last4=None):
             print(f"HTTP status {result.status}.")
         if _worth_printing(result.detail, result.refusal):
             print(f"Detail: {result.detail}")
-        return 1, _row("bank_statement", "not read", calls=result.calls, tokens=tokens, reason=result.refusal)
+        return 1, _row("bank_statement", "not read", calls=result.calls, tokens=tokens, reason=result.refusal,
+                       model=args.model)
     statement = result.statement
     for name, value in statement.header.items():
         print(f"{name}: {money(value.value) if isinstance(value.value, int) else value.value}")
@@ -253,16 +268,15 @@ def _statement(args, reader, data, mime_type, last4=None):
         print(f"{line.date} {line.direction} {money(line.amount_cents)} {line.description}")
     label = "All match" if not statement.reasons else f"{len(statement.reasons)} to check"
     return 0, _row("bank_statement", "read", label, calls=result.calls, tokens=tokens,
-                   reason=statement.reasons[0].message if statement.reasons else "")
+                   reason=statement.reasons[0].message if statement.reasons else "", model=args.model)
 
 
-def _document(args, reader, data, mime_type, type_hint):
-    """One bill, ticket or vendor form. Returns (exit code, summary row)."""
+def _read_once(args, reader, data, mime_type, type_hint, priced):
+    """One read (with its own validator retry); prints its attempts, tokens, cost when priced, and a failure."""
     outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=type_hint,
                             date_order=args.date_order)
-    tokens = (outcome.input_tokens, outcome.output_tokens)
     print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")
-    if args.price_in is not None and args.price_out is not None:
+    if priced and args.price_in is not None and args.price_out is not None:
         cost = cost_millicents(Price(args.price_in, args.price_out), outcome.input_tokens, outcome.output_tokens)
         print(f"Estimated cost: {cost / 1000:.3f} cents.")
     if not outcome.ok:
@@ -274,16 +288,32 @@ def _document(args, reader, data, mime_type, type_hint):
                 print("Try --schema-style responseFormat, or check the model id with --list-models.")
         if _worth_printing(failure.detail, failure.message):
             print(f"Detail: {failure.detail}")
-        return 1, _row(type_hint or "", f"failed: {failure.kind}", attempts=outcome.attempts,
-                       calls=outcome.attempts, tokens=tokens, reason=failure.detail or failure.message)
+    return outcome
+
+
+def _document(args, reader, data, mime_type, type_hint, fallback=None):
+    """One bill, ticket or vendor form; a refused read is tried once on `fallback` (the --fallback-model reader).
+    Returns (exit code, summary row)."""
+    outcome = _read_once(args, reader, data, mime_type, type_hint, priced=True)
+    model, calls, tokens = args.model, outcome.attempts, (outcome.input_tokens, outcome.output_tokens)
+    if fallback is not None and is_refused(outcome):
+        print(f"Trying the fallback model {args.fallback_model}.")
+        outcome = _read_once(args, fallback, data, mime_type, type_hint, priced=False)
+        model, calls = args.fallback_model, calls + outcome.attempts
+        tokens = (tokens[0] + outcome.input_tokens, tokens[1] + outcome.output_tokens)
+    print(f"Model: {model}.")
+    if not outcome.ok:
+        failure = outcome.result
+        return 1, _row(type_hint or "", f"failed: {failure.kind}", attempts=outcome.attempts, calls=calls,
+                       tokens=tokens, reason=failure.detail or failure.message, model=model)
     read = outcome.result
     summary = summary_for(read)
     print(f"Type: {read.doc_type}. {summary.label}")
     for reason in summary.reasons:
         print(f"  - {reason}")
     print(json.dumps(to_fields_json(read, include_tax_id=False, checks=summary.checks), indent=1))
-    return 0, _row(read.doc_type, "read", summary.label, outcome.attempts, outcome.attempts, tokens,
-                   summary.reasons[0] if summary.reasons else "")
+    return 0, _row(read.doc_type, "read", summary.label, outcome.attempts, calls, tokens,
+                   summary.reasons[0] if summary.reasons else "", model)
 
 
 # --- Batch mode (build prompt 7, item 7) -----------------------------------------------------------------------------
@@ -332,6 +362,7 @@ def _batch(args):
         return 2
     files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in BATCH_SUFFIXES)
     reader = _reader(args, store, args.model)
+    fallback = _reader(args, store, args.fallback_model) if args.fallback_model else None
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     for path in files:
@@ -339,7 +370,7 @@ def _batch(args):
         if type_code is None:
             row = _row("", "skipped", reason="The file name does not start with bill, ticket, intake, w9 or statement.")
         else:
-            row = _batch_one(args, reader, path, type_code, mapping, out)
+            row = _batch_one(args, reader, path, type_code, mapping, out, fallback)
         row["file"] = path.name
         rows.append(row)
         print(f"{path.name}: {row['outcome']}. {row['label']}".rstrip(". ") + ".")
@@ -351,7 +382,7 @@ def _batch(args):
     return 0
 
 
-def _batch_one(args, reader, path, type_code, mapping, out):
+def _batch_one(args, reader, path, type_code, mapping, out, fallback=None):
     data = path.read_bytes()
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
@@ -362,7 +393,7 @@ def _batch_one(args, reader, path, type_code, mapping, out):
             mime_type = MIME_TYPES[path.suffix.lower()]
             row = _statement(args, reader, data, mime_type, _last4_for(path, mapping))[1]
         else:
-            row = _document(args, reader, data, MIME_TYPES[path.suffix.lower()], type_code)[1]
+            row = _document(args, reader, data, MIME_TYPES[path.suffix.lower()], type_code, fallback)[1]
     (out / f"{path.stem}.txt").write_text(buffer.getvalue(), encoding="utf-8")
     return row
 
@@ -483,7 +514,8 @@ def main(argv=None):
     reader = _reader(args, store, args.model)
     if args.type == "bank_statement":
         return _statement(args, reader, data, mime_type, last4)[0]
-    return _document(args, reader, data, mime_type, args.type)[0]
+    fallback = _reader(args, store, args.fallback_model) if args.fallback_model else None
+    return _document(args, reader, data, mime_type, args.type, fallback)[0]
 
 
 if __name__ == "__main__":

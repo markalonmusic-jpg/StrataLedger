@@ -507,8 +507,8 @@ def test_batch_reads_each_file_by_its_name_and_writes_a_summary(tmp_path, monkey
     assert code == 0
     with open(out / "summary.csv", encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
-    assert list(rows[0]) == ["file", "type", "outcome", "label", "attempts", "calls", "tokens in", "tokens out",
-                             "first reason"]
+    assert list(rows[0]) == ["file", "type", "outcome", "label", "attempts", "calls", "model", "tokens in",
+                             "tokens out", "first reason"]                  # model: build prompt 10, Part D
     by_file = {r["file"]: r for r in rows}
     assert sorted(by_file) == ["bill_01_clean.pdf", "notes_misc.pdf", "statement_03_card.pdf",
                                "ticket_03_ready_mix.jpg", "w9_lincoln.png"]
