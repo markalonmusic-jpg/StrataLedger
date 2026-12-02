@@ -122,8 +122,18 @@ def test_create_refuses_an_unknown_source(env, ctx):
         ledger.create_entry(ctx, entry_date="2026-03-15", source="Opening")
 
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it
+# writes Capture inbox drafts). These tests check what happens to an agent-origin entry, so they give the code
+# back for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
 @pytest.mark.parametrize("origin", ["Human", "Agent"])
 @pytest.mark.parametrize("source", ["Payroll", "Import", "Conversion", "Invoice"])
+@pytest.mark.usefixtures("agent_may_create")
 def test_a_person_or_agent_cannot_label_a_draft_with_a_document_source(env, origin, source):
     """Otherwise a manual entry could escape the manual-entry rules by claiming to be a payroll or import entry."""
     before = snapshot(env)
@@ -149,6 +159,7 @@ def test_create_is_audited_with_the_user(env, ctx):
     assert log == [{"user_id": env.user_id, "action": "Insert"}]
 
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_an_agent_context_makes_an_agent_draft(env):
     entry_id = ledger.create_entry(env.ctx(env.user_id, "PARENT", "Agent"), entry_date="2026-03-15", lines=two_lines(env))
     assert entry_row(env, entry_id)["origin"] == "Agent"

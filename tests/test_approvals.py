@@ -358,6 +358,16 @@ def test_agent_cannot_approve_or_reject(world, team, who):
     assert actions(world, request_id) == []
 
 
+# Owner 2026-12-01 20:40: the assistant no longer creates bills (bill.create is off AGENT_ALLOWED; it writes
+# Capture inbox drafts). These tests check what happens to an agent-origin document, so they give the code back
+# for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"bill.create"})
+
+
+@pytest.mark.usefixtures("agent_may_create")
 def test_agent_can_submit_a_bill_it_drafted(world, team):
     request_id = approvals.submit_for_approval(team["ctx"]("clerk", origin="Agent"), "Bill", "invoice", 5, 10,
                                                created_by=team["clerk"])

@@ -1573,3 +1573,11 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
     status Proposed, Accepted or Dismissed with who and when; no confidence column, owner 01:05).
   - **AI price table, built now:** `ai_model_price`, one row per provider and model: input and output price per
     million tokens in integer millicents (\$0.30 = 30000) and an "as of" date; Admin-editable, audited.
+- **Amendment 2026-12-02 ("AI and vendor enablers" part 4; owner 2026-12-01 20:40, 2026-11-13): permissions and the
+  agent context.** Two codes join the registry and the seeded table: `capture.draft` ("Write Capture inbox drafts", AI,
+  not sensitive, on `AGENT_ALLOWED`: the assistant's one narrow write) and `playbook.rules` ("Create and change Playbook
+  rules", AI, not sensitive, not agent-allowed; owner 11/13: a per-user switch an Admin or the Master turns on, off for
+  everyone else, so no role template holds it). `invoice.create`, `bill.create`, `je.create` and `credit_memo.create`
+  come off `AGENT_ALLOWED`. `ServiceContext.as_agent(agent_run_id)` makes a person's context for one assistant run
+  (origin Agent, the run id on every audit row); only a Human context starts a run, and a static rule lets only the
+  `modules/ai/` package name it. Which role templates hold `capture.draft` is an owner question (only Admin today).

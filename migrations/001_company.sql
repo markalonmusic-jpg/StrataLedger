@@ -1459,6 +1459,8 @@ INSERT INTO permission (permission_code, module, description, is_sensitive) VALU
     ('report.export', 'Reports', 'Export reports', 0),
     ('ai.use', 'AI', 'Open and use the AI Copilot', 0),
     ('ai.settings', 'AI', 'Change AI keys, data sharing and budget', 0),
+    ('capture.draft', 'AI', 'Write Capture inbox drafts', 0),
+    ('playbook.rules', 'AI', 'Create and change Playbook rules', 0),
     ('audit.view', 'Audit', 'View the audit trail', 1),
     ('ledger.verify', 'Audit', 'Verify ledger integrity', 1);
 

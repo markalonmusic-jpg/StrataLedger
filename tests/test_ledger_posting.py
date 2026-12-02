@@ -390,6 +390,16 @@ def test_the_default_provider_refuses(monkeypatch):
 
 # --- anything that needs an approval is refused until it has one (R20; tests/test_ledger_approvals.py) -----
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it
+# writes Capture inbox drafts). These tests check what happens to an agent-origin entry, so they give the code
+# back for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
+@pytest.mark.usefixtures("agent_may_create")
 def test_an_agent_drafted_entry_waits_for_the_approval_step(env, ctx):
     entry_id = draft(env, ctx_for(env, "Agent"))
     refused(env, lambda: ledger.post_journal_entry(ctx, entry_id, confirm=True), PostingError, APPROVAL_MESSAGE)

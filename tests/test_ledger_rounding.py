@@ -199,9 +199,19 @@ def test_a_rounding_account_with_sub_accounts_is_refused(rnd):
 
 # --- R50: create_entry takes manual sources only; create_document_entry takes the others ----------------------
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it
+# writes Capture inbox drafts). These tests check what happens to an agent-origin entry, so they give the code
+# back for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
 @pytest.mark.parametrize("origin", ["Human", "Agent", "Import", "System"])
 @pytest.mark.parametrize("source", ["Import", "Payroll", "Conversion", "Invoice", "Bill", "Payment", "Deferral",
                                     "Completion"])
+@pytest.mark.usefixtures("agent_may_create")
 def test_create_entry_refuses_document_sources_for_every_origin(env, origin, source):
     refused(env, lambda: ledger.create_entry(env.ctx(env.user_id, "PARENT", origin), entry_date="2026-03-15",
                                              source=source), ValidationError, "manual")

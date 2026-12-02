@@ -106,6 +106,10 @@ PERMISSIONS = {
     # AI
     "ai.use": Permission("AI", "Open and use the AI Copilot", False),
     "ai.settings": Permission("AI", "Change AI keys, data sharing and budget", False),
+    # "AI and vendor enablers" (owner 2026-12-01 20:40): the assistant's one narrow write, Capture inbox drafts.
+    "capture.draft": Permission("AI", "Write Capture inbox drafts", False),
+    # Owner 2026-11-13: a per-user switch an Admin or the Master turns on; no role template holds it.
+    "playbook.rules": Permission("AI", "Create and change Playbook rules", False),
     # Audit
     "audit.view": Permission("Audit", "View the audit trail", True),
     "ledger.verify": Permission("Audit", "Verify ledger integrity", True),
@@ -122,8 +126,9 @@ AGENT_ALLOWED = frozenset({
     "asset.view", "loan.view",
     # every report.* code except report.export
     "report.financial", "report.job_cost",
-    # drafting only; agents never approve, post, void or change settings
-    "ai.use", "import.run", "invoice.create", "bill.create", "je.create", "credit_memo.create",
+    # drafting only; agents never approve, post, void or change settings. The four create codes (invoice, bill,
+    # journal entry, credit memo) came off (owner 2026-12-01 20:40): the assistant writes Capture inbox drafts only.
+    "ai.use", "import.run", "capture.draft",
 })
 
 # Permissions that project scope applies to. A role with project_scope =
