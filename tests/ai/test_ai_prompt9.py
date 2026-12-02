@@ -59,6 +59,17 @@ def test_lines_alone_are_accepted_without_the_mark():
     assert summary_for(ticket(ready_mix=None, lines=[ticket_line()])).all_match
 
 
+def test_lines_that_all_lack_a_delivered_quantity_are_marked_too():
+    """Build prompt 10, Part 0: lines read but none with a delivered quantity is still no quantities."""
+    empty = [ticket_line(quantity_delivered=""), ticket_line(quantity_delivered="", quantity_ordered="")]
+    summary = summary_for(ticket(ready_mix=None, lines=empty))
+    assert [(c.code, c.reason) for c in summary.checks] == [("no_quantities", NO_QUANTITIES)]
+    one = [ticket_line(quantity_delivered=""), ticket_line()]                    # one line delivered: no mark
+    assert summary_for(ticket(ready_mix=None, lines=one)).all_match
+    yards = {"mix": nf(), "yards": v("9.5"), "batch_time": nf(), "truck_number": nf()}
+    assert summary_for(ticket(ready_mix=yards, lines=empty)).all_match          # yards count as a quantity
+
+
 def test_ready_mix_is_in_the_no_page_schema_claude_is_sent_for_a_ticket():
     assert SF.accepted_form("claude", "delivery_ticket") == SF.NO_PAGE
     fields = SF.form_type_schema("delivery_ticket", SF.NO_PAGE)["properties"]["fields"]
