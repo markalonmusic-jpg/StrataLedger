@@ -10,7 +10,8 @@ for the inline file; and `gate.py` is the only one that may import the real `aut
 its error type. `pdf_text.py` is the only one that may import pdfplumber (and io for its file object), to pull a
 statement's text out on this computer (build prompt 8, Part B; owner 12/01). `local_run.py` is the only one that may
 start a process (subprocess, os, shutil, tempfile; build prompt 11): it runs the Claude Code installed on this
-computer with every tool off, and `local_agent.py` reaches it only through that module.
+computer with every tool off, and `local_agent.py` reaches it only through that module; so does `codex_agent.py`
+(build prompt 13: Codex, locked down as far as it goes).
 """
 import ast
 from pathlib import Path
