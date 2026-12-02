@@ -51,7 +51,6 @@ _ISSUE_REASONS = {
     V.PRINTED_MISMATCH: "The value read does not match the printed text.",
     V.FAR_DATE: "This date is far from today.",
     V.PLACEHOLDER: "The signature line holds only placeholder wording.",
-    V.PAGE_RANGE: "The page given for this value is not in the file.",
 }
 
 
@@ -74,12 +73,33 @@ def value_checks(read):
                 found.append(Check("required_missing", entry.name, "A required value was not found on the document."))
     for path, issue in read.notes:
         found.append(Check(issue, path.removeprefix("fields."), _ISSUE_REASONS.get(issue, "Check this value.")))
+    cleared = _pages_cleared(read.fields)
+    if cleared:
+        found.append(Check(V.PAGE_RANGE, None, pages_cleared_reason(cleared)))
     return found
 
 
+def pages_cleared_reason(count):
+    """The one reason for every page the file does not have (live W-9 re-run): a count, never a value."""
+    if count == 1:
+        return "1 value was given a page the file does not have; its page was cleared."
+    return f"{count} values were given a page the file does not have; their pages were cleared."
+
+
+def _pages_cleared(item):
+    if isinstance(item, V.CheckedValue):
+        return int(V.PAGE_RANGE in item.issues)
+    if isinstance(item, dict):
+        return sum(_pages_cleared(value) for value in item.values())
+    if isinstance(item, list):
+        return sum(_pages_cleared(value) for value in item)
+    return 0
+
+
 def _issue_checks(values, prefix):
+    """A cleared page is not a mark on its field; value_checks reports it once for the document."""
     return [Check(issue, prefix + name, _ISSUE_REASONS[issue])
-            for name, value in values.items() for issue in value.issues]
+            for name, value in values.items() for issue in value.issues if issue != V.PAGE_RANGE]
 
 
 # --- Vendor bill ---------------------------------------------------------------------------------------------

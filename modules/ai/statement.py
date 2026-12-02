@@ -137,20 +137,22 @@ def _read(reading, today, date_order, account_last4):
     if page_count > MAX_PAGES:
         raise _Stop(TOO_MANY_PAGES)
     reading.pages = page_count
-    lines = _all_lines(reading, page_count, today)
+    lines = _all_lines(reading, page_count, today, (header.fields["period_start"].value,
+                                                    header.fields["period_end"].value))
     if not ties_out(header, lines):
         raise _Stop(NO_TIE_OUT)
     return Statement(header.fields, page_count, tuple(lines), statement_reasons(header, lines, account_last4))
 
 
-def _all_lines(reading, page_count, today):
+def _all_lines(reading, page_count, today, period):
     lines, first, size = [], 1, PAGES_PER_CALL
     while first <= page_count:
         pages = (first, min(first + size - 1, page_count))
         try:
             lines += reading.part(lines_schema(), pages,
                                   lambda raw, n, asked=pages: validate_lines(raw, asked, today=today, attempt=n,
-                                                                      page_count=reading.known_pages))
+                                                                      page_count=reading.known_pages,
+                                                                      period=period))
         except CutOffError:
             if pages[0] == pages[1]:
                 raise _Stop(PAGE_TOO_LONG) from None

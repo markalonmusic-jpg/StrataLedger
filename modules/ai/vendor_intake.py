@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 
 from modules.ai import fields as F
+from modules.ai import validator as V
 from modules.ai.checks import Check, summarize, value_checks
 
 CHECK_THIS = "Check this"
@@ -65,7 +66,7 @@ def intake_checks(read, possible_duplicate=False):
         elif tin_type in _LAYOUTS and tin.as_printed and _layout_disagrees(tin.as_printed, tin_type):
             found.append(Check("tin_type_layout", "tin",
                                "The tax ID is printed like the other kind of number (SSN or EIN)."))
-    if f["signed"].value is not True:
+    if f["signed"].value is not True and V.PLACEHOLDER not in f["signed"].issues:   # a placeholder has its own reason
         found.append(Check("not_signed", "signed", "The form is not signed."))
     if not f["signature_date"].found or f["signature_date"].value is None:
         found.append(Check("no_signature_date", "signature_date", "The form has no signature date."))

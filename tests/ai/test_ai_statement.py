@@ -266,7 +266,7 @@ def test_the_page_count_is_a_whole_number_above_zero(count):
 
 
 def test_marks_on_a_line_become_reasons():
-    result, _ = read(header(end="1005.00"), lines(line("5.00", date="2020-11-10", description="x" * 501,
+    result, _ = read(header(end="1005.00"), lines(line("5.00", date="2020-11-20", description="x" * 501,
                                                        check_number="１", balance_after="unclear")))
     assert sorted(codes(result)) == ["cut", "date_outside_period", "far_date", "unreadable", "unreadable"]
     only = result.statement.lines[0]
@@ -326,7 +326,7 @@ def test_a_balance_after_lines_that_print_none_is_carried():
 
 
 @pytest.mark.parametrize("day, expected", [("2026-10-31", ["date_outside_period"]), ("2026-11-01", []),
-                                           ("2026-11-30", []), ("2026-12-01", ["date_outside_period"])])
+                                           ("2026-11-30", []), ("2026-12-13", ["date_outside_period"])])
 def test_a_date_outside_the_period(day, expected):
     assert codes(read(header(end="1005.00"), lines(line("5.00", date=day)))[0]) == expected
 

@@ -15,8 +15,11 @@
 * Money, quantities, unit prices and the tax ID must agree with their printed text: when `as_printed` parses and
   differs, the value is marked "printed_mismatch". A tax ID compares the number of digits printed.
 * A printed date that can be read two ways (03/04/2026) is worked out here from `as_printed`, whatever the model said
-  about it: the company's date order is used and the date is marked. A page above the file's page count is dropped and
-  marked. A signature that is only placeholder wording is "no" and marked.
+  about it: the company's date order is used and the date is marked. A date value that is none of the readings of the
+  date printed is kept and marked "printed_mismatch". A signature that is only placeholder wording is "no" and marked.
+* Pages: on a one-page file every found value is on page 1. On a longer file a page it does not have is dropped and
+  marked; checks.py reports that once for the document.
+* On a vendor intake read, the tax ID is masked in every other field (value, as_printed and alternatives).
 * A date more than FAR_DATE_YEARS before or after `today` is marked "far_date". `today` is passed in by the caller
   (from the ServiceContext, which gets it from clock.py); this package never reads the clock.
 * A value that cannot be converted becomes no value, marked "unreadable"; it does not fail the whole read.
@@ -137,10 +140,42 @@ def _validate(raw, type_hint, opts):
     entries = F.DOCUMENT_TYPES[doc_type].fields if doc_type != F.OTHER else ()
     notes = []
     values = _check_object(data["fields"], entries, "fields", opts, notes)
-    if doc_type == F.VENDOR_INTAKE.code and values["tin"].value is not None:     # the mask follows tin_type
-        tin = F.TaxId(values["tin"].value.reveal(), values["tin_type"].value)
-        values["tin"] = replace(values["tin"], value=tin)
+    if doc_type == F.VENDOR_INTAKE.code:
+        tin = values["tin"].value
+        if tin is not None:                                                    # the mask follows tin_type
+            tin = F.TaxId(tin.reveal(), values["tin_type"].value)
+            values["tin"] = replace(values["tin"], value=tin)
+        values = {name: checked if name == "tin" else _without_tax_ids(checked, tin)
+                  for name, checked in values.items()}
     return CheckedRead(doc_type, values, tuple(notes))
+
+
+# --- A tax ID outside the tin field (live W-9 re-run, 2026-12-01) ---------------------------------------------
+
+_SSN_SHAPE = re.compile(r"(?<![0-9])[0-9]{3}[ ]*[- ][ ]*[0-9]{2}[ ]*[- ][ ]*([0-9]{4})(?![0-9])")
+_EIN_SHAPE = re.compile(r"(?<![0-9])[0-9]{2}[ ]*[- ][ ]*[0-9]{3}([0-9]{4})(?![0-9])")
+_TIN_SEPARATORS = r"[\s\-./]*"
+MIN_TIN_DIGITS_TO_MASK = 6
+
+
+def _without_tax_ids(checked, tin):
+    """A vendor intake value with the tax ID masked wherever the model copied it: any run of the tin's digits
+    (separators and spaces ignored), and any text shaped like an SSN or EIN. Done here, so no caller ever holds it."""
+    if not isinstance(checked, CheckedValue):
+        return checked
+    return replace(checked, value=_mask_tax_ids(checked.value, tin), as_printed=_mask_tax_ids(checked.as_printed, tin),
+                   alternatives=tuple(_mask_tax_ids(a, tin) for a in checked.alternatives))
+
+
+def _mask_tax_ids(text, tin):
+    if not isinstance(text, str):
+        return text
+    digits = tin.reveal() if tin is not None else ""
+    if len(digits) >= MIN_TIN_DIGITS_TO_MASK:
+        run = re.compile("(?<![0-9])" + _TIN_SEPARATORS.join(digits) + "(?![0-9])")
+        text = run.sub(lambda m: tin.masked(), text)
+    text = _SSN_SHAPE.sub(lambda m: "***-**-" + m.group(1), text)
+    return _EIN_SHAPE.sub(lambda m: "**-***" + m.group(1), text)
 
 
 def _load_reply(raw):
@@ -241,7 +276,10 @@ def _check_value(obj, field, path, opts):
 
 
 def _page_or_none(page, opts, issues):
-    """The page, or None and a mark when the file has no such page."""
+    """A found value's page. A one-page file makes it 1, whatever was said; on a longer file a page it does not have
+    becomes None with a mark, which checks.py reports once for the whole document, not on the field."""
+    if opts.page_count == 1:
+        return 1
     if page is not None and opts.page_count is not None and page > opts.page_count:
         issues.append(PAGE_RANGE)
         return None
@@ -393,6 +431,15 @@ def cents_of(decimal_text):
 # --- Dates ---------------------------------------------------------------------------------------------------
 
 _PRINTED_DATE = re.compile(r"(?<![0-9])([0-9]{1,2}) *[/.\-] *([0-9]{1,2}) *[/.\-] *([0-9]{4}|[0-9]{2})(?![0-9])")
+_MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                "november", "december")
+_MONTHS = {**{name: i for i, name in enumerate(_MONTH_NAMES, 1)},
+           **{name[:3]: i for i, name in enumerate(_MONTH_NAMES, 1)}, "sept": 9}
+_MONTH = "(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + ")"
+_MONTH_FIRST = re.compile(r"(?i)\b" + _MONTH + r"\.?\s+([0-9]{1,2})(?:st|nd|rd|th)?,?\s+([0-9]{4})(?![0-9])")
+_DAY_FIRST = re.compile(r"(?i)(?<![0-9])([0-9]{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH
+                        + r"\.?,?\s+([0-9]{4})(?![0-9])")
+_ISO_PRINTED = re.compile(r"(?<![0-9])([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?![0-9])")
 
 
 def _iso_date(text):
@@ -417,10 +464,10 @@ def _date(value, printed, alternatives, opts, issues):
     if not candidates:
         issues.append(UNREADABLE)
         return None, ()
-    readings = _printed_readings(printed)
+    readings = [r for r in _printed_readings(printed) if r]
     matching = [r for r in readings if set(r) & set(candidates)]
-    if not matching and any(len(r) == 2 for r in readings):
-        issues.append(PRINTED_MISMATCH)             # the printed date is ambiguous and neither reading was given
+    if readings and not matching:
+        issues.append(PRINTED_MISMATCH)             # a date is printed and the value is none of its readings
     candidates += [d for d in dict.fromkeys(d for r in matching for d in r) if d not in candidates]
     if len(candidates) == 1:
         chosen, others = candidates[0], ()
@@ -436,19 +483,33 @@ def _date(value, printed, alternatives, opts, issues):
 
 
 def _printed_readings(printed):
-    """For each numeric date printed, what it can mean: month first, then day first (once when both are the same)."""
+    """For each date printed, in order, what it can mean. A numeric one: month first, then day first (once when both
+    are the same). A written-out month (March 4, 2026 / 4 March 2026) or YYYY-MM-DD: its one reading."""
     found = []
     for match in _PRINTED_DATE.finditer(printed or ""):
         a, b, year = (int(part) for part in match.groups())
         year += 2000 if year < 100 else 0
-        readings = []
-        for month, day in ((a, b), (b, a)):
-            try:
-                readings.append(date(year, month, day).isoformat())
-            except ValueError:
-                pass
-        found.append(tuple(dict.fromkeys(readings)))
-    return found
+        found.append((match.start(), _readings(year, ((a, b), (b, a)))))
+    for match in _MONTH_FIRST.finditer(printed or ""):
+        month, day, year = match.groups()
+        found.append((match.start(), _readings(int(year), ((_MONTHS[month.lower()], int(day)),))))
+    for match in _DAY_FIRST.finditer(printed or ""):
+        day, month, year = match.groups()
+        found.append((match.start(), _readings(int(year), ((_MONTHS[month.lower()], int(day)),))))
+    for match in _ISO_PRINTED.finditer(printed or ""):
+        year, month, day = (int(part) for part in match.groups())
+        found.append((match.start(), _readings(year, ((month, day),))))
+    return [readings for _, readings in sorted(found, key=lambda item: item[0])]
+
+
+def _readings(year, month_days):
+    readings = []
+    for month, day in month_days:
+        try:
+            readings.append(date(year, month, day).isoformat())
+        except ValueError:
+            pass
+    return tuple(dict.fromkeys(readings))
 
 
 def _by_date_order(matching, date_order, first):

@@ -9,6 +9,7 @@ outside the range asked for refuses the whole part.
 """
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 
 from modules.ai import validator as V
 from modules.ai.statement_fields import DIRECTIONS, LINE_KEYS, LINES_CODE, STATEMENT
@@ -50,9 +51,10 @@ def validate_header(raw, *, today, date_order="MDY", attempt=1, page_count=None)
     return _guarded(lambda: _header(raw, V._options(date_order, today, page_count)), attempt)
 
 
-def validate_lines(raw, pages, *, today, attempt=1, page_count=None):
-    """`pages` is (first, last), the range asked for."""
-    return _guarded(lambda: _lines(raw, pages, V._options("MDY", today, page_count)), attempt)
+def validate_lines(raw, pages, *, today, attempt=1, page_count=None, period=None):
+    """`pages` is (first, last), the range asked for. `period` is (start, end) as read from the header, either part
+    None when it was not read; it settles a line date that can be read two ways."""
+    return _guarded(lambda: _lines(raw, pages, V._options("MDY", today, page_count), period), attempt)
 
 
 def _is_page(value):
@@ -81,17 +83,31 @@ def _last4(checked):
                           ((V.UNREADABLE,) if checked.found else ()) + page_issue)
 
 
-def _lines(raw, pages, opts):
+def _lines(raw, pages, opts, period=None):
     data = V._load_reply(raw)
     V._expect_keys(data, "reply", {"type", "lines"})
     if data["type"] != LINES_CODE:
         raise V._Refused("reply.type", "is not an allowed type")
     if not isinstance(data["lines"], list):
         raise V._Refused("reply.lines", "is not a list")
-    return [_line(item, f"lines[{i}]", pages, opts) for i, item in enumerate(data["lines"])]
+    return [_line(item, f"lines[{i}]", pages, opts, period) for i, item in enumerate(data["lines"])]
 
 
-def _line(item, path, pages, opts):
+def _line_date(day, period):
+    """A line has no printed text, so its second reading is the value with month and day swapped (live W-9 re-run).
+    The reading inside the statement period is taken; when both or neither fit, the value stays and is marked."""
+    read = date.fromisoformat(day)
+    if read.day > 12 or read.day == read.month:
+        return day, False
+    other = date(read.year, read.day, read.month).isoformat()
+    start, end = period or (None, None)
+    if start is None or end is None:
+        return day, True
+    inside = [d for d in (day, other) if start <= d <= end]
+    return (inside[0], False) if len(inside) == 1 else (day, True)
+
+
+def _line(item, path, pages, opts, period=None):
     V._expect_keys(item, path, set(LINE_KEYS))
     for key in LINE_KEYS:
         if key != "page" and not isinstance(item[key], str):
@@ -115,7 +131,8 @@ def _line(item, path, pages, opts):
     day, _ = V._date(item["date"], None, (), opts, date_issues)
     if day is None:
         raise V._Refused(f"{path}.date", "is not a date")
-    issues.extend(("date", code) for code in date_issues)
+    day, two_ways = _line_date(day, period)
+    issues.extend(("date", code) for code in date_issues + ([V.AMBIGUOUS_DATE] if two_ways else []))
     balance_text = text("balance_after", 60)
     balance = V._money_cents(balance_text)
     if balance_text is not None and balance is None:

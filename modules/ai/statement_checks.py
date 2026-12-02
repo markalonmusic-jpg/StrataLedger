@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from modules.ai import validator as V
+from modules.ai.checks import pages_cleared_reason
 
 
 @dataclass(frozen=True)
@@ -14,11 +15,10 @@ _HEADER_LABELS = {"institution_name": "bank name", "period_start": "period start
                   "beginning_balance": "beginning balance", "ending_balance": "ending balance",
                   "total_in": "printed total in", "total_out": "printed total out", "document_kind": "document kind"}
 _LINE_LABELS = {"date": "date", "description": "description", "check_number": "check number",
-                "balance_after": "balance", "amount": "amount", "page": "page number"}
+                "balance_after": "balance", "amount": "amount"}
 _ISSUES = {V.CUT: "was too long and was cut", V.UNREADABLE: "could not be read",
            V.AMBIGUOUS_DATE: "can be read two ways", V.PRINTED_MISMATCH: "does not agree with its printed text",
-           V.FAR_DATE: "is more than 2 years from today",
-           V.PAGE_RANGE: "is given a page the file does not have"}
+           V.FAR_DATE: "is more than 2 years from today"}
 
 
 def money(cents):
@@ -44,12 +44,22 @@ def statement_reasons(header, lines, account_last4):
 
 
 def _marks(header, lines):
-    reasons = [StatementReason(code, f"The {_HEADER_LABELS.get(name, 'account number')} {_ISSUES[code]}.")
+    reasons = [StatementReason(code, f"The {_HEADER_LABELS[name]} {_ISSUES[code]}.")
                for name, value in header.fields.items() for code in value.issues
-               if name in _HEADER_LABELS or code == V.PAGE_RANGE]
-    reasons += [StatementReason(code, f"The {_LINE_LABELS[key]} of line {i} {_ISSUES[code]}.")
-                for i, line in enumerate(lines, 1) for key, code in line.issues]
+               if name in _HEADER_LABELS and code != V.PAGE_RANGE]
+    reasons += [StatementReason(code, _line_reason(i, key, code))
+                for i, line in enumerate(lines, 1) for key, code in line.issues if code != V.PAGE_RANGE]
+    cleared = sum(V.PAGE_RANGE in value.issues for value in header.fields.values()) + \
+        sum(code == V.PAGE_RANGE for line in lines for _, code in line.issues)
+    if cleared:                                     # once for the statement, never per value (live W-9 re-run)
+        reasons.append(StatementReason(V.PAGE_RANGE, pages_cleared_reason(cleared)))
     return reasons
+
+
+def _line_reason(i, key, code):
+    if key == "date" and code == V.AMBIGUOUS_DATE:
+        return f"The date of line {i} can be read two ways, and the statement period does not settle which."
+    return f"The {_LINE_LABELS[key]} of line {i} {_ISSUES[code]}."
 
 
 def _totals(header, lines):
