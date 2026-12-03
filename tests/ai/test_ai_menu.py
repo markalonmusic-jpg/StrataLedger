@@ -1,6 +1,7 @@
 """Build prompt 19, Part A: the chat menu registry and its stand-in services. Every item runs through the real
 `authorize` with origin Agent, as the signed-in person; the services behind it are the stand-ins in menu_ports.py,
 except period_status and find_customer, which wrap the real period and contact services."""
+import json
 from dataclasses import replace
 
 import pytest
@@ -259,6 +260,38 @@ def test_job_cost_and_the_other_lists_carry_totals_and_reports_bring_their_own(b
     assert "totals" not in report and report["rows"][-1] == {"line": "Gross profit", "amount": "21500.00"}
     assert report["count"]["all"] == 3
     assert "totals" not in books.run("get_document")["result"]
+
+
+# --- Saying when a list is limited (build prompt 22, Part C) -------------------------------------------------------------
+
+def test_a_limited_list_says_so_and_never_how_much_was_hidden(world):
+    result = assigned(world).run("list_open_bills", {})["result"]
+    assert result["scope"] == "Your jobs only: J-1001" and result["hidden_by_scope"] is True
+    text = json.dumps(result)
+    assert "VCH-1049" not in text and "VCH-1051" not in text and "1100.00" not in text and "1500.00" not in text
+    assert result["count"] == {"shown": 2, "not_shown": 0, "all": 2}
+    assert set(result) == {"item", "rows", "more", "count", "totals", "scope", "hidden_by_scope"}
+
+
+@pytest.mark.parametrize("name, args", [("list_open_invoices", {}), ("list_purchase_orders", {}), ("find_job", None),
+                                        ("run_report", {"report": "Job cost by job"}),
+                                        ("get_document", {"number": "VCH-1050"})])
+def test_every_limited_item_carries_the_note(world, name, args):
+    result = assigned(world).run(name, args)["result"]
+    assert result["scope"] == "Your jobs only: J-1001" and result["hidden_by_scope"] is True
+
+
+def test_no_note_when_nothing_was_taken_away(world):
+    books = assigned(world)
+    assert "scope" not in books.run("list_open_invoices", {"customer": "Harbor Homes"})["result"]
+    assert "scope" not in books.run("job_cost_summary", {"job": "J-1001"})["result"]
+
+
+@pytest.mark.parametrize("name", ["list_open_bills", "list_open_invoices", "list_purchase_orders", "find_job",
+                                  "get_document"])
+def test_an_all_jobs_person_gets_no_note(books, name):
+    result = books.run(name, {"number": "VCH-1050"} if name == "get_document" else None)["result"]
+    assert "scope" not in result and "hidden_by_scope" not in result
 
 
 # --- The records switch --------------------------------------------------------------------------------------------

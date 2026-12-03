@@ -296,6 +296,33 @@ def test_the_figure_checker_reads_dates_and_numbers_as_people_write_them():
     assert FIG.unsourced("as of December 1, 2026", "", today="2026-12-01") == []
 
 
+def limited_room(room, *replies):
+    r = room(*replies, scope="Assigned")
+    r.books.world.assign("PARENT", r.books.user, r.books.jobs[0])
+    return r
+
+
+def test_a_limited_answer_must_say_so(room):
+    r = limited_room(room, BILLS, answer("Two open bills turned up across all jobs: VCH-1048 and VCH-1050."),
+                     answer("Your jobs only: J-1001. Two open bills: VCH-1048 and VCH-1050."))
+    result = r.ask("Show me open bills for every job")
+    assert result.answer.startswith("Your jobs only: J-1001.") and len(r.usage) == 3
+    assert r.provider.chats[2][-1] == ("user", "Your answer must say: Your jobs only: J-1001.")
+
+
+def test_a_second_answer_without_the_note_shows_the_table_with_the_note_above(room):
+    r = limited_room(room, BILLS, answer("Two bills."), answer("Still two bills."))
+    lines = r.ask("Show me open bills for every job").answer.splitlines()
+    assert lines[0] == C.TABLE_SENTENCE
+    at = lines.index("list_open_bills:")
+    assert lines[at + 1] == "Your jobs only: J-1001" and lines[at + 2].startswith("voucher_number | ")
+
+
+def test_an_all_jobs_answer_needs_no_note(room):
+    r = room(BILLS, answer("Four open bills."))
+    assert r.ask("Show me all open bills").answer == "Four open bills." and len(r.usage) == 2
+
+
 def test_the_instructions_ask_for_a_direct_answer():
     assert C.ANSWER_DIRECTLY == "Answer directly. Don't show your checking." and C.ANSWER_DIRECTLY in C.chat_instructions()
 
