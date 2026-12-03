@@ -52,6 +52,14 @@ The owner runs it by hand with MADE-UP documents only:
   stops before the first file when no key is stored; it never asks for one.
 * --probe-schema sends, for --provider and --type, one tiny made-up text (no document) per candidate reply schema,
   largest first, and prints "accepted" or the provider's refusal for each (schema_forms.py).
+* Wave 1 readers (build prompt 25): --type lien_waiver, insurance_certificate, sub_pay_application or
+  vendor_statement, one file or --batch (file names starting waiver, coi, payapp, vstmt). The document's own checks
+  run against today (a certificate's expiry). --fake-books adds the book comparisons against the made-up books the
+  batch 2 expected sheets describe (modules/ai/wave1_ports.demo_books, picked by the file's name): it prints the
+  "Check this" list, the draft card it would offer (nothing is saved) or, for a vendor statement, the comparison lists.
+      python -m tools.ai_smoke_read --test-data-only --provider claude --model <id> --type lien_waiver --fake-books
+          waiver_01_conditional_progress.pdf
+      python -m tools.ai_smoke_read --test-data-only --provider claude --model <id> --batch <in> --out <out> --fake-books
 * It refuses to send anything unless --test-data-only is given: a reminder that real company documents must not be
   used until the assistant is set up in the app with the data-sharing warning and a paid plan.
 
@@ -98,10 +106,19 @@ from modules.ai.schema_forms import FORMS, FORM_TYPES, form_reply_schema  # noqa
 from modules.ai.serialize import to_fields_json  # noqa: E402
 from modules.ai.statement import read_statement  # noqa: E402
 from modules.ai.statement_checks import money  # noqa: E402
+from modules.ai import wave1  # noqa: E402
+from modules.ai.wave1_ports import demo_books  # noqa: E402
 
 MIME_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
               ".webp": "image/webp", ".gif": "image/gif"}
-TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake", "bank_statement")
+TYPES = ("vendor_bill", "delivery_ticket", "vendor_intake", "bank_statement") + fields.WAVE1_CODES
+FAKE_BOOKS_ONLY = "--fake-books is for --type lien_waiver, insurance_certificate, sub_pay_application or " \
+                  "vendor_statement. Nothing was sent."
+
+
+def _today():
+    """This computer's date (a tool may read the clock; the package never does)."""
+    return date.today().isoformat()
 MAX_ERROR_BODY = 64 * 1024
 MAX_ERROR_TEXT = 2_000
 KEY_REMOVED = "[key removed]"
@@ -160,6 +177,8 @@ def _arguments(argv):
     parser.add_argument("--out", metavar="FOLDER", help="where --batch writes its result files and summary.csv")
     parser.add_argument("--account-last4-map", metavar="MAP",
                         help='for --batch statements: "card=9031,default=4417" (a word in the file name = 4 digits)')
+    parser.add_argument("--fake-books", action="store_true",
+                        help="wave 1 types: compare with the made-up books of the batch 2 expected sheets")
     parser.add_argument("--probe-schema", action="store_true",
                         help="send each candidate reply schema for --type with a tiny made-up text; no document")
     parser.add_argument("--categorize", metavar="DESCRIPTION",
@@ -384,7 +403,7 @@ def _cost_lines(args):
 def _read_once(args, reader, data, mime_type, type_hint, which="read"):
     """One read (with its own validator retry); prints its attempts, tokens, cost when priced, and a failure.
     `which` is "read" (the --model calls) or "fallback" (the --fallback-model calls), each with its own price."""
-    outcome = read_document(reader, data, mime_type, today=date.today().isoformat(), type_hint=type_hint,
+    outcome = read_document(reader, data, mime_type, today=_today(), type_hint=type_hint,
                             date_order=args.date_order)
     print(f"Attempts: {outcome.attempts}. Tokens: {outcome.input_tokens} in, {outcome.output_tokens} out.")
     price = _read_price(args) if which == "read" else _fallback_price(args)
@@ -406,8 +425,9 @@ def _read_once(args, reader, data, mime_type, type_hint, which="read"):
     return outcome
 
 
-def _document(args, reader, data, mime_type, type_hint, fallback=None):
-    """One bill, ticket or vendor form; a refused read is tried once on `fallback` (the --fallback-model reader).
+def _document(args, reader, data, mime_type, type_hint, fallback=None, name=""):
+    """One bill, ticket, vendor form or wave 1 document; a refused read is tried once on `fallback` (the
+    --fallback-model reader). `name` is the file's name (it picks the made-up books for --fake-books).
     Returns (exit code, summary row)."""
     outcome = _read_once(args, reader, data, mime_type, type_hint)
     model, calls, tokens = args.model, outcome.attempts, (outcome.input_tokens, outcome.output_tokens)
@@ -422,19 +442,77 @@ def _document(args, reader, data, mime_type, type_hint, fallback=None):
         return 1, _row(type_hint or "", f"failed: {failure.kind}", attempts=outcome.attempts, calls=calls,
                        tokens=tokens, reason=failure.detail or failure.message, model=model)
     read = outcome.result
-    summary = summary_for(read)
+    review = None
+    if read.doc_type in fields.WAVE1_CODES and getattr(args, "fake_books", False):
+        print("Books: made up (--fake-books).")
+        review = _wave1_review(read, name)
+        summary = review.summary
+    else:
+        summary = summary_for(read, today=_today())
     print(f"Type: {read.doc_type}. {summary.label}")
     for reason in summary.reasons:
         print(f"  - {reason}")
+    if review is not None:
+        _print_review(review)
     print(json.dumps(to_fields_json(read, include_tax_id=False, checks=summary.checks), indent=1))
     return 0, _row(read.doc_type, "read", summary.label, outcome.attempts, calls, tokens,
                    summary.reasons[0] if summary.reasons else "", model)
 
 
+# --- Wave 1 with the made-up books (build prompt 25, Part C) ---------------------------------------------------------
+
+def _wave1_review(read, name):
+    """The book comparisons against the made-up books for this file. The person's pick is stood in for: a waiver's
+    draw is the claimant's one unpaid draw (else its one draw); a pay application takes the vendor's one open
+    subcontract, as the app does."""
+    books = demo_books(Path(name).stem if name else "")
+    draw = None
+    if read.doc_type == "lien_waiver":
+        vendor = books.match_vendor(read.fields["claimant_name"].value)
+        if vendor is not None:
+            mine = [d for d in books.draws if d.vendor_code == vendor.code]
+            unpaid = [d for d in mine if not d.paid]
+            pick = unpaid if unpaid else mine
+            draw = pick[0].number if len(pick) == 1 else None
+    return wave1.review(read, books, today=_today(), draw=draw, file_name=Path(name).name if name else "")
+
+
+def _print_review(review):
+    if review.card is not None:
+        print(f"Draft card: {review.card.kind}" + (f", for {review.card.target}" if review.card.target else
+                                                  ", nothing picked yet") + " (nothing is saved until the person clicks).")
+    elif review.card_refusal:
+        print(f"No draft card: {review.card_refusal}")
+    if review.effect is not None:
+        print(f"Clears the pay-run hold: {'yes' if review.effect.clears_pay_run_hold else 'no'}. "
+              f"Final waiver requirement met: {'yes' if review.effect.final_waiver_met else 'no'}.")
+    comparison = review.comparison
+    if comparison is None:
+        return
+
+    def items(found, extra=""):
+        return ", ".join(f"{i.reference or '(no reference)'} {money(i.amount) if i.amount is not None else ''}".strip()
+                         for i in found) + extra if found else "none"
+    print(f"On the statement, not in the books: {items(comparison.bills_missing, ' (Open in New bill)')}")
+    print(f"Credits not applied: {items(comparison.credits_not_applied)}")
+    print(f"Other items not in the books: {items(comparison.not_in_books_other)}")
+    print("In the books, not on the statement: "
+          + (", ".join(f"{b.number} {money(b.amount)}" for b in comparison.not_on_statement) or "none"))
+    print("Amounts that differ: "
+          + (", ".join(f"{i.reference} {money(abs(i.amount))} (books {money(b.amount)})"
+                       for i, b in comparison.amounts_differ) or "none"))
+    print("Payments the vendor hasn't recorded: "
+          + (", ".join(f"{p.reference} {money(p.amount)}" for p in comparison.payments_not_recorded_by_vendor)
+             or "none"))
+    print(f"Finance charges (listed apart, never booked): {items(comparison.finance_charges)}")
+    print("Nothing was created.")
+
+
 # --- Batch mode (build prompt 7, item 7) -----------------------------------------------------------------------------
 
 BATCH_TYPES = {"bill": "vendor_bill", "ticket": "delivery_ticket", "intake": "vendor_intake", "w9": "vendor_intake",
-               "statement": "bank_statement"}
+               "statement": "bank_statement", "waiver": "lien_waiver", "coi": "insurance_certificate",
+               "payapp": "sub_pay_application", "vstmt": "vendor_statement"}
 BATCH_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg")
 
 
@@ -488,7 +566,8 @@ def _batch(args):
     for path in files:
         type_code = _batch_type(path)
         if type_code is None:
-            row = _row("", "skipped", reason="The file name does not start with bill, ticket, intake, w9 or statement.")
+            row = _row("", "skipped", reason="The file name does not start with bill, ticket, intake, w9, statement, "
+                                             "waiver, coi, payapp or vstmt.")
         else:
             row = _batch_one(args, reader, path, type_code, mapping, out, fallback)
         row["file"] = path.name
@@ -515,7 +594,7 @@ def _batch_one(args, reader, path, type_code, mapping, out, fallback=None):
             mime_type = MIME_TYPES[path.suffix.lower()]
             row = _statement(args, reader, data, mime_type, _last4_for(path, mapping))[1]
         else:
-            row = _document(args, reader, data, MIME_TYPES[path.suffix.lower()], type_code, fallback)[1]
+            row = _document(args, reader, data, MIME_TYPES[path.suffix.lower()], type_code, fallback, path.name)[1]
     (out / f"{path.stem}.txt").write_text(buffer.getvalue(), encoding="utf-8")
     return row
 
@@ -612,6 +691,9 @@ def main(argv=None):
     if not args.test_data_only:
         print("Refused: add --test-data-only to confirm the document is made up. Nothing was sent.")
         return 2
+    if args.fake_books and not args.batch and args.type not in fields.WAVE1_CODES:
+        print(FAKE_BOOKS_ONLY)
+        return 2
     last4 = args.account_last4
     if last4 is not None and not (len(last4) == 4 and last4.isascii() and last4.isdigit()):
         print("--account-last4 is 4 digits. Nothing was sent.")
@@ -657,7 +739,7 @@ def main(argv=None):
     if args.type == "bank_statement":
         return _statement(args, reader, data, mime_type, last4)[0]
     fallback = _reader(args, store, args.fallback_model) if args.fallback_model else None
-    return _document(args, reader, data, mime_type, args.type, fallback)[0]
+    return _document(args, reader, data, mime_type, args.type, fallback, path.name)[0]
 
 
 if __name__ == "__main__":
