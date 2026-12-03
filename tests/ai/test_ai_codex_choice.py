@@ -119,7 +119,8 @@ def test_the_unknown_list_sentence_is_fixed():
                                    "that Codex is installed and signed in, then refresh.")
 
 
-@pytest.mark.parametrize("seen", [None, ("unknown",), ["unknown"], ("unified_exec", "unknown")])
+@pytest.mark.parametrize("seen", [None, ("unknown",), ["unknown"], ("unified_exec", "unknown"),
+                                  (), []])                          # empty is unknown too (build prompt 17, Q1)
 def test_an_unknown_list_refuses_the_tick(seen):
     with pytest.raises(CodexToolsUnknown) as refused:
         choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=seen)
@@ -127,7 +128,7 @@ def test_an_unknown_list_refuses_the_tick(seen):
     assert isinstance(refused.value, CodexRiskNotAccepted)                # the choice is not saved, as before
 
 
-@pytest.mark.parametrize("seen", [SEEN, ("unified_exec",), ()])          # () is read: nothing still on
+@pytest.mark.parametrize("seen", [SEEN, ("unified_exec",), ["unified_exec"]])
 def test_a_readable_list_allows_the_tick(seen):
     chosen = choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=seen)
     assert chosen.codex_risk_still_on == tuple(seen) and chosen.codex_risk_accepted_by == 7
@@ -151,6 +152,15 @@ def test_the_codex_warning_needs_the_tick_and_lists_the_tools_still_on():
     assert warning.needs_tick and "unified_exec" in warning.details and "daemon_updates" in warning.details
     assert "apply_patch" in warning.details
     assert plan.text == PLAN_BILLING_NOTE and not plan.needs_tick
+
+
+@pytest.mark.parametrize("still_on", [(), ("unknown",)])
+def test_an_empty_or_unknown_list_shows_unknown_and_refuses_the_tick(still_on):
+    # Build prompt 17, Q1: the warning and the save agree.
+    warning, _ = choice_warnings(CODEX, L.Detection(FOUND_SIGNED_IN, "0.173.0", still_on))
+    assert warning.details.startswith("Still on after every lock: unknown.")
+    with pytest.raises(CodexToolsUnknown):
+        choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=still_on)
 
 
 def test_claude_code_gets_only_the_plan_note_and_an_api_provider_none():
@@ -225,7 +235,7 @@ def test_the_same_list_passes_and_keeps_the_tick(codex, now):
 
 @pytest.mark.parametrize("now", [SEEN + ("apps",),           # a new Codex version turned on a flag not on --disable
                                  ("unified_exec",),            # one fewer is a different list too
-                                 None, ("unknown",)])          # a list that can't be read counts as changed
+                                 None, ("unknown",), ()])      # a list that can't be read counts as changed
 def test_a_changed_or_unread_list_clears_the_tick_and_refuses(codex, now):
     context, ports = codex
     ports = with_tools_on(ports, now)
@@ -320,6 +330,27 @@ def test_a_changed_tool_list_after_refresh_clears_the_tick(codex):
     ports.local_agents.refresh()
     assert gate.check_before_read(context, ports, 1).refusal == gate.CODEX_CHANGED
     assert ports.settings.get(context.company_id).codex_risk_accepted_by is None
+
+
+@pytest.mark.parametrize("unread", [("unknown",), ()])
+def test_signed_in_with_an_unread_list_is_checked_again_on_the_next_status_call(unread):
+    # Build prompt 17, Q3: only a fully good answer is kept.
+    agents = Agents(codex_tools=unread)
+    computer = L.ThisComputer(detectors=agents.detectors())
+    assert computer.status(CODEX) == FOUND_SIGNED_IN and computer.still_on(CODEX) == unread
+    assert agents.runs == ["codex", "codex"]                             # asked again, not kept
+    agents.codex_tools = SEEN                                            # readable now: kept from here on
+    assert computer.still_on(CODEX) == SEEN and computer.status(CODEX) == FOUND_SIGNED_IN
+    assert agents.runs == ["codex", "codex", "codex"]
+
+
+def test_a_fully_good_answer_is_still_kept():
+    agents = Agents()
+    computer = L.ThisComputer(detectors=agents.detectors())
+    for _ in range(3):
+        assert computer.status(CODEX) == FOUND_SIGNED_IN and computer.still_on(CODEX) == SEEN
+        assert computer.status("claude_code_local") == FOUND_SIGNED_IN   # Claude Code has no list: kept as before
+    assert agents.runs == ["codex", "claude"]
 
 
 def test_this_computer_reports_the_tools_still_on():

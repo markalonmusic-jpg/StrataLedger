@@ -80,7 +80,7 @@ from modules.ai.fields import DOCUMENT_TYPES
 from modules.ai.https import DECLINED, NO_REPLY, TOO_LONG, count, model_id, require_file
 from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
                                      STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
-from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND
+from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND, tools_unread
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.reply_text import one_object
 
@@ -100,6 +100,7 @@ LOCAL_NOT_SIGNED_IN = "Claude Code on this computer is not signed in. Sign in to
 LOCAL_TIMED_OUT = "Claude Code did not finish within 120 seconds, so the read was stopped."
 LOCAL_FAILED = "Claude Code on this computer could not read the file. Try again later."
 _VERSION = re.compile(r"\b(\d+\.\d+\.\d+[0-9A-Za-z.\-]*)")
+LISTS_TOOLS = ("codex_local",)        # agents whose answer is good only with a readable list of tools still on
 
 
 # --- Detection (build prompt 11, Part B) -----------------------------------------------------------------------------
@@ -147,14 +148,17 @@ class ThisComputer:
     """The local_agents port (ports.AiPorts.local_agents): what THIS computer has. The provider choice is stored with
     the company, but the answer comes from here, so a company file opened on a computer without the tool gets
     "Not found" and the gate makes no call. Each agent is asked separately (Claude Code, and Codex from build prompt
-    13). A signed-in answer is kept for this run of the app; any other answer is asked again next time, so signing in
-    needs no restart. `detector` alone is Claude Code's only.
+    13). Only a fully good answer is kept for this run of the app: signed in, and for Codex also a readable,
+    non-empty list of tools still on (build prompt 17). Any other answer is asked again on the next status call, so
+    signing in or fixing Codex needs no restart; the status commands make no model call, so asking again is cheap.
+    `detector` alone is Claude Code's only.
 
     When agents are checked (build prompt 16, Part B): the app builds its port with `at_app_start()`, which detects
     every agent at once; the AI settings page will call `refresh()`, which forgets the kept answers for Claude Code
     and Codex and detects them again, so an Admin who updates Codex during a session can re-check without
     restarting. A changed list of Codex tools still on then clears the Admin's tick at the next read (gate, prompt
-    15). The page's button is a view, for the design lane later."""
+    15). The page's button is a view, for the design lane later. Nothing calls `at_app_start()` yet: the step that
+    connects the AI to the app (after the services-only boundary) builds the port with it (build prompt 17, Q2)."""
 
     @classmethod
     def at_app_start(cls, detector=None, *, detectors=None):
@@ -185,7 +189,7 @@ class ThisComputer:
         if provider in self._signed_in:
             return self._signed_in[provider]
         found = self._detectors[provider]()
-        if found.status == FOUND_SIGNED_IN:
+        if found.status == FOUND_SIGNED_IN and not (provider in LISTS_TOOLS and tools_unread(found.still_on)):
             self._signed_in[provider] = found
         return found
 

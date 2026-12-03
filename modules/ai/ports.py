@@ -83,8 +83,10 @@ NO_CODEX_TICK = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None,
 
 
 def tools_unread(names):
-    """True when a list of tools still on could not be read: none, or one naming "unknown" (codex_agent._still_on)."""
-    return names is None or "unknown" in names
+    """True when a list of tools still on could not be read: none, one naming "unknown" (codex_agent._still_on), or
+    an empty one (build prompt 17: Codex always has at least one tool on, so an empty list was not read properly;
+    the warning shows it as "unknown" too, providers.choice_warnings)."""
+    return not names or "unknown" in names
 
 
 def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, still_on_seen=None):
@@ -111,7 +113,7 @@ def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, s
 
 def codex_changed(still_on_seen, still_on_now):
     """True when the tools still on now differ from the list the Admin saw (build prompt 15, Part B). Order does not
-    matter. A list that can't be read (None, or one naming "unknown") on either side counts as changed."""
+    matter. A list that can't be read (None, empty, or one naming "unknown") on either side counts as changed."""
     if tools_unread(still_on_seen) or tools_unread(still_on_now):
         return True
     return set(still_on_seen) != set(still_on_now)
