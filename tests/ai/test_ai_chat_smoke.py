@@ -50,7 +50,60 @@ def test_a_question_with_a_look_up_and_an_answer(capsys, monkeypatch):
     assert code == 0
     assert "Look-up find_vendor: 1 row(s)." in out and "Answer: You owe Acme Lumber 12,345.67." in out
     assert "Rounds: 2." in out and KEY not in out and "12-3456789" not in out and "000123456789" not in out
-    assert (gate.authorize, gate.is_allowed) != (T.made_up_authorize, T.made_up_is_allowed)   # put back
+    assert (gate.authorize, gate.is_allowed, gate.granting_roles) == REAL_AUTHZ            # put back
+
+
+REAL_AUTHZ = (gate.authorize, gate.is_allowed, gate.granting_roles)
+
+
+# --- Build prompt 21: every menu item end to end, no database -----------------------------------------------------------
+
+@pytest.fixture
+def no_database(monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: pytest.fail("a database file was opened"))
+
+
+@pytest.mark.parametrize("item", sorted(MENU.MENU))
+def test_every_menu_item_runs_end_to_end_with_no_database(capsys, monkeypatch, no_database, item):
+    from tests.ai.test_ai_menu import ARGS
+    with_replies(monkeypatch, {"call": item, "args": ARGS[item]}, {"answer": "Done."})
+    code, out = run(capsys, "--provider", "gemini", f"Please run {item}")
+    assert code == 0 and f"Look-up {item}: " in out and "refused" not in out and "Answer: Done." in out
+    assert (gate.authorize, gate.is_allowed, gate.granting_roles) == REAL_AUTHZ
+
+
+def test_the_job_scope_of_the_made_up_person(capsys, monkeypatch, no_database):
+    with_replies(monkeypatch, {"calls": [{"call": "list_open_bills", "args": {}},
+                                         {"call": "get_document", "args": {"number": "VCH-1049"}},
+                                         {"call": "job_cost_summary", "args": {"job": "J-1002"}}]},
+                 {"answer": "Done."})
+    _, out = run(capsys, "--jobs", "J-1001", "What is open on my jobs?")
+    assert "Look-up list_open_bills: 2 row(s)." in out
+    assert "Look-up get_document: refused: You can view projects only for projects assigned to you" in out
+    assert "Look-up job_cost_summary: refused: You can run job cost reports only for projects assigned" in out
+
+
+def test_an_unknown_job_for_the_made_up_person_is_refused(capsys, monkeypatch):
+    _, built = with_replies(monkeypatch)
+    code, out = run(capsys, "--jobs", "J-9999", "Hi")
+    assert code == 2 and "--jobs takes job numbers" in out and built == []
+
+
+def test_the_question_as_the_last_argument_after_any_question_flags(capsys, monkeypatch):
+    provider, _ = with_replies(monkeypatch, {"answer": "a"}, {"answer": "b"})
+    _, out = run(capsys, "--question", "First?", "Second?")
+    assert [chat[-1][1] for chat in provider.chats] == ["First?", "Second?"]
+
+
+@pytest.mark.parametrize("spelling, code", [("claude-code-local", "claude_code_local"),
+                                            ("claude_code_local", "claude_code_local"),
+                                            ("codex-local", "codex_local"), ("codex_local", "codex_local"),
+                                            ("gemini", "gemini")])
+def test_both_smoke_tools_take_either_spelling_of_a_provider(spelling, code):
+    from tools import ai_smoke_read
+    assert T._arguments(["--provider", spelling]).provider == code
+    assert ai_smoke_read._arguments(["--provider", spelling]).provider == code
 
 
 def test_the_records_switch_off_shows_the_refusal(capsys, monkeypatch):
@@ -72,9 +125,11 @@ def test_the_made_up_person_still_meets_the_assistants_list(capsys, monkeypatch)
                                now=T.NOW, today=T.TODAY)
     assert T.made_up_is_allowed(context, "ap.view") and not T.made_up_is_allowed(context, "vendor.manage")
     assert not T.made_up_is_allowed(context, "payroll.view")
-    monkeypatch.setattr(T, "HELD", T.HELD | {"vendor.manage"})      # held by the person, not on the assistant's list
-    assert not T.made_up_is_allowed(context, "vendor.manage")
-    assert T.made_up_is_allowed(T.replace(context, origin="Human"), "vendor.manage")
+    person = T.MadeUpPerson(held=T.HELD | {"vendor.manage"})        # held by the person, not on the assistant's list
+    assert not person.is_allowed(context, "vendor.manage")
+    assert person.is_allowed(T.replace(context, origin="Human"), "vendor.manage")
+    with pytest.raises(T.PermissionDeniedError, match="The AI assistant cannot create and edit vendors"):
+        person.authorize(context, "vendor.manage")
 
 
 def test_three_sample_questions_by_default(capsys, monkeypatch):

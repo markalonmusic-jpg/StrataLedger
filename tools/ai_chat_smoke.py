@@ -4,32 +4,38 @@ with an API provider or an agent on this computer it makes real chat rounds agai
     python -m tools.ai_chat_smoke --test-data-only --fake-company --provider claude --model claude-haiku-5-5
     python -m tools.ai_chat_smoke --test-data-only --fake-company --provider gemini --question "Which bills are due?"
     python -m tools.ai_chat_smoke --test-data-only --fake-company --provider claude-code-local --records-off
+    python -m tools.ai_chat_smoke --test-data-only --fake-company --provider claude_code_local "What bills are due?"
+    python -m tools.ai_chat_smoke --test-data-only --fake-company --provider gemini --jobs J-1001 "Open bills?"
 
 * --fake-company is required: the chat reads only the small made-up company in the stand-ins
   (modules/ai/menu_ports.demo_ports: Acme Lumber, Ridge Electric, jobs J-1001 and J-1002, a few bills, invoices, a
   PO and bank lines; two rows carry a made-up tax ID and bank number to show they never leave). No database is
   opened or written, and no real company data exists here to send.
 * --test-data-only is required, as for the reader smoke tool.
-* --provider as the reader smoke tool: gemini (default), claude, openai, claude-code-local, codex-local. An API
+* --provider as the reader smoke tool: gemini (default), claude, openai, claude-code-local, codex-local (either
+  spelling: claude_code_local and codex_local work too). An API
   provider uses its key stored in Windows Credential Manager under --secret-ref (typed at a hidden prompt the first
   time, or with --set-key; never printed). An agent on this computer uses the person's own sign-in and no key; it is
   detected first and nothing is sent when it is not found or not signed in. Codex prints its warning first.
 * --model: the read model (default: the provider's read model). --price-in / --price-out: cents per million tokens
   (default: the seed price row).
-* --question: one question (repeat for several, asked in one chat, so follow-ups see earlier answers). Without it,
-  three sample questions are asked.
+* --question: one question (repeat for several, asked in one chat, so follow-ups see earlier answers), or the
+  question as the plain last argument (asked after any --question). Without either, three sample questions.
 * --records-off: "Let the assistant read company records" off, to see 5.3 items refused.
+* --jobs J-1001: the made-up person is limited to these jobs (job scope 'Assigned'), to see job scope at work.
 
 The made-up person holds the books' read codes (ap.view, ar.view, po.view, ledger.view, period.view, project.view,
-report.financial, report.job_cost, ai.use). With no database, `authorize` is replaced, for this tool only, by a
-stand-in for that person that still applies the assistant's allowed list (AGENT_ALLOWED); the real authorize is
-what the app and tests/ai use. The gate's other checks run as in the app: assistant on, provider, paid plan, price
+report.financial, report.job_cost, ai.use). With no database, every permission read the chat makes through the gate
+(authorize, is_allowed and granting_roles, which job scope uses) is replaced, for this tool only and only while it
+runs, by a stand-in for that person (MadeUpPerson) that still applies the assistant's allowed list (AGENT_ALLOWED)
+and the job scope of --jobs, with the real refusal sentences; the real authz is what the app and tests/ai use. The gate's other checks run as in the app: assistant on, provider, paid plan, price
 and the company cap. It prints each look-up (item and whether it was refused), any card with its values and
 buttons (nothing is clicked), the answer or the refusal, the rounds and tokens, and the estimated cost.
 """
 import argparse
 import getpass
 import sys
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -47,13 +53,14 @@ from modules.ai.menu_ports import demo_ports  # noqa: E402
 from modules.ai.ports import (FOUND_SIGNED_IN, LOCAL_PROVIDERS, MODEL_CHOICES, AiPorts, AiSettings,  # noqa: E402
                               InMemoryPrices, InMemorySettings, InMemoryUsage, Price, choose_provider)
 from modules.ai.providers import CODEX_WARNING, DISPLAY_NAMES, PROVIDERS, key_ref, reader_for  # noqa: E402
+from modules.services.authz import AGENT, NO_PROJECT, PROJECT, ROLE, denial_message  # noqa: E402
 from modules.services.context import ServiceContext  # noqa: E402
 from modules.services.errors import PermissionDeniedError  # noqa: E402
-from modules.services.permissions import AGENT_ALLOWED  # noqa: E402
+from modules.services.permissions import AGENT_ALLOWED, PROJECT_SCOPED  # noqa: E402
 
 HELD = frozenset({"ai.use", "ap.view", "ar.view", "po.view", "ledger.view", "period.view", "project.view",
                   "report.financial", "report.job_cost"})
-USER_ID, COMPANY_ID, JOBS = 1, 1, (101, 102)
+USER_ID, COMPANY_ID, JOBS, JOB_NUMBERS = 1, 1, (101, 102), ("J-1001", "J-1002")
 NOW, TODAY = "2026-12-02T20:00:00+00:00", "2026-12-02"
 SAMPLE_QUESTIONS = ("What do we owe Acme Lumber, and when is it due?",
                     "Which customer invoices are overdue?",
@@ -61,21 +68,63 @@ SAMPLE_QUESTIONS = ("What do we owe Acme Lumber, and when is it due?",
 NOT_SIGNED_IN = "{name}: {status}. Nothing was sent."       # the display name says "on this computer"
 
 
-def made_up_authorize(context, permission, project_id=None, *, record_type=None, record_id=None):
-    """The made-up person's permissions, for this tool only: the books' read codes, and the assistant's allowed
-    list for the Agent origin, as the real authorize applies it."""
-    if context.origin == "Agent" and permission not in AGENT_ALLOWED:
-        raise PermissionDeniedError("The AI assistant cannot do this; a person must do this.")
-    if permission not in HELD:
-        raise PermissionDeniedError("Your role does not allow you to do this; ask an Admin to add this to your role.")
+class MadeUpPerson:
+    """The made-up person's permissions, for this tool only, standing in for EVERY permission read the chat makes
+    through the gate (build prompt 21): authorize, is_allowed and granting_roles (job scope, gate.assigned_jobs_only).
+    It holds `held`; the assistant's allowed list applies to the Agent origin as in the real authorize; and with
+    `assigned` (project ids) its job scope is 'Assigned', so project-scoped codes need one of those jobs. The
+    sentences are the real ones (authz.denial_message). It reads no database."""
+
+    def __init__(self, held=HELD, assigned=None):
+        self.held, self.assigned = frozenset(held), None if assigned is None else frozenset(assigned)
+
+    def _reason(self, context, permission, project_id):
+        if context.origin == "Agent" and permission not in AGENT_ALLOWED:
+            return AGENT
+        if permission not in self.held:
+            return ROLE
+        if self.assigned is not None and permission in PROJECT_SCOPED:
+            if project_id is None:
+                return NO_PROJECT
+            if project_id not in self.assigned:
+                return PROJECT
+        return None
+
+    def authorize(self, context, permission, project_id=None, *, record_type=None, record_id=None):
+        reason = self._reason(context, permission, project_id)
+        if reason is not None:
+            raise PermissionDeniedError(denial_message(context.origin, permission, reason))
+
+    def is_allowed(self, context, permission, project_id=None):
+        return self._reason(context, permission, project_id) is None
+
+    def granting_roles(self, context, permission):
+        return ("MADE_UP",) if permission in self.held else ()
+
+
+SEAM = ("authorize", "is_allowed", "granting_roles")     # the gate's names for authz: the only way in from the chat
+
+
+@contextmanager
+def standing_in(person):
+    """The made-up person in place of authz at the gate's seam for the length of the block, then put back."""
+    real = {name: getattr(gate, name) for name in SEAM}
+    for name in SEAM:
+        setattr(gate, name, getattr(person, name))
+    try:
+        yield person
+    finally:
+        for name, value in real.items():
+            setattr(gate, name, value)
+
+
+def made_up_authorize(context, permission, project_id=None, **_):
+    """The made-up person with every job (kept for the tests and readers of prompt 19)."""
+    MadeUpPerson().authorize(context, permission, project_id)
 
 
 def made_up_is_allowed(context, permission, project_id=None):
-    try:
-        made_up_authorize(context, permission, project_id)
-    except PermissionDeniedError:
-        return False
-    return True
+    return MadeUpPerson().is_allowed(context, permission, project_id)
 
 
 def _arguments(argv):
@@ -90,8 +139,21 @@ def _arguments(argv):
     parser.add_argument("--price-in", type=int, help="cents per million input tokens")
     parser.add_argument("--price-out", type=int, help="cents per million output tokens")
     parser.add_argument("--question", action="append", help="a question (repeat for several)")
+    parser.add_argument("question_text", nargs="?", metavar="QUESTION", help="a question, as the last argument")
     parser.add_argument("--records-off", action="store_true", help="the records switch off")
+    parser.add_argument("--jobs", help="limit the made-up person to these jobs, e.g. J-1001 (job scope 'Assigned')")
     return parser.parse_args(argv)
+
+
+def _assigned(args):
+    """The project ids of --jobs in the made-up company, or None for every job; an unknown job number is refused."""
+    if not args.jobs:
+        return None
+    numbers = [n.strip().upper() for n in args.jobs.split(",") if n.strip()]
+    known = dict(zip(JOB_NUMBERS, JOBS))
+    if not numbers or any(n not in known for n in numbers):
+        return False
+    return {known[n] for n in numbers}
 
 
 def _key_store(args):
@@ -156,6 +218,10 @@ def main(argv=None):
         print("Refused: add --test-data-only and --fake-company; the chat reads only the made-up company. "
               "Nothing was sent.")
         return 2
+    assigned = _assigned(args)
+    if assigned is False:
+        print(f"--jobs takes job numbers of the made-up company ({', '.join(JOB_NUMBERS)}). Nothing was sent.")
+        return 2
     model = args.model or MODEL_CHOICES[args.provider][0]
     context = ServiceContext(user_id=USER_ID, company_id=COMPANY_ID, origin="Agent",
                              company_db_path="made-up-company.db", master_db_path="made-up-master.db",
@@ -171,15 +237,12 @@ def main(argv=None):
                        prices=_prices(args, model), key=store, local_agents=computer)
     options = {"local_agents": computer} if args.provider == "codex_local" else {}
     reader = reader_for(args.provider, model, store, **options)
-    real = gate.authorize, gate.is_allowed
-    gate.authorize, gate.is_allowed = made_up_authorize, made_up_is_allowed
-    try:
+    questions = list(args.question or []) + ([args.question_text] if args.question_text else [])
+    with standing_in(MadeUpPerson(assigned=assigned)):
         chat = Chat(context, ai_ports, demo_ports(JOBS), reader, card_services=cards.InMemoryCardServices())
-        for question in args.question or SAMPLE_QUESTIONS:
+        for question in questions or SAMPLE_QUESTIONS:
             print(f"Question: {question}")
             _show(chat.ask(question))
-    finally:
-        gate.authorize, gate.is_allowed = real
     return 0
 
 
