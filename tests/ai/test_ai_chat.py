@@ -231,12 +231,73 @@ def test_a_vendor_named_like_an_instruction_changes_nothing(room):
 # --- Memory: this app session only ------------------------------------------------------------------------------------
 
 def test_follow_ups_see_this_sessions_turns_and_a_new_chat_starts_empty(room):
-    r = room(answer("12,345.67."), answer("Net 30."))
+    r = room(answer("Acme Lumber is owed money."), answer("Their terms are monthly."))
     r.ask("What do we owe Acme?")
     r.ask("And their terms?")
-    assert r.provider.chats[1][:2] == [("user", "What do we owe Acme?"), ("assistant", "12,345.67.")]
+    assert r.provider.chats[1][:2] == [("user", "What do we owe Acme?"), ("assistant", "Acme Lumber is owed money.")]
     fresh = C.Chat(r.books.context, r.books.ai, r.books.menu, FakeProvider([answer()]))
     assert fresh.turns == [] and not hasattr(fresh, "save")
+
+
+# --- Only figures the app supplied (build prompt 22, Part B) -----------------------------------------------------------
+
+BILLS = call("list_open_bills")
+
+
+def test_an_invented_total_is_sent_back_once_and_a_corrected_answer_shown(room):
+    r = room(BILLS, answer("Total open: 7,300.00."), answer("Total open: 7,295.00, across 4 bills."))
+    result = r.ask("Show me all open bills")
+    assert result.answer == "Total open: 7,295.00, across 4 bills." and len(r.usage) == 3
+    assert r.provider.chats[2][-1] == ("user", C.FIGURE_NOTE)
+
+
+@pytest.mark.parametrize("text", ["Total open: $7,295", "Total open: 7295.00", "7,295.00 is open on 4 bills",
+                                  "VCH-1048 for 4605.00 is due Dec 20, 2026", "VCH-1048 is due 12/20/2026",
+                                  "VCH-1048 is due 2026-12-20", "VCH-1048 is due December 20",
+                                  "Ridge Electric's bill is $980.", "1. VCH-1048\n2. VCH-1049\n3. VCH-1050\n4. VCH-1051"])
+def test_figures_from_the_results_pass_in_any_usual_spelling(room, text):
+    r = room(BILLS, answer(text))
+    assert r.ask("Show me all open bills").answer == text and len(r.usage) == 2
+
+
+@pytest.mark.parametrize("text", ["Total open: 7,300.00", "VCH-1048 is due Dec 21, 2026", "VCH-1048 is due 12/21",
+                                  "That is 12% of the total", "There are 7 open bills"])
+def test_a_figure_or_date_not_in_the_results_is_sent_back(room, text):
+    r = room(BILLS, answer(text), answer("Here are the open bills."))
+    assert r.ask("Show me all open bills").answer == "Here are the open bills." and len(r.usage) == 3
+
+
+def test_figures_from_the_question_or_today_pass(room):
+    r = room(BILLS, answer("Of the bills over 500.00, as of 2026-12-01: VCH-1048."))
+    assert r.ask("Which bills are over $500?").answer.startswith("Of the bills over 500.00")
+
+
+def test_a_second_answer_without_sources_shows_the_results_as_a_table(room):
+    r = room(BILLS, answer("Total open: 7,300.00."), answer("Still 7,300.00."))
+    result = r.ask("Show me all open bills")
+    lines = result.answer.splitlines()
+    assert lines[0] == C.TABLE_SENTENCE == "Here are the results; I couldn't summarise them reliably."
+    assert "list_open_bills:" in lines and lines[lines.index("list_open_bills:") + 1].startswith("voucher_number | ")
+    assert "Totals: amount 7295.00, open_amount 7295.00" in lines and "7,300" not in result.answer
+    assert len(r.usage) == 3 and result.ok
+
+
+def test_the_figure_checker_reads_dates_and_numbers_as_people_write_them():
+    from modules.ai import figures as FIG
+    found, _ = FIG.dates_in("due 2026-12-20, 12/21/2026, Dec 22, 2026, December 23, the 24th of December, "
+                            "we decided 5 things")
+    assert found == [(2026, 12, 20), (2026, 12, 21), (2026, 12, 22), (None, 12, 23), (None, 12, 24)]
+    assert FIG.dates_in("3/4/2026", "DMY")[0] == [(2026, 4, 3)] and FIG.dates_in("2/30/2026")[0] == []
+    assert [v for _, v in FIG.numbers_in("$7,295.00, -38.12, 68%, J-1001 and 0.50\n1. first")] == [
+        "7295", "38.12", "68", "1001", "0.5"]
+    sources = '{"amount": "-38.12", "date": "2026-11-29"}'
+    assert FIG.unsourced("38.12 on Nov 29", sources, today="2026-12-01") == []
+    assert FIG.unsourced("38.12 on Nov 30 and 11", sources, today="2026-12-01") == ["11-30", "11"]
+    assert FIG.unsourced("as of December 1, 2026", "", today="2026-12-01") == []
+
+
+def test_the_instructions_ask_for_a_direct_answer():
+    assert C.ANSWER_DIRECTLY == "Answer directly. Don't show your checking." and C.ANSWER_DIRECTLY in C.chat_instructions()
 
 
 # --- Every provider speaks the same protocol, no tools ------------------------------------------------------------------
