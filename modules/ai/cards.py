@@ -28,10 +28,13 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from modules.ai import gate
-from modules.ai.fields import DATE, DELIVERY_TICKET, ENUM, MONEY, NUMBER, TEXT, VENDOR_BILL, VENDOR_INTAKE, Field
+from modules.ai.fields import (DATE, DELIVERY_TICKET, ENUM, INSURANCE_CERTIFICATE, LIEN_WAIVER, MONEY, NUMBER,
+                               SUB_PAY_APPLICATION, TEXT, VENDOR_BILL, VENDOR_INTAKE, Field)
 
-NOT_A_CARD = ("The assistant can only offer a card to draft a bill, a receipt, a vendor, a rule or a Capture inbox "
-              "draft, to open a form, or to change a bank line you asked about.")
+NOT_A_CARD = ("The assistant can only offer a card to draft a bill, a receipt, a vendor, a rule, a Capture inbox "
+              "draft, a lien waiver, a vendor document or a sub draw, to open a form, or to change a bank line you "
+              "asked about.")
+PICK_FIRST = "Pick the {what} first; nothing was saved."
 BAD_VALUES = "The assistant's card had values this card does not take, so it was not shown."
 NOT_FROM_SOURCES = ("The assistant's card had a value that is not from your file or your own words, so it was not "
                     "shown.")
@@ -68,6 +71,8 @@ class CardType:
     actions: dict            # button -> Action, in the order shown
     read_type: str = ""      # the document type whose checked fields it may take
     required: tuple = ()
+    rows: str = "lines"      # the read's list the card carries (a certificate's policies; build prompt 25)
+    target: str = ""         # what the person or the app must pick before a save: "sub draw", "vendor", "subcontract"
 
 
 DISCARD = Action()
@@ -109,6 +114,30 @@ CARDS = {card.name: card for card in (
               Field("date", DATE), Field("description", TEXT, max_length=200), Field("amount", MONEY)),
              {"Apply change": Action("import.run", "change_bank_line"), "Discard": DISCARD},
              required=("line", "action")),
+    # Build prompt 25: the wave 1 readers' drafts (wave1.py). The save is the person's, through their own code: a sub
+    # draw and its waiver are vendor bills (bill.create), a vendor's documents are the vendor's record (vendor.manage).
+    CardType("propose_waiver", "Lien waiver",
+             _pick(LIEN_WAIVER, "waiver_type", "claimant_name", "customer_name", "owner_name", "job_location",
+                   "through_date", "payment_amount", "disputed_amount", "maker_of_check", "check_number",
+                   "signed_date", "signer_name", "signer_title"),
+             {"Save waiver to the draw": Action("bill.create", "save_waiver"),
+              "Open in Sub draws and waivers": Action(opens="Sub draws and waivers"), "Discard": DISCARD},
+             read_type="lien_waiver", target="sub draw"),
+    CardType("propose_vendor_document", "Vendor documents",
+             _pick(INSURANCE_CERTIFICATE, "document_kind", "insured_name", "certificate_holder", "additional_insured",
+                   "waiver_of_subrogation", "license_number", "license_class", "license_state", "license_expiration",
+                   "issue_date"),
+             {"Save to the vendor's documents": Action("vendor.manage", "save_vendor_document"),
+              "Open the vendor's documents": Action(opens="Vendor documents"), "Discard": DISCARD},
+             read_type="insurance_certificate", rows="policies", target="vendor"),
+    CardType("propose_sub_draw", "Sub draw",
+             _pick(SUB_PAY_APPLICATION, "subcontractor_name", "application_number", "period_to", "contract_sum",
+                   "change_orders_total", "contract_sum_to_date", "completed_and_stored_to_date", "retainage_percent",
+                   "retainage_amount", "total_earned_less_retainage", "previous_certificates",
+                   "current_payment_due"),
+             {"Save draft sub draw": Action("bill.create", "save_sub_draw"),
+              "Open in Sub draws and waivers": Action(opens="Sub draws and waivers"), "Discard": DISCARD},
+             read_type="sub_pay_application", target="subcontract"),
 )}
 
 
@@ -135,6 +164,7 @@ class Card:
     lines: tuple = ()         # a bill's or ticket's lines, from the read only
     old: dict = field(default_factory=dict)   # a bank line's values before the change, read by the app
     checks_pass: bool = False
+    target: str = ""          # the record the app or the person picked (a draw, a vendor, a subcontract), never the model
 
 
 @dataclass(frozen=True)
@@ -177,8 +207,8 @@ def build(name, values, sources, services=None, context=None):
     card = Card(card_type.name, card_type.label, checked, tuple(shown), tuple(card_type.actions),
                 file_name=_file_name(sources.file_name) if _from_read(card_type, sources) else "",
                 checks_pass=bool(sources.checks_pass) and _from_read(card_type, sources))
-    if _from_read(card_type, sources) and "lines" in sources.read.fields:
-        card.lines = tuple(dict(line) for line in sources.read.fields["lines"] or ())
+    if _from_read(card_type, sources) and card_type.rows in sources.read.fields:
+        card.lines = tuple(dict(line) for line in sources.read.fields[card_type.rows] or ())
     if card_type.name == "propose_bank_line_change":
         old = services.bank_line(context, checked["line"]) if services is not None else None
         if old is None:
@@ -303,6 +333,9 @@ def click(card, button, context, services):
         return ClickResult(False, open_form=form, values=dict(card.values))
     if not action.service:
         return ClickResult(False, DISCARDED)
+    needs = CARDS[card.kind].target
+    if needs and not card.target:                  # a waiver needs its draw, a document its vendor, a draw its subcontract
+        return ClickResult(False, PICK_FIRST.format(what=needs))
     project = None
     if button == "Confirm receipt":
         if not card.checks_pass:
@@ -319,7 +352,8 @@ def click(card, button, context, services):
         history = "Changed by you with the assistant"
     else:
         history = f"Drafted by the assistant from {card.file_name or FROM_CHAT}"
-    record = getattr(services, action.service)(context, dict(card.values), card.lines, history)
+    values = dict(card.values, target=card.target) if needs else dict(card.values)
+    record = getattr(services, action.service)(context, values, card.lines, history)
     return ClickResult(True, record=record)
 
 
@@ -355,6 +389,15 @@ class InMemoryCardServices:
 
     def change_bank_line(self, context, values, lines, history):
         return self._do("bank line " + values["action"], context, values, lines, history)
+
+    def save_waiver(self, context, values, lines, history):
+        return self._do("waiver", context, values, lines, history)
+
+    def save_vendor_document(self, context, values, lines, history):
+        return self._do("vendor document", context, values, lines, history)
+
+    def save_sub_draw(self, context, values, lines, history):
+        return self._do("sub draw draft", context, values, lines, history)
 
     def bank_line(self, context, number):
         for key, line in self.bank_lines.items():

@@ -15,6 +15,7 @@ from modules.ai import validator as V
 from modules.ai.pages import known_page_count
 from modules.ai.provider import CutOffError, ProviderError
 from modules.ai.vendor_intake import intake_checks
+from modules.ai.wave1 import document_checks
 
 MAX_ATTEMPTS = 2
 STOPPED = "stopped"           # the kind of a read stopped before a call by `before_call` (build prompt 8, A2)
@@ -76,18 +77,19 @@ def outcome_word(result):
     return f"failed: {result.kind}" + (f" {result.status}" if result.status is not None else "")
 
 
-def checks_for(read, *, possible_duplicate=False):
-    """Every check that needs only the read itself, for its type."""
+def checks_for(read, *, possible_duplicate=False, today=None):
+    """Every check that needs only the read itself, for its type. `today` (the company's date) is for a certificate's
+    expiry; without it none is checked."""
     if read.doc_type == "vendor_bill":
         return C.value_checks(read) + C.bill_checks(read)
     if read.doc_type == "delivery_ticket":
         return C.value_checks(read) + C.ticket_checks(read)
     if read.doc_type == "vendor_intake":
         return intake_checks(read, possible_duplicate)
-    if read.doc_type in F.WAVE1_CODES:              # build prompt 25: the value checks; Part B adds the contract's
-        return C.value_checks(read)
+    if read.doc_type in F.WAVE1_CODES:              # build prompt 25: the contract's checks on the document alone
+        return document_checks(read, today)
     return [C.Check("other_type", None, "This file is not a bill, delivery ticket or vendor form.")]
 
 
-def summary_for(read, *, possible_duplicate=False):
-    return C.summarize(checks_for(read, possible_duplicate=possible_duplicate))
+def summary_for(read, *, possible_duplicate=False, today=None):
+    return C.summarize(checks_for(read, possible_duplicate=possible_duplicate, today=today))
