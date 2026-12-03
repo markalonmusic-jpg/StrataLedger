@@ -238,9 +238,14 @@ def test_the_assistant_never_moves_a_cancelled_requests_completion_time(conn):
                    ("2026-03-22T09:00:00+00:00", request_id)) == LOCKED
 
 
-@pytest.mark.parametrize("column", sorted(set(NEW_VALUES) - {"request_id"}))   # request_id: the replace guard's case
+FIXED_FOR_ALL = {"change_json", "agent_run_id"}   # locked for everyone once filed (owner 2026-12-02 22:00)
+
+
+# request_id: the replace guard's case; FIXED_FOR_ALL: tests/test_schema_ai_gaps.py
+@pytest.mark.parametrize("column", sorted(set(NEW_VALUES) - {"request_id"} - FIXED_FOR_ALL))
 def test_a_person_may_still_edit_a_request_column(conn, column):
-    """The lock is the assistant's only: the schema leaves a person's writes to the approvals service."""
+    """The lock is the assistant's only: the schema leaves a person's writes to the approvals service (except the
+    filed change and run, which nobody edits)."""
     request_id = locked_request(conn, column)
     as_person(conn)
     assert refusal(conn, f"UPDATE approval_request SET {column} = ? WHERE request_id = ?",

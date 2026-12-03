@@ -195,6 +195,66 @@ def test_an_assistant_bank_request_names_its_run_and_shows_both_values(conn, ext
     assert error in str(caught.value)
 
 
+# --- A filed request's change and run are fixed for everyone (owner 2026-12-02 22:00) ---------------------------------------
+
+FIXED = "A filed request's change and run never change; cancel it and file a new one"
+
+
+@pytest.mark.parametrize("change, params", [
+    ("change_json = ?", ('{"old": {"description": null}, "new": {"description": "Rent"}}',)),
+    ("change_json = NULL", ()),
+    ("agent_run_id = 2", ()),
+    ("agent_run_id = NULL", ()),
+    ("change_json = NULL, agent_run_id = NULL, status = 'Cancelled', completed_at = '2026-04-01'", ()),
+])
+def test_a_person_never_changes_a_filed_requests_change_or_run(conn, change, params):
+    _, _, line = staged(conn)
+    as_agent(conn)
+    request_id = bank_request(conn, line)
+    as_human(conn)
+    before = conn.execute("SELECT change_json, agent_run_id, status FROM approval_request WHERE request_id = ?",
+                          (request_id,)).fetchone()
+    assert refusal(conn, f"UPDATE approval_request SET {change} WHERE request_id = ?", (*params, request_id)) == FIXED
+    assert conn.execute("SELECT change_json, agent_run_id, status FROM approval_request WHERE request_id = ?",
+                        (request_id,)).fetchone() == before
+
+
+def test_a_person_never_adds_a_run_to_a_persons_request(conn):
+    _, _, line = staged(conn)
+    as_human(conn)
+    request_id = bank_request(conn, line, agent_run_id=None, created_by=1, submitted_by=1)
+    assert refusal(conn, "UPDATE approval_request SET agent_run_id = 1 WHERE request_id = ?", (request_id,)) == FIXED
+
+
+@pytest.mark.parametrize("status", ["Approved", "Rejected", "Cancelled"])
+def test_a_person_still_decides_or_cancels_a_filed_request(conn, status):
+    _, _, line = staged(conn)
+    as_agent(conn)
+    request_id = bank_request(conn, line)
+    as_human(conn)
+    assert refusal(conn, "UPDATE approval_request SET status = ?, completed_at = ? WHERE request_id = ?",
+                   (status, AT, request_id)) is None
+    row = conn.execute("SELECT status, change_json, agent_run_id FROM approval_request WHERE request_id = ?",
+                       (request_id,)).fetchone()
+    assert row[:] == (status, '{"old": {"description": null}, "new": {"description": "Fuel"}}', 1)
+
+
+def test_a_new_request_is_still_filed_with_its_change_and_run(conn):
+    _, _, line = staged(conn)
+    as_agent(conn)
+    first = bank_request(conn, line)
+    conn.execute("UPDATE approval_request SET status = 'Cancelled', completed_at = ? WHERE request_id = ?",
+                 (AT, first))
+    second = bank_request(conn, line, change_json='{"old": {"description": null}, "new": {"description": "Rent"}}')
+    assert conn.execute("SELECT change_json, agent_run_id FROM approval_request WHERE request_id = ?",
+                        (second,)).fetchone()[:] == ('{"old": {"description": null}, "new": {"description": "Rent"}}', 1)
+    conn.execute("UPDATE approval_request SET status = 'Cancelled', completed_at = ? WHERE request_id = ?",
+                 (AT, second))
+    as_human(conn)
+    third = bank_request(conn, line, agent_run_id=None, created_by=1, submitted_by=1)
+    assert one(conn, "SELECT change_json IS NOT NULL FROM approval_request WHERE request_id = ?", (third,)) == 1
+
+
 # --- G3: staging -----------------------------------------------------------------------------------------------------------
 
 STAGING = [("staged_line", "stage_line_id"), ("staged_transaction", "stage_id"), ("import_batch", "batch_id")]

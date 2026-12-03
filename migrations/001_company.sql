@@ -9312,6 +9312,15 @@ WHEN (SELECT active FROM agent_writer) AND NEW.status IS NOT OLD.status
  AND NOT (NEW.status IS 'Cancelled' AND OLD.status IN ('Pending', 'Approved'))
 BEGIN SELECT RAISE(ABORT, 'The assistant never approves'); END;
 
+-- A filed request's proposed change and the run that filed it are fixed for every writer, people included (owner
+-- 2026-12-02 22:00): to change a request, cancel it and file a new one. Cancelling, approving and rejecting move only
+-- the status columns, so they still work. It is made before the
+-- assistant's column lock so that lock (made later, so fired first) still gives the assistant its own message.
+CREATE TRIGGER approval_request_change_fixed
+BEFORE UPDATE OF change_json, agent_run_id ON approval_request
+WHEN NEW.change_json IS NOT OLD.change_json OR NEW.agent_run_id IS NOT OLD.agent_run_id
+BEGIN SELECT RAISE(ABORT, 'A filed request''s change and run never change; cancel it and file a new one'); END;
+
 CREATE TRIGGER approval_request_columns_never_by_agent
 BEFORE UPDATE ON approval_request
 WHEN (SELECT active FROM agent_writer)
