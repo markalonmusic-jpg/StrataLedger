@@ -1643,3 +1643,22 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
   DELETE refused for everyone); `audit_context` (the writer stamp, which only `tx.py` clears, whole). The assistant
   changes no setting; it may prepare settings lists as drafts a person accepts. It keeps `import.run`, and an import
   it starts stops at review.
+- **Amendment 2026-12-02 (owner 17:58, owner_decisions_2026-11-22: the verifier's six assistant-write gaps G1-G6 on
+  1d1c054):** every Agent guard now asks one view, `agent_writer`: the writer is the assistant while the stamp's
+  origin is 'Agent', and also while the origin is NULL with a run id left over (G4). `tx.py`'s clear before COMMIT
+  empties the origin, user, terminal and version and keeps `agent_run_id`, so anything written after it, in the same
+  transaction or on a later raw connection, is still the assistant's. `audit_context_agent_stamp_locked` lets the stamp
+  off the assistant's run only as the first change on a new connection (`total_changes() = 0`): the next
+  `write_transaction`'s stamp, now one statement. A static test keeps the clear the last statement before COMMIT.
+  While the stamp is the assistant's, its terminal and software version are locked too (G5). The runner guards its
+  own tables (`schema_version`, `schema_baseline`) in every company file, and the coverage test reads a built file
+  (G1). A bank line a person imported is never edited or deleted by the assistant; its own lines (origin 'Agent') only
+  while For review; the assistant asks for any other change with an approval request (`record_type`
+  'bank_statement_line', document type 'Import batch') whose `change_json` shows the old and the new values and whose
+  `agent_run_id` names its run; once approved, the service makes the change as that person (Human origin, their user
+  id). That service is not built yet; the schema side is (G2). `import_batch`, `staged_transaction` and `staged_line`
+  gain `origin` ('Agent' set only by the Agent writer, and always by it; never changed): the assistant deletes only its
+  own staged rows and never moves a batch out of Approved, Posted or Voided, or a staged row out of Approved, Posted or
+  Rejected (G3; the staged-row half is the same rule applied to the row level). One assistant run steps the entry
+  number counter at most 500 times (a planning reading the owner may change): each step is logged in the audit log,
+  and step 501 is refused; a new run starts from zero (G6).

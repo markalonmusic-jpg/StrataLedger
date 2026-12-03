@@ -198,6 +198,23 @@ def _check_baseline(db_path, migrations):
         conn.close()
 
 
+# G1 (owner 2026-12-02 17:58): the runner makes schema_version and schema_baseline itself, so they are not in the
+# baseline file and its deny-by-default guards miss them. The runner guards them in every company file: the
+# assistant's writer never writes the schema version or the baseline hash. agent_writer is the baseline's view of who
+# is writing (G4).
+RUNNER_TABLES = ("schema_version", "schema_baseline")
+_RUNNER_GUARD = ("CREATE TRIGGER IF NOT EXISTS {table}_agent_denied_{op} BEFORE {verb} ON {table} "
+                 "WHEN (SELECT active FROM agent_writer) "
+                 "BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to "
+                 "accept'); END")
+
+
+def _guard_runner_tables(conn):
+    for table in RUNNER_TABLES:
+        for op in ("insert", "update", "delete"):
+            conn.execute(_RUNNER_GUARD.format(table=table, op=op, verb=op.upper()))
+
+
 def _record_baseline_hash(conn, migrations):
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_baseline (id INTEGER PRIMARY KEY CHECK (id = 1), sha256 TEXT NOT NULL)"
@@ -493,6 +510,8 @@ def _apply_migrations(db_path, migrations, migration_kind):
                 conn.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
             if current_version == 0:
                 _record_baseline_hash(conn, migrations)
+            if migration_kind == "company":
+                _guard_runner_tables(conn)
 
             version = None
             problems = _verify_schema(conn)

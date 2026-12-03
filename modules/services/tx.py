@@ -87,22 +87,32 @@ class AuditStamp:
         self.company = company   # True for the company file, whose audit_context also holds origin and agent_run_id
 
     def begin(self, conn):
+        """In the company file the whole stamp is one statement, the first change on write_transaction's new
+        connection: after an assistant's transaction that is the only way the stamp moves off its run
+        (audit_context_agent_stamp_locked, G4, owner 2026-12-02 17:58)."""
+        if self.company:
+            conn.execute(
+                "UPDATE audit_context SET user_id = ?, terminal_id = ?, software_version_tag = ?, set_at = ?, "
+                "origin = ?, agent_run_id = ? WHERE id = 1",
+                (self.context.user_id, socket.gethostname(), config.APP_VERSION, self.context.now,
+                 self.context.origin, self.context.agent_run_id),
+            )
+            return
         conn.execute(
             "UPDATE audit_context SET user_id = ?, terminal_id = ?, "
             "software_version_tag = ?, set_at = ? WHERE id = 1",
             (self.context.user_id, socket.gethostname(), config.APP_VERSION, self.context.now),
         )
-        if self.company:
-            conn.execute("UPDATE audit_context SET origin = ?, agent_run_id = ? WHERE id = 1",
-                         (self.context.origin, self.context.agent_run_id))
 
     def end(self, conn):
-        """Cleared before COMMIT, so a user never leaks into a later write. In the company file every stamp column is
-        cleared in one statement: while the origin is 'Agent' that is the only change the schema allows
-        (audit_context_agent_stamp_locked, owner 2026-12-02 12:35)."""
+        """Cleared before COMMIT, so a user never leaks into a later write. In the company file the origin, user,
+        terminal and version are cleared in one statement, the last before COMMIT (a static test): while the origin
+        is 'Agent' that is the only change the schema allows. agent_run_id stays, so anything written after the clear
+        is still the assistant's (agent_writer, G4, owner 2026-12-02 17:58); the next transaction's stamp replaces
+        it."""
         if self.company:
             conn.execute("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_version_tag = NULL, "
-                         "origin = NULL, agent_run_id = NULL WHERE id = 1")
+                         "origin = NULL WHERE id = 1")
             return
         conn.execute(
             "UPDATE audit_context SET user_id = NULL, terminal_id = NULL, "
@@ -120,7 +130,7 @@ def read_connection(db_path):
 # as_agent, on write_transaction's normal connections, where AuditStamp stamps origin 'Agent' and every Agent guard in
 # the baseline applies.
 ASSISTANT_DENIED_TABLES = (
-    "audit_context", "audit_log", "access_event",   # the writer stamp and the audit logs
+    "audit_context", "agent_writer", "audit_log", "access_event",   # the writer stamp, its view and the audit logs
     "ledger_chain_key",
 )
 ASSISTANT_DENIED_TABLE_PREFIXES = ("payroll",)       # payroll tables (none in the baseline yet; covered when added)

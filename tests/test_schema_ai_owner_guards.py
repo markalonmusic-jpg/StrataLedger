@@ -65,9 +65,10 @@ def test_the_assistant_never_replaces_a_payment_or_a_pay_run(conn, table, key):
 
 def request(conn, status="Pending"):
     completed = None if status == "Pending" else AT
+    run = conn.execute("SELECT agent_run_id FROM agent_writer WHERE active").fetchone()   # an assistant names its run
     return insert(conn, "approval_request", document_type="Bill", record_type="invoice", record_id=1,
                   amount_cents=24000, created_by=1, chain_json="[]", status=status, submitted_by=1,
-                  submitted_at=AT, completed_at=completed)
+                  submitted_at=AT, completed_at=completed, agent_run_id=run[0] if run else None)
 
 
 def status_of(conn, request_id):
@@ -126,9 +127,10 @@ def test_the_assistant_never_overturns_a_decision(conn, start, to):
 
 
 REPLACE_REQUEST = ("INSERT OR REPLACE INTO approval_request (request_id, document_type, record_type, record_id, "
-                   "amount_cents, created_by, chain_json, status, submitted_by, submitted_at) "
+                   "amount_cents, created_by, chain_json, status, submitted_by, submitted_at, agent_run_id) "
                    "SELECT request_id, document_type, record_type, record_id, amount_cents, created_by, chain_json, "
-                   "'Pending', submitted_by, submitted_at FROM approval_request WHERE request_id = ?")
+                   "'Pending', submitted_by, submitted_at, (SELECT agent_run_id FROM agent_writer) "
+                   "FROM approval_request WHERE request_id = ?")
 
 
 @pytest.mark.parametrize("writer", [as_agent, as_person], ids=["assistant", "person"])
@@ -172,7 +174,8 @@ NEW_VALUES = {"request_id": 999, "document_type": "Journal entry", "record_type"
               "amount_cents": 99900, "policy_id": None, "created_by": 3, "project_id": None,
               "chain_json": '[{"step": 1, "role_code": "Admin"}]', "submitted_by": 3,
               "submitted_at": "2026-03-21T09:00:00+00:00", "completed_at": "2026-03-21T09:00:00+00:00",
-              "document_digest": "a" * 64}
+              "document_digest": "a" * 64, "change_json": '{"old": {"amount_cents": 1}, "new": {"amount_cents": 2}}',
+              "agent_run_id": 7}
 
 
 def request_columns(conn):
@@ -224,7 +227,7 @@ def test_the_assistants_cancel_and_new_request(conn):
                    ("2026-03-22T09:00:00+00:00", old)) is None
     new = insert(conn, "approval_request", document_type="Bill", record_type="invoice", record_id=1,
                  amount_cents=99900, created_by=1, chain_json="[]", status="Pending", submitted_by=3,
-                 submitted_at=AT)
+                 submitted_at=AT, agent_run_id=1)
     assert (status_of(conn, old), status_of(conn, new)) == ("Cancelled", "Pending")
 
 

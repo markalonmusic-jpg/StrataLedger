@@ -236,8 +236,8 @@ def test_a_person_still_keeps_those_settings(conn):
 # --- coverage: every table is placed -------------------------------------------------------------------------------------
 
 UNCONDITIONAL = re.compile(
-    r"BEFORE\s+(INSERT|UPDATE|DELETE)\s+ON\s+(\w+)\s+WHEN\s+\(SELECT origin FROM audit_context WHERE id = 1\) = "
-    r"'Agent'\s+BEGIN\s+SELECT\s+RAISE\(ABORT,", re.I)
+    r"BEFORE\s+(INSERT|UPDATE|DELETE)\s+ON\s+(\w+)\s+WHEN\s+\(SELECT active FROM agent_writer\)"
+    r"\s+BEGIN\s+SELECT\s+RAISE\(ABORT,", re.I)
 
 
 def unplaced(schema_sql):
@@ -326,26 +326,32 @@ def bank_account_id(conn):
 def test_an_assistant_import_stages_rows_for_review(conn):
     bank_id = bank_account_id(conn)
     as_agent(conn)
-    batch = conn.execute("INSERT INTO import_batch (batch_type, status) VALUES ('Bills', 'Imported') "
+    batch = conn.execute("INSERT INTO import_batch (batch_type, status, origin) VALUES ('Bills', 'Imported', 'Agent') "
                          "RETURNING batch_id").fetchone()[0]
-    stage = conn.execute("INSERT INTO staged_transaction (batch_id, txn_type, amount_cents, status) "
-                         "VALUES (?, 'Bill', 1000, 'New') RETURNING stage_id", (batch,)).fetchone()[0]
-    conn.execute("INSERT INTO staged_line (stage_id, amount_cents) VALUES (?, 1000)", (stage,))
+    stage = conn.execute("INSERT INTO staged_transaction (batch_id, txn_type, amount_cents, status, origin) "
+                         "VALUES (?, 'Bill', 1000, 'New', 'Agent') RETURNING stage_id", (batch,)).fetchone()[0]
+    conn.execute("INSERT INTO staged_line (stage_id, amount_cents, origin) VALUES (?, 1000, 'Agent')", (stage,))
     conn.execute("UPDATE staged_transaction SET status = 'Coded' WHERE stage_id = ?", (stage,))
     conn.execute("UPDATE import_batch SET status = 'In review' WHERE batch_id = ?", (batch,))
-    conn.execute("INSERT INTO bank_statement_line (bank_account_id, source, posted_date, amount_cents, fingerprint) "
-                 "VALUES (?, 'File', '2026-03-15', -1000, 'f1')", (bank_id,))
+    conn.execute("INSERT INTO bank_statement_line (bank_account_id, source, posted_date, amount_cents, fingerprint, "
+                 "origin) VALUES (?, 'File', '2026-03-15', -1000, 'f1', 'Agent')", (bank_id,))
 
 
-def staged(conn):
+def staged(conn, mine=False):
+    """A batch, a staged row, a staged line and a bank line: a person's (origin Human, Import), or with mine=True the
+    assistant's own (origin 'Agent', written under the Agent stamp, which stays on)."""
     bank_id = bank_account_id(conn)
-    batch = conn.execute("INSERT INTO import_batch (batch_type, status) VALUES ('Bills', 'Imported') "
-                         "RETURNING batch_id").fetchone()[0]
-    stage = conn.execute("INSERT INTO staged_transaction (batch_id, txn_type, amount_cents, status) "
-                         "VALUES (?, 'Bill', 1000, 'New') RETURNING stage_id", (batch,)).fetchone()[0]
+    if mine:
+        as_agent(conn)
+    who, line_origin = ("Agent", "Agent") if mine else ("Human", "Import")
+    batch = conn.execute("INSERT INTO import_batch (batch_type, status, origin) VALUES ('Bills', 'Imported', ?) "
+                         "RETURNING batch_id", (who,)).fetchone()[0]
+    stage = conn.execute("INSERT INTO staged_transaction (batch_id, txn_type, amount_cents, status, origin) "
+                         "VALUES (?, 'Bill', 1000, 'New', ?) RETURNING stage_id", (batch, who)).fetchone()[0]
+    conn.execute("INSERT INTO staged_line (stage_id, amount_cents, origin) VALUES (?, 1000, ?)", (stage, who))
     line = conn.execute("INSERT INTO bank_statement_line (bank_account_id, source, posted_date, amount_cents, "
-                        "fingerprint) VALUES (?, 'File', '2026-03-15', -1000, 'f2') RETURNING statement_line_id",
-                        (bank_id,)).fetchone()[0]
+                        "fingerprint, origin) VALUES (?, 'File', '2026-03-15', -1000, 'f2', ?) "
+                        "RETURNING statement_line_id", (bank_id, line_origin)).fetchone()[0]
     return batch, stage, line
 
 
@@ -358,13 +364,12 @@ def staged(conn):
     "UPDATE import_batch SET status = 'Posted' WHERE batch_id = :batch",
     "UPDATE bank_statement_line SET status = 'Excluded', excluded_by = 3, excluded_at = '2026-04-01', "
     "exclude_reason = 'x' WHERE statement_line_id = :line",
-    "INSERT INTO staged_transaction (txn_type, amount_cents, status) VALUES ('Bill', 5, 'Approved')",
-    "INSERT INTO import_batch (batch_type, status) VALUES ('Bills', 'Posted')",
+    "INSERT INTO staged_transaction (txn_type, amount_cents, status, origin) VALUES ('Bill', 5, 'Approved', 'Agent')",
+    "INSERT INTO import_batch (batch_type, status, origin) VALUES ('Bills', 'Posted', 'Agent')",
 ], ids=["stage-approved", "stage-posted", "stage-rejected", "stage-approver", "batch-approved", "batch-posted",
         "line-excluded", "insert-approved", "insert-posted"])
 def test_an_assistant_import_stops_at_review(conn, move):
-    batch, stage, line = staged(conn)
-    as_agent(conn)
+    batch, stage, line = staged(conn, mine=True)
     assert refusal(conn, move, {"stage": stage, "batch": batch, "line": line}) == REVIEW
 
 

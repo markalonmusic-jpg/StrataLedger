@@ -179,6 +179,11 @@ class _Conn:
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        # Setup is a person's own transaction: as its connection's first change it clears a run id an earlier
+        # assistant transaction left in a company file's stamp (G4; agent_writer would otherwise still name it).
+        # Only when one is left: a plain read (rows()) must not take the write lock.
+        if "agent_run_id" in {row[1] for row in self.conn.execute("PRAGMA table_info(audit_context)")} and                 self.conn.execute("SELECT agent_run_id FROM audit_context WHERE id = 1").fetchone()[0] is not None:
+            self.conn.execute("UPDATE audit_context SET origin = NULL, agent_run_id = NULL WHERE id = 1")
         return self.conn
 
     def __exit__(self, exc_type, exc, tb):

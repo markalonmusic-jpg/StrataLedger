@@ -23,7 +23,7 @@ PAYS = "The assistant never pays or records a pay run"
 APPROVES = "The assistant never approves"
 BANK = "A bank or card line never posts as the assistant's"
 CLEAR = ("UPDATE audit_context SET user_id = NULL, terminal_id = NULL, software_version_tag = NULL, "
-         "origin = NULL, agent_run_id = NULL WHERE id = 1")   # tx.py's clear before COMMIT
+         "origin = NULL, agent_run_id = NULL WHERE id = 1")   # an empty stamp (no transaction open)
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def auto_post_error(conn, entry_id):
     try:
         return post_error(conn, entry_id)
     finally:
-        conn.execute(CLEAR)
+        next_transaction(conn, CLEAR)
 
 
 def is_posted(conn, entry_id):
@@ -177,18 +177,36 @@ def test_posting_cannot_relabel_an_assistant_entry_to_skip_the_guards(conn):
 
 # --- never pays, never approves -------------------------------------------------------------------------------------
 
+STAMP_LOCK = "audit_context_agent_stamp_locked"
+
+
+def next_transaction(conn, stamp_sql):
+    """Stands in for the next write_transaction's new connection. There the stamp is the connection's first change,
+    which audit_context_agent_stamp_locked lets through (G4, owner 2026-12-02 17:58); on this one shared test
+    connection the lock is lifted for that one statement and put back as it was."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (STAMP_LOCK,)).fetchone()
+    if row:
+        conn.execute(f"DROP TRIGGER {STAMP_LOCK}")
+    try:
+        conn.execute(stamp_sql)
+    finally:
+        if row:
+            conn.execute(row[0])
+
+
 def as_agent(conn):
     """The assistant's writer, as tx.py stamps it. A company has its chain key from setup (companies.py); the test
     company gets its key here, before the assistant writes, since the assistant never adds one."""
+    next_transaction(conn, CLEAR)
     ensure_test_chain_key(conn)
-    conn.execute(CLEAR)
-    conn.execute("UPDATE audit_context SET user_id = 3, origin = 'Agent', agent_run_id = 1 WHERE id = 1")
+    next_transaction(conn, "UPDATE audit_context SET user_id = 3, terminal_id = NULL, software_version_tag = NULL, "
+                           "origin = 'Agent', agent_run_id = 1 WHERE id = 1")
 
 
 def as_human(conn):
-    """A person's writer: tx.py clears the assistant's stamp before COMMIT, and the next transaction stamps a person."""
-    conn.execute(CLEAR)
-    conn.execute("UPDATE audit_context SET user_id = 1, origin = 'Human' WHERE id = 1")
+    """A person's writer: the next transaction (a new connection) stamps a person over whatever the last one left."""
+    next_transaction(conn, "UPDATE audit_context SET user_id = 1, terminal_id = NULL, software_version_tag = NULL, "
+                           "origin = 'Human', agent_run_id = NULL WHERE id = 1")
 
 
 def payment_sql(conn):

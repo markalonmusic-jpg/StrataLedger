@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import modules.database as database
 from modules.services.tx import AuditStamp
 from tests.ledger_helpers import ensure_period, ensure_test_chain_key, make_account, post
 from tests.test_schema_ai_guards import AT, CLEAR, as_agent, as_human, conn, entry, refusal  # noqa: F401 (conn)
@@ -67,18 +68,26 @@ def test_the_stamp_row_is_never_deleted(conn):
     assert stamp(conn) == ("Agent", 3, 1)
 
 
-def test_tx_clears_the_assistants_stamp_and_a_person_is_stamped_next(conn):
-    """The service's own path: AuditStamp.end empties the stamp in one statement; the next transaction stamps a
-    person."""
+def test_tx_clears_the_assistants_stamp_and_a_person_is_stamped_next(conn, fresh_company):
+    """The service's own path: AuditStamp.end empties the stamp in one statement and keeps the run (G4); a person is
+    stamped by the next transaction, the first change on its new connection, never on the assistant's."""
     ensure_test_chain_key(conn)
+    conn.commit()
     agent = SimpleNamespace(user_id=3, now=AT, origin="Agent", agent_run_id=9)
     person = SimpleNamespace(user_id=1, now=AT, origin="Human", agent_run_id=None)
     AuditStamp(agent, company=True).begin(conn)
     assert stamp(conn) == ("Agent", 3, 9)
     AuditStamp(agent, company=True).end(conn)
-    assert stamp(conn) == (None, None, None)
-    AuditStamp(person, company=True).begin(conn)
-    assert stamp(conn) == ("Human", 1, None)
+    assert stamp(conn) == (None, None, 9)
+    with pytest.raises(sqlite3.IntegrityError, match=WHO):
+        AuditStamp(person, company=True).begin(conn)
+    conn.commit()
+    following = database.get_connection(fresh_company)
+    try:
+        AuditStamp(person, company=True).begin(following)
+        assert stamp(following) == ("Human", 1, None)
+    finally:
+        following.close()
 
 
 def test_a_persons_stamp_is_not_locked(conn):

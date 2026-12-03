@@ -13,6 +13,7 @@ import modules.database as database
 from modules.services.context import ServiceContext
 from modules.services.tx import write_transaction
 from tests.ledger_helpers import rejects
+from tests.test_schema_ai_guards import next_transaction
 from tests.test_schema_replan import ALL, insert, insert_sql, missing_audit
 
 AT = "2026-04-01T09:00:00+00:00"
@@ -356,8 +357,9 @@ def test_a_master_only_actor_still_writes_with_no_origin(fresh_company):
 def test_the_audit_context_never_holds_an_agent_without_a_run(conn):
     assert rejects(conn, "UPDATE audit_context SET origin = 'Agent', agent_run_id = NULL WHERE id = 1")
     assert not rejects(conn, "UPDATE audit_context SET origin = 'Agent', agent_run_id = 7 WHERE id = 1")
-    assert not rejects(conn, "UPDATE audit_context SET origin = NULL, agent_run_id = NULL WHERE id = 1")   # tx.py's clear
-    assert not rejects(conn, "UPDATE audit_context SET origin = 'Human', agent_run_id = NULL WHERE id = 1")
+    assert not rejects(conn, "UPDATE audit_context SET origin = NULL WHERE id = 1")   # tx.py's clear keeps the run (G4)
+    next_transaction(conn, "UPDATE audit_context SET origin = 'Human', agent_run_id = NULL WHERE id = 1")
+    assert conn.execute("SELECT origin, agent_run_id FROM audit_context").fetchone()[:] == ("Human", None)
 
 
 def test_an_audit_row_never_holds_an_agent_without_a_run(conn):
