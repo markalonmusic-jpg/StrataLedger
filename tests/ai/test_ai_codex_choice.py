@@ -119,13 +119,23 @@ def test_the_codex_warning_needs_the_tick_and_lists_the_tools_still_on():
         "this.")
     assert warning.needs_tick and "unified_exec" in warning.details and "daemon_updates" in warning.details
     assert "apply_patch" in warning.details
-    assert plan.text == PLAN_BILLING_NOTE.format(agent="Codex") and not plan.needs_tick
+    assert plan.text == PLAN_BILLING_NOTE and not plan.needs_tick
 
 
 def test_claude_code_gets_only_the_plan_note_and_an_api_provider_none():
     (plan,) = choice_warnings("claude_code_local", L.Detection(FOUND_SIGNED_IN, "2.1.332"))
-    assert plan.text == PLAN_BILLING_NOTE.format(agent="Claude Code") and not plan.needs_tick
+    assert plan.text == PLAN_BILLING_NOTE and not plan.needs_tick
     assert choice_warnings("openai", None) == ()
+
+
+def test_the_plan_billing_note_is_the_owners_exact_wording_for_both_agents():
+    # Build prompt 15, Part A: the owner kept the warning that reads MAY be billed as extra usage (plan 19.3).
+    assert PLAN_BILLING_NOTE == (
+        "Reads use your own Claude or ChatGPT plan. Depending on the provider's rules, they may count against your "
+        "plan's limits or be billed as extra usage. The spending caps here are estimates at the API price.")
+    codex_plan = choice_warnings(CODEX, L.Detection(FOUND_SIGNED_IN, "0.173.0", ("unified_exec",)))[1]
+    (claude_plan,) = choice_warnings("claude_code_local", L.Detection(FOUND_SIGNED_IN, "2.1.332"))
+    assert codex_plan.text == claude_plan.text == PLAN_BILLING_NOTE
 
 
 # --- The gate ----------------------------------------------------------------------------------------------------------
