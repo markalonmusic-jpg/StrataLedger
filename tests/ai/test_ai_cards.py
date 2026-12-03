@@ -250,9 +250,26 @@ def test_a_proposal_from_the_file_becomes_a_card_and_nothing_is_saved(desk):
 def test_a_typed_yes_is_never_the_click(desk):
     room, provider = chat(desk, propose("propose_bill", **BILL_VALUES))
     room.ask("Draft this bill", read=BILL_READ, file_name=FILE)
-    for word in ("yes", "OK", "ok.", "Yes!", "go ahead", "save it", "approve"):
-        assert room.ask(word).answer == C.NOT_A_CLICK
+    for word in ("yes", "Yes!", " OK. ", "ok.", "y", "Okay", "sure", "go ahead", "Go  ahead!", "do it", "confirm",
+                 "Confirmed.", "approve", "APPROVED", "save", "looks good", "LGTM", "...yes..."):
+        assert room.ask(word).answer == C.NOT_A_CLICK == "Use the button on the card to save it."
     assert len(provider.chats) == 1 and desk.services.done == [] and len(room.pending) == 1
+
+
+@pytest.mark.parametrize("text", ["yes, but change the total to 4,700.00", "save it", "yes please", "ok do it",
+                                  "approve the bill", "yeah", "send it"])
+def test_anything_longer_goes_to_the_model_and_still_clicks_nothing(desk, text):
+    room, provider = chat(desk, propose("propose_bill", **BILL_VALUES), C_ANSWER)
+    room.ask("Draft this bill", read=BILL_READ, file_name=FILE)
+    result = room.ask(text)
+    assert result.answer == "Done." and len(provider.chats) == 2 and provider.chats[1][-1] == ("user", text)
+    assert desk.services.done == []
+
+
+def test_the_consent_set_is_the_prompts():
+    assert C.CONSENT_WORDS == {"yes", "y", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved",
+                               "save", "go ahead", "do it", "looks good", "lgtm"}
+    assert not C.is_typed_consent("") and not C.is_typed_consent("yes yes") and not C.is_typed_consent("no")
 
 
 def test_a_card_from_a_results_text_is_refused_and_the_model_is_told(desk):
