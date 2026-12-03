@@ -200,26 +200,60 @@ def demo_ports(job_projects=(1, 2), *, money_hidden_for=(), extra_bills=0):
     ] + [
         {"voucher_number": f"VCH-2{n:03d}", "vendor": "Acme Lumber", "bill_number": f"A-6{n:03d}", "job": "J-1001",
          "bill_date": "2026-11-01", "due_date": "2026-12-01", "amount": 10_000 + n, "open_amount": 10_000 + n,
-         "status": "Open", "holds": "", "_project_id": j1} for n in range(extra_bills)]
+         "status": "Open", "holds": "", "_project_id": j1} for n in range(extra_bills)] + [
+        # A bill split across two jobs (`_jobs`: one part per job with its own amounts), and an overhead bill.
+        {"voucher_number": "VCH-1050", "vendor": "Ridge Electric", "bill_number": "RE-80", "job": "J-1001, J-1002",
+         "bill_date": "2026-11-26", "due_date": "2026-12-11", "amount": 150_000, "open_amount": 150_000,
+         "status": "Open", "holds": "",
+         "_jobs": [{"job": "J-1001", "_project_id": j1, "amount": 40_000, "open_amount": 40_000},
+                   {"job": "J-1002", "_project_id": j2, "amount": 110_000, "open_amount": 110_000}]},
+        {"voucher_number": "VCH-1051", "vendor": "City Power", "bill_number": "CP-11", "bill_date": "2026-11-27",
+         "due_date": "2026-12-15", "amount": 21_000, "open_amount": 21_000, "status": "Open", "holds": ""},
+    ]
     invoices = [
         {"invoice_number": "INV-0401", "customer": "Harbor Homes", "job": "J-1001", "invoice_date": "2026-10-31",
          "due_date": "2026-11-30", "amount": 12_000_000, "open_amount": 4_000_000, "days_overdue": 2,
          "_project_id": j1},
+        {"invoice_number": "INV-0402", "customer": "Lee Family", "job": "J-1002", "invoice_date": "2026-11-15",
+         "due_date": "2026-12-15", "amount": 850_000, "open_amount": 850_000, "days_overdue": 0,
+         "_project_id": j2},
+        {"invoice_number": "INV-0403", "customer": "Walk-in sale", "invoice_date": "2026-11-20",
+         "due_date": "2026-11-20", "amount": 12_500, "open_amount": 12_500, "days_overdue": 12},
     ]
     pos = [
         {"po_number": "PO-0007", "vendor": "Acme Lumber", "job": "J-1001", "ordered": 5_200_000,
          "received": 4_100_000, "not_billed": 600_000, "open": True, "_project_id": j1},
+        {"po_number": "PO-0008", "vendor": "Acme Lumber", "ordered": 90_000, "received": 0, "not_billed": 0,
+         "open": True},                                                 # stock: no job
+        {"po_number": "PO-0009", "vendor": "Ridge Electric", "job": "J-1001, J-1002", "ordered": 300_000,
+         "received": 100_000, "not_billed": 50_000, "open": True,
+         "_jobs": [{"job": "J-1001", "_project_id": j1, "ordered": 120_000, "received": 100_000, "not_billed": 50_000},
+                   {"job": "J-1002", "_project_id": j2, "ordered": 180_000, "received": 0, "not_billed": 0}]},
     ]
     documents = [
         {"number": "VCH-1048", "kind": "bill", "party": "Acme Lumber", "job": "J-1001", "date": "2026-11-20",
-         "due_date": "2026-12-20", "total": 460_500, "open_amount": 460_500, "status": "Open",
+         "due_date": "2026-12-20", "total": 460_500, "open_amount": 460_500, "status": "Open", "_project_id": j1,
          "lines": [{"description": "2x6 SPF studs", "quantity": "300", "unit": "ea", "amount": 360_000,
                     "account_number": "5100"},
                    {"description": "Delivery", "quantity": "1", "unit": "ea", "amount": 100_500}]},
+        {"number": "VCH-1049", "kind": "bill", "party": "Ridge Electric", "job": "J-1002", "date": "2026-11-25",
+         "due_date": "2026-12-10", "total": 98_000, "open_amount": 98_000, "status": "Open", "_project_id": j2,
+         "lines": [{"description": "Panel upgrade", "quantity": "1", "unit": "ea", "amount": 98_000}]},
+        {"number": "VCH-1050", "kind": "bill", "party": "Ridge Electric", "job": "J-1001, J-1002",
+         "date": "2026-11-26", "due_date": "2026-12-11", "total": 150_000, "open_amount": 150_000, "status": "Open",
+         "_jobs": [{"job": "J-1001", "_project_id": j1, "total": 40_000, "open_amount": 40_000},
+                   {"job": "J-1002", "_project_id": j2, "total": 110_000, "open_amount": 110_000}],
+         "lines": [{"description": "Temp power, Maple St", "quantity": "1", "unit": "ea", "amount": 40_000,
+                    "_project_id": j1},
+                   {"description": "Service upgrade, Elm St", "quantity": "1", "unit": "ea", "amount": 110_000,
+                    "_project_id": j2}]},
+        {"number": "VCH-1051", "kind": "bill", "party": "City Power", "date": "2026-11-27", "due_date": "2026-12-15",
+         "total": 21_000, "open_amount": 21_000, "status": "Open", "lines": []},
         {"number": "INV-0401", "kind": "invoice", "party": "Harbor Homes", "job": "J-1001", "date": "2026-10-31",
-         "due_date": "2026-11-30", "total": 12_000_000, "open_amount": 4_000_000, "status": "Open", "lines": []},
+         "due_date": "2026-11-30", "total": 12_000_000, "open_amount": 4_000_000, "status": "Open", "lines": [],
+         "_project_id": j1},
         {"number": "PO-0007", "kind": "purchase order", "party": "Acme Lumber", "job": "J-1001",
-         "date": "2026-10-15", "total": 5_200_000, "status": "Open", "lines": []},
+         "date": "2026-10-15", "total": 5_200_000, "status": "Open", "lines": [], "_project_id": j1},
     ]
     return MenuPorts(
         help_text=InMemoryHelp([{"screen": "Bills", "text": "The Bills page lists vendor bills. Drop a PDF on it "

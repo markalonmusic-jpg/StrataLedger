@@ -166,6 +166,70 @@ def test_an_unknown_job_is_not_found(books):
     assert books.run("job_cost_summary", {"job": "J-9999"})["error"]["message"] == MENU.NO_SUCH_JOB
 
 
+# --- Job scope on the bills, invoices and PO lists (build prompt 20, owner) -----------------------------------------
+
+def assigned(world):
+    """A person limited to assigned jobs, assigned J-1001 only."""
+    books = Books(world, scope="Assigned")
+    world.assign("PARENT", books.user, books.jobs[0])
+    return books
+
+
+def by(rows, key):
+    return {row[key]: row for row in rows}
+
+
+def test_an_assigned_person_sees_only_their_jobs_bills_and_a_split_bill_only_in_part(world):
+    bills = by(rows(assigned(world).run("list_open_bills", {})), "voucher_number")
+    assert set(bills) == {"VCH-1048", "VCH-1050"}             # not J-1002's VCH-1049, not the overhead VCH-1051
+    split = bills["VCH-1050"]
+    assert (split["job"], split["amount"], split["open_amount"]) == ("J-1001", "400.00", "400.00")
+
+
+def test_an_assigned_person_sees_only_their_jobs_invoices_and_pos(world):
+    books = assigned(world)
+    assert set(by(rows(books.run("list_open_invoices", {})), "invoice_number")) == {"INV-0401"}
+    pos = by(rows(books.run("list_purchase_orders", {})), "po_number")
+    assert set(pos) == {"PO-0007", "PO-0009"}                 # the stock PO-0008 has no job
+    assert (pos["PO-0009"]["ordered"], pos["PO-0009"]["received"], pos["PO-0009"]["job"]) == (
+        "1200.00", "1000.00", "J-1001")
+
+
+def test_an_all_jobs_person_sees_every_row_and_whole_totals(books):
+    bills = by(rows(books.run("list_open_bills", {})), "voucher_number")
+    assert set(bills) == {"VCH-1048", "VCH-1049", "VCH-1050", "VCH-1051"}
+    assert (bills["VCH-1050"]["job"], bills["VCH-1050"]["amount"]) == ("J-1001, J-1002", "1500.00")
+    assert len(rows(books.run("list_open_invoices", {}))) == 3 and len(rows(books.run("list_purchase_orders", {}))) == 3
+    (doc,) = rows(books.run("get_document", {"number": "VCH-1050"}))
+    assert doc["total"] == "1500.00" and len(doc["lines"]) == 2
+
+
+@pytest.mark.parametrize("number, sentence", [
+    ("VCH-1049", "You can view projects only for projects assigned to you"),       # another job
+    ("VCH-1051", "You can view projects only for a project assigned to you"),       # no job
+])
+def test_get_document_on_another_job_is_refused_with_the_job_scope_sentence(world, number, sentence):
+    result = assigned(world).run("get_document", {"number": number})
+    assert not result["ok"] and result["error"]["message"].startswith(sentence)
+
+
+def test_get_document_shows_a_split_bill_only_in_part(world):
+    books = assigned(world)
+    (doc,) = rows(books.run("get_document", {"number": "VCH-1050"}))
+    assert (doc["job"], doc["total"], doc["open_amount"]) == ("J-1001", "400.00", "400.00")
+    assert [line["description"] for line in doc["lines"]] == ["Temp power, Maple St"]
+    assert rows(books.run("get_document", {"number": "VCH-1048"}))[0]["number"] == "VCH-1048"
+
+
+def test_an_assigned_person_with_no_jobs_sees_no_bills(world):
+    assert rows(Books(world, scope="Assigned").run("list_open_bills", {})) == []
+
+
+def test_a_person_with_no_job_view_is_not_limited_here(world):
+    books = Books(world, permissions_held=tuple(p for p in BOOKS if p != "project.view"), scope="Assigned")
+    assert len(rows(books.run("list_open_bills", {}))) == 4
+
+
 # --- The records switch --------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", sorted(MENU.MENU))

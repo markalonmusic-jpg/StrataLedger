@@ -12,7 +12,9 @@ records", and whether its result leaves the computer (sent to the provider). For
 2. 5.3 items need the records switch (contract 5.3; owner 15.1); 5.2 items work with it off.
 3. `authorize` with origin Agent, as the signed-in person, in the open company (through gate.refusal_for, so
    AGENT_ALLOWED applies). A job named in the arguments is checked with its project (job scope); rows that carry a
-   job are kept only when the person may see that job.
+   job are kept only when the person may see that job. For a person limited to assigned jobs, the open bills, open
+   invoices and PO lists and get_document show only their jobs' rows, no row without a job, and only their part of a
+   row split across jobs (build prompt 20, _own_jobs).
 4. An item with money fields is refused whole for a role that can't see money, with the report contract's sentence;
    nothing is partly shown.
 5. The result keeps only the item's output fields, then the removal list (O15) is applied: tax IDs, bank and card
@@ -155,6 +157,8 @@ MENU = _items(
 assert len(MENU) == 15
 DOCUMENT_PERMISSIONS = (("VCH-", "ap.view"), ("BILL-", "ap.view"), ("INV-", "ar.view"), ("PO-", "po.view"))
 REPORT_PERMISSIONS = {"financial": "report.financial", "job_cost": "report.job_cost"}
+# Items whose rows a person limited to assigned jobs sees only for their jobs (build prompt 20, owner).
+OWN_JOBS_ITEMS = frozenset({"list_open_bills", "list_open_invoices", "list_purchase_orders", "get_document"})
 # The menu's codes that project scope applies to (permissions.PROJECT_SCOPED; a test keeps the two in step).
 PROJECT_SCOPED_CODES = frozenset({"project.view", "report.job_cost"})
 
@@ -256,6 +260,10 @@ def run_item(context, ai_ports, menu_ports, name, args):
             if refusal:
                 return refused(refusal)
         rows = visible
+    if item.name in OWN_JOBS_ITEMS and gate.assigned_jobs_only(context):
+        rows, refusal = _own_jobs(context, item, rows)
+        if refusal:
+            return refused(refusal)
     removal = ALWAYS_REMOVED | {str(n).casefold() for n in menu_ports.removal_added}
     shaped = [_shape(item, row, removal) for row in rows]
     result = {"item": item.name, "rows": shaped[:ROW_LIMIT], "more": max(0, len(shaped) - ROW_LIMIT)}
@@ -265,6 +273,39 @@ def run_item(context, ai_ports, menu_ports, name, args):
         result["report"] = menu_ports.reports.kind_of(args["report"])[0]
         result["settings"] = {k: v for k, v in args.items() if k != "report"}
     return {"ok": True, "result": result}
+
+
+def _own_jobs(context, item, rows):
+    """Build prompt 20 (owner 12/02 11:15 PM, "Only their jobs"): for a person limited to assigned jobs, the open
+    bills, open invoices and PO lists and get_document keep only rows on that person's jobs. A row with no job
+    (overhead bill, invoice with no job, stock PO) is hidden. A row split across jobs (`_jobs`: one part per job, each
+    with its own amounts) is kept when any part is on one of their jobs, showing only those parts: their jobs, the sum
+    of their parts' amounts (not the whole total) and, for a document, only their lines. get_document for a document
+    on no job of theirs is refused with the job-scope sentence. Returns (rows, refusal)."""
+    def mine(project_id):
+        return project_id is not None and gate.allowed(context, gate.JOB_VIEW, project_id)
+
+    kept = []
+    for row in rows:
+        parts = row.get("_jobs")
+        if parts:
+            own = [part for part in parts if mine(part.get("_project_id"))]
+            if not own:
+                continue
+            row = dict(row, job=", ".join(str(part.get("job", "")) for part in own))
+            for name in item.money:
+                if any(name in part for part in own):
+                    row[name] = sum(part.get(name) or 0 for part in own)
+            if isinstance(row.get("lines"), list):
+                row["lines"] = [line for line in row["lines"] if mine(line.get("_project_id"))]
+        elif not mine(row.get("_project_id")):
+            continue
+        kept.append(row)
+    if item.name == "get_document" and not kept:
+        row = rows[0]
+        first = row.get("_project_id") or next((p.get("_project_id") for p in row.get("_jobs") or ()), None)
+        return [], gate.refusal_for(context, gate.JOB_VIEW, first, record_type="ai_menu") or NO_SUCH_DOCUMENT
+    return kept, ""
 
 
 def _shape(item, row, removal, line=False):

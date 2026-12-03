@@ -23,7 +23,7 @@ from modules.ai.codex_agent import CODEX_NOT_FOUND, CODEX_NOT_SIGNED_IN
 from modules.ai.local_agent import LOCAL_NOT_FOUND, LOCAL_NOT_SIGNED_IN
 from modules.ai.ports import (FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, LOCAL_PROVIDERS, MILLICENTS_PER_CENT, NOT_FOUND,
                               PROVIDER_CODES, UsageRow, codex_changed)
-from modules.services.authz import authorize, is_allowed
+from modules.services.authz import authorize, granting_roles, is_allowed
 from modules.services.errors import PermissionDeniedError
 
 USE_PERMISSION = "ai.use"
@@ -133,6 +133,16 @@ def refusal_for(context, permission, project_id=None, *, record_type=None):
 def allowed(context, permission, project_id=None):
     """The same decision without logging (authz.is_allowed): job scope on rows, and whether a button is shown."""
     return is_allowed(context, permission, project_id)
+
+
+JOB_VIEW = "project.view"
+
+
+def assigned_jobs_only(context):
+    """True when the person's job view is limited to their assigned jobs (MR3): they hold project.view, but not for
+    every job (every role granting it has project scope 'Assigned'). Build prompt 20, owner 12/02 11:15 PM. A person
+    who sees every job, or holds no job view at all, is not limited here. Reads only; logs nothing."""
+    return bool(granting_roles(context, JOB_VIEW)) and not is_allowed(context, JOB_VIEW)
 
 
 def record_usage(context, ports, *, provider, model, form_code, input_tokens, output_tokens, cost_millicents,
