@@ -184,7 +184,8 @@ def results_table(calls):
             continue
         found = envelope["result"]
         rows = found.get("rows") or []
-        lines += ["", f"{name}:"] + ([found["scope"]] if found.get("scope") else [])
+        lines += ["", f"{name}:"] + ([found["scope"]] if found.get("scope") else []) \
+            + ([found["amounts_note"]] if found.get("amounts_note") else [])          # build prompt 27, P2-3
         if found.get("totals"):
             lines.append("Totals: " + ", ".join(f"{key} {value}" for key, value in found["totals"].items()))
         shown = rows[:TABLE_ROWS]

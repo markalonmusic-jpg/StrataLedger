@@ -222,6 +222,56 @@ def test_get_document_shows_a_split_bill_only_in_part(world):
     assert rows(books.run("get_document", {"number": "VCH-1048"}))[0]["number"] == "VCH-1048"
 
 
+def without_part_figures(books, port, number_key, *names):
+    row = next(r for r in getattr(books.menu, port).rows if r[number_key] == "VCH-1050")
+    row["_jobs"] = [{k: v for k, v in part.items() if k not in names} for part in row["_jobs"]]
+
+
+def test_get_document_on_a_split_bill_whose_parts_have_no_total_never_shows_the_whole(world):
+    """Build prompt 27, P2-3: fail closed. The parts carry no `total`: the person sees no total (never 1500.00), the
+    note says so, and the other figures are their parts' only."""
+    books = assigned(world)
+    without_part_figures(books, "documents", "number", "total")
+    result = books.run("get_document", {"number": "VCH-1050"})["result"]
+    (doc,) = result["rows"]
+    assert "total" not in doc and "1500.00" not in json.dumps(result)
+    assert doc["open_amount"] == "400.00" and result["amounts_note"] == MENU.AMOUNTS_NOTE
+    assert MENU.AMOUNTS_NOTE == "Some amounts can't be shown for your jobs"
+
+
+def test_a_part_missing_a_figure_leaves_it_out_of_the_row_and_the_totals(world):
+    books = assigned(world)
+    without_part_figures(books, "open_bills", "voucher_number", "open_amount")
+    result = books.run("list_open_bills", {})["result"]
+    split = by(result["rows"], "voucher_number")["VCH-1050"]
+    assert "open_amount" not in split and split["amount"] == "400.00"
+    assert result["totals"] == {"amount": "5005.00", "open_amount": "4605.00"}          # 1500.00 never counted
+    assert result["amounts_note"] == MENU.AMOUNTS_NOTE
+
+
+def test_only_one_part_missing_a_figure_still_hides_it(world):
+    books = assigned(world)
+    world.assign("PARENT", books.user, books.jobs[1])                   # both parts are theirs, one lacks the figure
+    row = next(r for r in books.menu.documents.rows if r["number"] == "VCH-1050")
+    row["_jobs"][1] = {k: v for k, v in row["_jobs"][1].items() if k != "total"}
+    (doc,) = rows(books.run("get_document", {"number": "VCH-1050"}))
+    assert "total" not in doc and doc["open_amount"] == "1500.00"
+
+
+def test_the_fallback_table_shows_the_amounts_note_above_the_totals(world):
+    from modules.ai import chat as C
+    books = assigned(world)
+    without_part_figures(books, "open_bills", "voucher_number", "open_amount")
+    lines = C.results_table([("list_open_bills", books.run("list_open_bills", {}))]).splitlines()
+    at = lines.index("list_open_bills:")
+    assert lines[at + 2:at + 4] == [MENU.AMOUNTS_NOTE, "Totals: amount 5005.00, open_amount 4605.00"]
+
+
+def test_split_parts_with_every_figure_carry_no_amounts_note(world):
+    result = assigned(world).run("get_document", {"number": "VCH-1050"})["result"]
+    assert result["rows"][0]["total"] == "400.00" and "amounts_note" not in result
+
+
 def test_an_assigned_person_with_no_jobs_sees_no_bills(world):
     assert rows(Books(world, scope="Assigned").run("list_open_bills", {})) == []
 

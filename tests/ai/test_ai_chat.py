@@ -407,6 +407,19 @@ def test_a_number_word_is_checked_against_counts_never_amounts():
                          nouns=MENU.COUNTED_NOUNS) == []
 
 
+def test_a_number_word_equal_to_a_typed_figure_and_an_amount_but_not_the_count_is_sent_back(room):
+    """Build prompt 27, P2-1: through the chat. The person typed "3", a result holds 3.00, the count is 4: "three
+    bills" goes back once with the figure note, and the corrected answer is shown."""
+    r = room(BILLS, answer("There are three open bills."), answer("There are four open bills."))
+    small = next(row for row in r.books.menu.open_bills.rows if row["voucher_number"] == "VCH-1051")
+    small.update(amount=300, open_amount=300)
+    result = r.ask("Do we have 3 open bills?")
+    found = result.calls[0][1]["result"]
+    assert found["count"]["all"] == 4 and "3.00" in json.dumps(found)
+    assert result.answer == "There are four open bills." and len(r.usage) == 3
+    assert r.provider.chats[2][-1] == ("user", C.FIGURE_NOTE)
+
+
 def test_the_counts_are_row_counts_count_fields_and_list_lengths_never_amounts():
     envelopes = [
         {"ok": True, "result": {"item": "list_open_bills", "rows": [{"amount": "3.00"}],
