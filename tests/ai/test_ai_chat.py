@@ -362,8 +362,27 @@ def test_the_same_job_scope_keeps_the_earlier_results(room):
     r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
     r.ask("Show me open bills")
     total = r.chat.earlier[0]["result"]["totals"]["open_amount"]
-    r.provider._replies += [answer(f"They come to {total}.")]
-    assert r.ask("What do they come to?").answer == f"They come to {total}."
+    r.provider._replies += [answer(f"Your jobs only: J-1001. They come to {total}.")]
+    assert r.ask("What do they come to?").answer == f"Your jobs only: J-1001. They come to {total}."
+
+
+def test_an_answer_from_earlier_limited_results_must_say_the_scope_note(room):
+    """Build prompt 27, P3-4: the follow-up runs no look-up; its figure comes from the earlier job-limited result."""
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
+    r.ask("Show me open bills")
+    total = r.chat.earlier[0]["result"]["totals"]["open_amount"]
+    r.provider._replies += [answer(f"They come to {total}."), answer(f"Your jobs only: J-1001. They come to {total}.")]
+    result = r.ask("What do they come to?")
+    assert result.answer == f"Your jobs only: J-1001. They come to {total}."
+    assert r.provider.chats[-1][-1] == ("user", "Your answer must say: Your jobs only: J-1001.")
+
+
+def test_an_answer_needing_no_earlier_result_needs_no_earlier_note(room):
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
+    r.ask("Show me open bills")
+    r.provider._replies += [answer("Anything over 777.00 is worth a look.")]
+    used = len(r.usage)
+    assert r.ask("Is anything over $777?").answer == "Anything over 777.00 is worth a look." and len(r.usage) == used + 1
 
 
 def test_a_wrong_number_word_is_sent_back(room):
@@ -489,6 +508,50 @@ def test_a_scope_change_mid_question_ends_it(room):
     assert result.refusal == C.ACCESS_CHANGED == "Your access changed; please ask again." and not result.ok
     assert len(r.usage) == used + 1                     # the second round never ran
     assert r.chat.earlier == [] and r.chat.earlier_typed == []
+
+
+class ScopeChangesOnTheAnswer(FakeProvider):
+    """The job scope changes while the model is writing its answer (the last provider call)."""
+
+    def __init__(self, replies, change):
+        super().__init__(replies)
+        self.change = change
+
+    def chat_round(self, instructions, turns):
+        reply = super().chat_round(instructions, turns)
+        if '"answer"' in reply.text:
+            self.change()
+        return reply
+
+
+def test_a_scope_change_during_the_last_call_ends_the_question_before_the_answer_shows(room):
+    """Build prompt 27, P3-2."""
+    r = limited_room(room)
+    r.chat.provider = ScopeChangesOnTheAnswer(
+        [BILLS, answer("Your jobs only: J-1001. Both bills are open.")],
+        lambda: r.books.world.assign("PARENT", r.books.user, r.books.jobs[1]))
+    result = r.ask("Show me open bills")
+    assert result.refusal == C.ACCESS_CHANGED and result.answer == "" and not result.ok
+    assert len(r.usage) == 2 and r.chat.earlier == [] and r.chat.turns == []
+
+
+def test_a_scope_change_during_a_one_round_answer_ends_it_too(room):
+    r = limited_room(room)
+    r.chat.provider = ScopeChangesOnTheAnswer(
+        [answer("Hello.")], lambda: r.books.world.assign("PARENT", r.books.user, r.books.jobs[1]))
+    assert r.ask("Hi").refusal == C.ACCESS_CHANGED
+
+
+def test_period_status_counts_checks():
+    assert {"check", "checks"} <= set(MENU.MENU["period_status"].nouns)
+    from modules.ai import figures as FIG
+    assert FIG.number_words_in("nine checks passed", MENU.COUNTED_NOUNS) == [("nine checks", "9")]
+
+
+def test_a_wrong_number_of_checks_is_sent_back(room):
+    r = room(call("period_status"), answer("Eight checks passed."), answer("Five checks; three passed."))
+    assert r.ask("Is November ready to close?").answer == "Five checks; three passed."
+    assert r.provider.chats[2][-1] == ("user", C.FIGURE_NOTE)
 
 
 def test_the_table_stops_at_twenty_rows_with_how_many_more(room):

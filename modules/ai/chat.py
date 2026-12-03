@@ -37,6 +37,10 @@ nouns the menu items declare (menu.COUNTED_NOUNS). The job scope is read before 
 questions drops the earlier results quietly; a change in the middle of a question drops them and ends the question
 with ACCESS_CHANGED.
 
+Build prompt 27: the scope is read again after every provider call, so a change during the last one ends the question
+before anything is shown; an answer whose figures need the earlier job-limited results must say their scope note too;
+a card leaves the waiting list when it is clicked (Chat.click, a discard included) or replaced by a new card.
+
 Memory: the chat keeps its earlier questions and answers in memory for this app session only (owner O12); nothing is
 saved, and a new Chat starts empty.
 
@@ -313,6 +317,9 @@ class Chat:
                 result.refusal = str(error)
                 return result
             self._record(result, settings, price, reply.input_tokens, reply.output_tokens, "read")
+            if self.scope_moved():                   # build prompt 27, P3-2: re-read after the call, before showing
+                result.refusal = ACCESS_CHANGED
+                return result
             parsed = parse_reply(reply.text)
             if parsed is None:
                 if retried:
@@ -363,20 +370,42 @@ class Chat:
                              counts=menu.counts_in(envelopes), nouns=menu.COUNTED_NOUNS):
             notes.append(FIGURE_NOTE)
         said = " ".join(answer.casefold().split())
-        for note in scope_notes(result.calls):         # a list limited to the person's jobs must say so (Part C)
+        required = scope_notes(result.calls)           # a list limited to the person's jobs must say so (Part C)
+        if not notes and self._uses_earlier(answer, question, result, settings):   # build prompt 27, P3-4
+            required += [n for n in scope_notes([(None, e) for e in self.earlier]) if n not in required]
+        for note in required:
             if " ".join(note.casefold().split()) not in said:
                 notes.append(SCOPE_NOTE.format(note=note))
         return notes
 
+    def _uses_earlier(self, answer, question, result, settings):
+        """True when the answer's figures need the earlier results this session: they pass the check with them and
+        not without them (build prompt 27, P3-4). The earlier results' scope notes are then required too."""
+        if not self.earlier:
+            return False
+        current = [envelope for _, envelope in result.calls]
+        sources = "\n".join([json.dumps(current), *self.earlier_typed, question])
+        return bool(figures.unsourced(answer, sources, today=self.context.today, date_order=settings.date_order,
+                                      counts=menu.counts_in(current), nouns=menu.COUNTED_NOUNS))
+
     def propose(self, parsed, result):
-        """A proposal through cards.build: a card ends the question (None); a refusal goes back to the model."""
+        """A proposal through cards.build: a card ends the question (None); a refusal goes back to the model. The new
+        card replaces any card still waiting (build prompt 27, P3-1)."""
         card, refusal = cards.build(parsed.card, parsed.values, self._sources, self.card_services, self.context)
         if card is None:
             return {"propose": parsed.card, "ok": False, "error": {"kind": "validation", "message": refusal}}
         result.cards.append(card)
-        self.pending.append(card)
+        self.pending = [card]
         result.answer = CARD_SHOWN
         return None
+
+    def click(self, card, button, person_context, services):
+        """The person's click on a card shown in this chat (cards.click, in the person's own context). Any click, a
+        Discard or Cancel included, takes the card off the waiting list, so a typed "yes" afterwards goes to the
+        model as a normal message (build prompt 27, P3-1)."""
+        outcome = cards.click(card, button, person_context, services)
+        self.pending = [waiting for waiting in self.pending if waiting is not card]
+        return outcome
 
     def _record(self, result, settings, price, tokens_in, tokens_out, outcome):
         cost = usage_millicents(price, tokens_in, tokens_out) if price is not None else 0

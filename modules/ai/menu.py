@@ -161,7 +161,7 @@ MENU = _items(
              nouns=("bank line", "bank lines", "line", "lines")),
     MenuItem("period_status", "5.3", (), ("period", "year", "start_date", "end_date", "status", "checks_passed",
                                           "checks_total"), ("fiscal_period", "fiscal_year", "period_close_check"),
-             "period.view", "periods", dates=("start_date", "end_date"), nouns=("period", "periods"),
+             "period.view", "periods", dates=("start_date", "end_date"), nouns=("period", "periods", "check", "checks"),
              counts=("checks_passed", "checks_total")),
     MenuItem("read_playbook_page", "5.3", (Input("title", TEXT, required=True, max_length=120),),
              ("title", "area", "text"), ("playbook_page",), "ai.use", "playbook", nouns=("page", "pages")),
