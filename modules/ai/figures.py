@@ -10,9 +10,10 @@ does not matter: "7,295.00", "$7,295" and "7295.00" are the same figure, "68%" m
 ("2026-12-20", "12/20/2026", "Dec 20, 2026", "December 20", "20 December 2026"); a date written without a year
 matches a source date on that month and day. A list marker at the start of a line ("1." or "2)") is not a figure.
 
-Number words (build prompts 23 and 24): "zero" to "twenty", "a dozen" and "both" are checked when they count a thing
-the menu's rows are called (`nouns`, menu.COUNTED_NOUNS: "three bills", "both open invoices", "two POs"), with up to
-two words between the number and the noun, on one line. They are checked against the app's counts only (`counts`,
+Number words (build prompts 23, 24 and 28): "zero" to "ninety-nine", "a hundred", "a dozen" and "both" are checked
+when they count a thing the menu's rows are called (`nouns`, menu.COUNTED_NOUNS: "three bills", "both open
+invoices", "two POs"), with any words but "of" between the number and the noun, on one line. A count in digits
+("3 open bills") is checked the same way, even when the person typed that number. They are checked against the app's counts only (`counts`,
 menu.counts_in), never against an amount or another figure: "three bills" beside an amount of 3.00 and a count of 4
 is sent back. "One" as a pronoun ("this one", "one of them") is not a count and is not checked. A miss fails safe:
 the answer goes back once like any other.
@@ -32,10 +33,14 @@ _MONTH_FIRST = re.compile(r"(?i)\b" + _MONTH + r"\s+(\d{1,2})(?:st|nd|rd|th)?(?:
 _DAY_FIRST = re.compile(r"(?i)(?<![\d])(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH + r"(?:,?\s+(\d{4}))?(?![\d])")
 _NUMBER = re.compile(r"(?<![\w.])[$]?\d[\d,]*(?:\.\d+)?%?")
 _LIST_MARKER = re.compile(r"(?m)^\s*\d{1,3}[.)](?=\s)")
-_WORD_VALUES = {**{word: n for n, word in enumerate((
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"))},
-    "a dozen": 12, "both": 2}
+_UNITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+          "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_WORD_VALUES = {**{word: n for n, word in enumerate(_UNITS)}, **_TENS,
+                # build prompt 28: twenty-one to ninety-nine (with a hyphen or a space) and a hundred
+                **{f"{ten}{joint}{unit}": value + n for ten, value in _TENS.items() for n, unit in enumerate(_UNITS)
+                   if 1 <= n <= 9 for joint in ("-", " ")},
+                "a hundred": 100, "one hundred": 100, "a dozen": 12, "both": 2}
 
 
 def _on_one_line(words):
@@ -54,8 +59,12 @@ def _number_word(nouns):
 
 
 def _compile(nouns):
-    return re.compile(r"(?i)(?<![\w-])(" + _on_one_line(_WORD_VALUES) + r")(?:[ \t]+(?!of\b)[a-z'-]+){0,2}?[ \t]+(?:"
-                      + _on_one_line(nouns) + r")\b")
+    """A count (a number word, or digits: build prompt 28) and a counted noun on the same line, with any number of
+    words between them except "of" ("three of the bills" is a part, not the total)."""
+    between = r"(?:[ \t]+(?!of\b)[a-z'-]+)*?[ \t]+(?:" + _on_one_line(nouns) + r")\b"
+    words = re.compile(r"(?i)(?<![\w-])(" + _on_one_line(_WORD_VALUES) + r")(?![\w-])" + between)
+    digits = re.compile(r"(?i)(?<![\w.,$/-])(\d{1,3}(?:,\d{3})+|\d+)(?![\w.,%/-]|[.,]\d)" + between)
+    return words, digits
 
 
 def _day(year, month, day):
@@ -116,8 +125,28 @@ def number_words_in(text, nouns):
     `nouns` ("three bills" -> ("three bills", "3")); none when there are no nouns."""
     if not nouns:
         return []
+    words, _ = _number_word(tuple(nouns))
     return [(" ".join(match.group(0).split()), str(_WORD_VALUES[" ".join(match.group(1).casefold().split())]))
-            for match in _number_word(tuple(nouns)).finditer(text)]
+            for match in words.finditer(text) if not _a_pronoun(text, match)]
+
+
+_POINTING = re.compile(r"(?i)\b(?:this|that|which|each|every|any|no|the|another|other)[ \t]+$")
+
+
+def _a_pronoun(text, match):
+    """"this one", "which one", "each one ... bill": "one" pointing at a thing, not counting things."""
+    return match.group(1).casefold() == "one" and _POINTING.search(text[:match.start()]) is not None
+
+
+def digit_counts_in(text, nouns):
+    """[(the words as written, the count as a plain decimal string), ...] for each count written in digits before a
+    counted noun ("There are 3 open bills" -> ("3 open bills", "3")); a list marker ("1." or "2)") is not one, since
+    the digits must be followed by a space (build prompt 28)."""
+    if not nouns:
+        return []
+    _, digits = _number_word(tuple(nouns))
+    return [(" ".join(match.group(0).split()), str(int(match.group(1).replace(",", ""))))
+            for match in digits.finditer(text)]
 
 
 def unsourced(answer, sources, *, today, date_order="MDY", counts=(), nouns=()):
@@ -139,4 +168,7 @@ def unsourced(answer, sources, *, today, date_order="MDY", counts=(), nouns=()):
     missing += [written for written, value in numbers_in(answer_rest) if value not in source_numbers]
     counts = {str(count) for count in counts}
     missing += [written for written, value in number_words_in(answer_rest, nouns) if value not in counts]
+    # A count in digits is checked against the app's counts too, even when the person typed that number: a typed
+    # number is a source for amounts and dates, never for a count (build prompt 28).
+    missing += [written for written, value in digit_counts_in(answer_rest, nouns) if value not in counts]
     return missing

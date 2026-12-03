@@ -43,6 +43,7 @@ NO_SUCH_DOCUMENT = "No bill, invoice or purchase order with that number was foun
 REMOVED = "[removed]"
 SCOPE_PREFIX = "Your jobs only: "      # the scope note (build prompt 22, Part C)
 AMOUNTS_NOTE = "Some amounts can't be shown for your jobs"     # build prompt 27, P2-3
+TOTAL_SHOWN = "Total of the amounts shown"                     # build prompt 28 item 3: a total missing a hidden part
 AMOUNT_HIDDEN = "_amount_hidden"       # a row mark only; keys starting "_" never leave (is_removed)
 
 # The removal list (O15): always removed, whatever an Admin adds; an Admin can add names, never take these off.
@@ -316,8 +317,12 @@ def run_item(context, ai_ports, menu_ports, name, args):
     if item.name == "run_report":
         result["report"] = menu_ports.reports.kind_of(args["report"])[0]
         result["settings"] = {k: v for k, v in args.items() if k != "report"}
-    if any(row.get(AMOUNT_HIDDEN) for row in rows):  # a split row's part had no figure (build prompt 27, P2-3)
+    hidden = set().union(*(row.get(AMOUNT_HIDDEN, ()) for row in rows))
+    if hidden:                                         # a split row's part had no figure (build prompt 27, P2-3)
         result["amounts_note"] = AMOUNTS_NOTE
+        labels = {name: TOTAL_SHOWN for name in result.get("totals", {}) if name in hidden}
+        if labels:                                     # build prompt 28 item 3: not the whole total
+            result["total_labels"] = labels
     if scope_code is not None:                         # job scope took rows away (build prompt 22, Part C)
         result["scope"] = scope_note(context, menu_ports, scope_code)
         result["hidden_by_scope"] = True               # never how many, nor their amounts
@@ -358,7 +363,8 @@ def _own_jobs(context, item, rows):
     with its own amounts) is kept when any part is on one of their jobs, showing only those parts: their jobs, the sum
     of their parts' amounts (not the whole total) and, for a document, only their lines. When one of their parts has
     no figure for a money field, that field is left out of the row and of the app's totals, and the result carries
-    AMOUNTS_NOTE (build prompt 27, P2-3: fail closed, never the whole figure). get_document for a document
+    AMOUNTS_NOTE (build prompt 27, P2-3: fail closed, never the whole figure); that field's total is labelled
+    TOTAL_SHOWN in `total_labels` (build prompt 28). get_document for a document
     on no job of theirs is refused with the job-scope sentence. Returns (rows, refusal, whether anything was taken
     away: a row hidden or a split row cut to their parts)."""
     def mine(project_id):
@@ -381,7 +387,7 @@ def _own_jobs(context, item, rows):
                     row[name] = sum(values)
                 else:                                  # a part without the figure: not shown, not in the totals
                     row.pop(name, None)
-                    row[AMOUNT_HIDDEN] = True
+                    row[AMOUNT_HIDDEN] = row.get(AMOUNT_HIDDEN, frozenset()) | {name}
             if isinstance(row.get("lines"), list):
                 row["lines"] = [line for line in row["lines"] if mine(line.get("_project_id"))]
         elif not mine(row.get("_project_id")):

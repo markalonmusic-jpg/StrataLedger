@@ -264,7 +264,8 @@ def test_the_fallback_table_shows_the_amounts_note_above_the_totals(world):
     without_part_figures(books, "open_bills", "voucher_number", "open_amount")
     lines = C.results_table([("list_open_bills", books.run("list_open_bills", {}))]).splitlines()
     at = lines.index("list_open_bills:")
-    assert lines[at + 2:at + 4] == [MENU.AMOUNTS_NOTE, "Totals: amount 5005.00, open_amount 4605.00"]
+    assert lines[at + 2:at + 4] == [MENU.AMOUNTS_NOTE,                    # labelled since build prompt 28
+                                    "Totals: amount 5005.00, open_amount 4605.00 (Total of the amounts shown)"]
 
 
 def test_split_parts_with_every_figure_carry_no_amounts_note(world):
