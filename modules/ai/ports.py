@@ -73,21 +73,35 @@ class CodexRiskNotAccepted(ValueError):
     """Codex was chosen without the Admin's tick on its warning (build prompt 13): the choice is not saved."""
 
 
+class CodexToolsUnknown(CodexRiskNotAccepted):
+    """The tick was given while the list of Codex tools still on could not be read (build prompt 16, Part A)."""
+
+
+CODEX_TOOLS_UNKNOWN = ("Melara could not check which Codex tools are on, so Codex can't be approved. Check that Codex "
+                       "is installed and signed in, then refresh.")
 NO_CODEX_TICK = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None, "codex_risk_still_on": None}
+
+
+def tools_unread(names):
+    """True when a list of tools still on could not be read: none, or one naming "unknown" (codex_agent._still_on)."""
+    return names is None or "unknown" in names
 
 
 def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, still_on_seen=None):
     """The settings with this provider and its two models. The key is not touched: each provider keeps its own
     credential entry (providers.key_store). An unknown provider is a ValueError. Codex on this computer is saved only
     with the Admin's tick on its warning, recorded with who (`accepted_by`), when (`accepted_at`) and the tools still
-    on that the warning showed (`still_on_seen`, build prompt 15); without all three, CodexRiskNotAccepted. Choosing
-    any other provider clears the tick, so changing back to Codex asks again."""
+    on that the warning showed (`still_on_seen`, build prompt 15); without who and when, CodexRiskNotAccepted; with a
+    list that could not be read, CodexToolsUnknown with its fixed sentence (build prompt 16, Part A). Choosing any
+    other provider clears the tick, so changing back to Codex asks again."""
     if provider not in MODEL_CHOICES:
         raise ValueError("Unknown AI provider")
     read, fallback = MODEL_CHOICES[provider]
     if provider == "codex_local":
-        if accepted_by is None or not accepted_at or still_on_seen is None:
+        if accepted_by is None or not accepted_at:
             raise CodexRiskNotAccepted("Tick \"I understand\" on the Codex warning to choose Codex.")
+        if tools_unread(still_on_seen):
+            raise CodexToolsUnknown(CODEX_TOOLS_UNKNOWN)
         tick = {"codex_risk_accepted_by": accepted_by, "codex_risk_accepted_at": accepted_at,
                 "codex_risk_still_on": tuple(still_on_seen)}
     else:
@@ -98,8 +112,7 @@ def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, s
 def codex_changed(still_on_seen, still_on_now):
     """True when the tools still on now differ from the list the Admin saw (build prompt 15, Part B). Order does not
     matter. A list that can't be read (None, or one naming "unknown") on either side counts as changed."""
-    unreadable = lambda names: names is None or "unknown" in names
-    if unreadable(still_on_seen) or unreadable(still_on_now):
+    if tools_unread(still_on_seen) or tools_unread(still_on_now):
         return True
     return set(still_on_seen) != set(still_on_now)
 

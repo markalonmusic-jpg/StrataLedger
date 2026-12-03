@@ -11,7 +11,8 @@ from modules.ai import local_agent as L
 from modules.ai import local_run
 from modules.ai import read_file as RF
 from modules.ai.ports import (FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, LOCAL_PROVIDERS, MODEL_CHOICES, NOT_FOUND,
-                              PROVIDER_CODES, SEED_PRICES, AiSettings, CodexRiskNotAccepted, InMemoryLocalAgents,
+                              PROVIDER_CODES, SEED_PRICES, CODEX_TOOLS_UNKNOWN, AiSettings, CodexRiskNotAccepted,
+                              CodexToolsUnknown, InMemoryLocalAgents,
                               InMemoryPrices, InMemorySettings, api_provider, choose_provider, cost_millicents)
 from modules.ai.provider import FakeProvider
 from modules.ai.providers import (CODEX_WARNING, DISPLAY_NAMES, PLAN_BILLING_NOTE, PROVIDERS, choice_warnings,
@@ -109,6 +110,33 @@ def test_changing_away_from_codex_and_back_asks_again():
 def test_another_provider_needs_no_tick_and_ignores_one():
     chosen = choose_provider(AiSettings(), "claude_code_local", accepted_by=7, accepted_at=NOW, still_on_seen=SEEN)
     assert chosen.codex_risk_accepted_by is None and chosen.codex_risk_still_on is None
+
+
+# --- No approval while the tool list is unknown (build prompt 16, Part A) ---------------------------------------------
+
+def test_the_unknown_list_sentence_is_fixed():
+    assert CODEX_TOOLS_UNKNOWN == ("Melara could not check which Codex tools are on, so Codex can't be approved. Check "
+                                   "that Codex is installed and signed in, then refresh.")
+
+
+@pytest.mark.parametrize("seen", [None, ("unknown",), ["unknown"], ("unified_exec", "unknown")])
+def test_an_unknown_list_refuses_the_tick(seen):
+    with pytest.raises(CodexToolsUnknown) as refused:
+        choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=seen)
+    assert str(refused.value) == CODEX_TOOLS_UNKNOWN
+    assert isinstance(refused.value, CodexRiskNotAccepted)                # the choice is not saved, as before
+
+
+@pytest.mark.parametrize("seen", [SEEN, ("unified_exec",), ()])          # () is read: nothing still on
+def test_a_readable_list_allows_the_tick(seen):
+    chosen = choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=seen)
+    assert chosen.codex_risk_still_on == tuple(seen) and chosen.codex_risk_accepted_by == 7
+
+
+def test_who_or_when_missing_still_asks_for_the_tick_first():
+    with pytest.raises(CodexRiskNotAccepted) as refused:
+        choose_provider(AiSettings(), CODEX, accepted_by=7, still_on_seen=("unknown",))
+    assert not isinstance(refused.value, CodexToolsUnknown)
 
 
 # --- The warnings ----------------------------------------------------------------------------------------------------
@@ -220,6 +248,21 @@ def test_after_a_change_it_stays_refused_until_an_admin_ticks_again(codex):
                              accepted_at="2026-12-03T09:00:00+00:00", still_on_seen=new_list)
     ports.settings.by_company[context.company_id] = ticked
     assert gate.check_before_read(context, with_tools_on(ports, new_list), 1).ok
+
+
+def test_known_then_unknown_clears_the_tick_and_it_stays_refused_until_a_readable_list_is_approved(codex):
+    # Build prompt 16, Part A item 2.
+    context, ports = codex
+    unknown = with_tools_on(ports, ("unknown",))
+    assert gate.check_before_read(context, unknown, 1).refusal == gate.CODEX_CHANGED
+    assert ports.settings.get(context.company_id).codex_risk_accepted_by is None
+    with pytest.raises(CodexToolsUnknown):                              # the Admin can't tick while it's unknown
+        choose_provider(ports.settings.get(context.company_id), CODEX, accepted_by=context.user_id, accepted_at=NOW,
+                        still_on_seen=("unknown",))
+    assert gate.check_before_read(context, unknown, 1).refusal == gate.CODEX_NOT_ACCEPTED
+    ports.settings.by_company[context.company_id] = choose_provider(
+        ports.settings.get(context.company_id), CODEX, accepted_by=context.user_id, accepted_at=NOW, still_on_seen=SEEN)
+    assert gate.check_before_read(context, with_tools_on(ports, SEEN), 1).ok
 
 
 def test_a_tick_without_a_readable_list_seen_counts_as_changed(codex):
