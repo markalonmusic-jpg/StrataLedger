@@ -35,6 +35,15 @@ class ProviderReply:
         return f"ProviderReply(<{len(self.text or '')} characters>, in={self.input_tokens}, out={self.output_tokens})"
 
 
+CHAT_MAX_TOKENS = 2_000     # one chat round's reply (build prompt 19, Part B; planning figure)
+CHAT_ROLES = ("user", "assistant")
+
+
+def transcript_text(turns):
+    """The chat turns as one text, for an agent on this computer that takes a single message (build prompt 19)."""
+    return "\n\n".join(f"{'PERSON' if role == 'user' else 'YOU'}: {text}" for role, text in turns)
+
+
 class ReaderProvider(ABC):
     @abstractmethod
     def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
@@ -45,6 +54,12 @@ class ReaderProvider(ABC):
         """One part of a statement: the header when `pages` is None, else the lines on pages (first, last). With
         `page_text` (the part's text, pulled out on this computer) that text is sent in place of the file. Raise
         CutOffError when the reply hit the output limit, ProviderError on any other failure."""
+        raise NotImplementedError
+
+    def chat_round(self, instructions, turns):
+        """One chat round (build prompt 19, Part B): the fixed instruction and the turns so far, [(role, text)] with
+        role "user" or "assistant", starting and ending with "user". No tools, no schema: the reply is plain JSON
+        text, read by chat.parse_reply. Returns a ProviderReply; raises ProviderError or CutOffError."""
         raise NotImplementedError
 
 
@@ -70,6 +85,11 @@ class FakeProvider(ReaderProvider):
     def __init__(self, replies):
         self._replies = list(replies)
         self.calls = []
+        self.chats = []            # each chat round's turns, as sent (build prompt 19)
+
+    def chat_round(self, instructions, turns):
+        self.chats.append(list(turns))
+        return self._next(FakeCall({"chat": True}, 0, None, None))
 
     def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
         return self._next(FakeCall(schema, len(file_bytes or b""), mime_type, type_hint, None, retry_note))

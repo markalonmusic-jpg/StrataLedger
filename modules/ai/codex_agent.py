@@ -70,7 +70,7 @@ from modules.ai.instructions import (LOOKUP_INSTRUCTIONS, READER_INSTRUCTIONS, S
 from modules.ai.local_agent import Detection
 from modules.ai.pdf_text import page_texts, part_text
 from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND, CodexInstall
-from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider, transcript_text
 from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
 
 PROVIDER = "codex_local"
@@ -144,8 +144,17 @@ class CodexReader(ReaderProvider):
         command = self._command or self._find()
         if not command:
             raise ProviderError(CODEX_NOT_FOUND)
+        schema = ("--output-schema", str(schema_path)) if schema_path is not None else ()   # none for a chat round
         return [command, "exec", "--json", "--color", "never", *LOCKS, "-C", str(workspace), "-m", self._model,
-                "--output-schema", str(schema_path), *(("-i", str(image_path)) if image_path else ()), "-"]
+                *schema, *(("-i", str(image_path)) if image_path else ()), "-"]
+
+    def chat_round(self, instructions, turns):
+        """One chat round (build prompt 19, Part B): the instruction and the turns on stdin, in a new empty folder,
+        with every lock as for a read and no --output-schema (the reply is one plain JSON object, read by
+        chat.parse_reply). Not even a document copy is in the folder."""
+        stdin = self.build_prompt([instructions, transcript_text(turns)], None, instructions=False)
+        with self._folder(None, None) as (workspace, _):
+            return self._run(self.command_line(workspace, None), workspace, stdin)
 
     def read_document(self, schema, file_bytes, mime_type, type_hint, retry_note=None):
         form = accepted_form("openai", type_hint)
@@ -189,13 +198,16 @@ class CodexReader(ReaderProvider):
         schema_text = json.dumps(schema, separators=(",", ":")).encode("utf-8")
         with self._folder(mime_type, file_bytes) as (workspace, document), \
                 self._private("reply_schema.json", schema_text) as schema_path:
-            argv = self.command_line(workspace, schema_path, document if image else None)
-            try:
-                code, out = self._runner(argv, workspace, self._environment({}), stdin, self._time_limit)
-            except local_run.LocalTimeout:
-                raise ProviderError(CODEX_TIMED_OUT) from None
-            except OSError:
-                raise ProviderError(CODEX_FAILED) from None
+            return self._run(self.command_line(workspace, schema_path, document if image else None), workspace,
+                             stdin)
+
+    def _run(self, argv, workspace, stdin):
+        try:
+            code, out = self._runner(argv, workspace, self._environment({}), stdin, self._time_limit)
+        except local_run.LocalTimeout:
+            raise ProviderError(CODEX_TIMED_OUT) from None
+        except OSError:
+            raise ProviderError(CODEX_FAILED) from None
         return parse_events(code, out)
 
 

@@ -47,7 +47,7 @@ from modules.ai.https import (DECLINED, KEY_REFUSED, NO_KEY, NO_REPLY, TIMEOUT_S
 from modules.ai.instructions import (CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS, PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS,
                                      PROBE_TEXT, READER_INSTRUCTIONS, STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT,
                                      statement_text)
-from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.provider import CHAT_MAX_TOKENS, CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
 from modules.ai.statement_fields import LINES_CODE, STATEMENT
 
@@ -141,6 +141,21 @@ class OpenAIReader(ReaderProvider):
             raise status_error(status)
         reply = _parse_reply(raw)
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
+
+    def build_chat_request(self, instructions, turns):
+        """(url, body) for one chat round (build prompt 19, Part B): no tools, `store: false`, the JSON-object reply
+        mode (one object, no schema), read by chat.parse_reply."""
+        body = {"model": self._model, "instructions": instructions, "store": False,
+                "max_output_tokens": CHAT_MAX_TOKENS, "text": {"format": {"type": "json_object"}},
+                "input": [{"role": role, "content": [{"type": "input_text" if role == "user" else "output_text",
+                                                      "text": text}]} for role, text in turns]}
+        return f"{self._base_url}/responses", body
+
+    def chat_round(self, instructions, turns):
+        status, raw = self._post(*self.build_chat_request(instructions, turns))
+        if status != 200:
+            raise status_error(status)
+        return _parse_reply(raw)
 
     def _send(self, url, body, doc_type, form=None):
         key = ("openai", self._model, doc_type)        # doc_type is None for a read with no hint

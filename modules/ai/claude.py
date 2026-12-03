@@ -50,7 +50,7 @@ from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_REPLY_TEXT, CLA
                                      PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT, STATEMENT_TEXT_NOTE,
                                      TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import _once as _once_or_refuse, accepted_form, form_reply_schema, to_contract
-from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.provider import CHAT_MAX_TOKENS, CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.reply_text import one_object
 from modules.ai.statement_fields import LINES_CODE, STATEMENT
 
@@ -299,6 +299,35 @@ class ClaudeReader(ReaderProvider):
             raise status_error(status)
         reply = self._parse_reply(raw)
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
+
+    def build_chat_request(self, instructions, turns):
+        """(url, body) for one chat round (build prompt 19, Part B): the fixed instruction and the turns, no tools
+        and no schema; the reply is one plain JSON object, read by chat.parse_reply."""
+        body = {"model": self._model, "max_tokens": CHAT_MAX_TOKENS,
+                "system": [{"type": "text", "text": instructions}],
+                "messages": [{"role": role, "content": [{"type": "text", "text": text}]} for role, text in turns]}
+        return f"{self._base_url}/messages", body
+
+    def chat_round(self, instructions, turns):
+        status, raw = self._post(*self.build_chat_request(instructions, turns))
+        if status != 200:
+            raise status_error(status)
+        data = load_json(raw)
+        if not isinstance(data, dict):
+            raise ProviderError(NO_REPLY)
+        stop = data.get("stop_reason")
+        if stop == "max_tokens":
+            raise CutOffError(TOO_LONG, *_tokens(data))
+        if stop == "refusal":
+            raise ProviderError(DECLINED)
+        if stop != "end_turn":
+            raise ProviderError(NO_REPLY)
+        blocks = data.get("content") if isinstance(data.get("content"), list) else []
+        text = "".join(b["text"] for b in blocks
+                       if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
+        if not text:
+            raise ProviderError(NO_REPLY)
+        return ProviderReply(one_object(text) or text, *_tokens(data))
 
     def build_search_request(self, name):
         """(url, body) for the one search call (build prompt 8, Part D): the same fixed instruction, the category list

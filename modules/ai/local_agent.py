@@ -81,7 +81,7 @@ from modules.ai.https import DECLINED, NO_REPLY, TOO_LONG, count, model_id, requ
 from modules.ai.instructions import (CLAUDE_INSTRUCTIONS, CLAUDE_SCHEMA_TEXT, LOOKUP_INSTRUCTIONS,
                                      STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
 from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND, tools_unread
-from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider, transcript_text
 from modules.ai.reply_text import one_object
 
 COMMAND = "claude"
@@ -277,6 +277,11 @@ class ClaudeCodeReader(ReaderProvider):
         system = LOOKUP_INSTRUCTIONS + "\n\n" + CLAUDE_SCHEMA_TEXT + json.dumps(lookup_schema(), separators=(",", ":"))
         reply = self._call(system, [{"type": "text", "text": merchant_name(name)}], None, None)
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
+
+    def chat_round(self, instructions, turns):
+        """One chat round (build prompt 19, Part B): the instruction as the system prompt, the turns as one text
+        message on stdin, every tools-off flag as for a read, in a new empty folder; the reply is plain JSON."""
+        return self._call(instructions, [{"type": "text", "text": transcript_text(turns)}], None, None)
 
     def _read(self, schema, content, text, retry_note, file_bytes, mime_type):
         small = claude_reply_schema(schema)

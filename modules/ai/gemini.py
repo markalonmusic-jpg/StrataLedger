@@ -41,7 +41,7 @@ from modules.ai.https import (BUSY, KEY_REFUSED, MAX_FILE_BYTES, NO_KEY, NO_REPL
 from modules.ai.instructions import (LOOKUP_INSTRUCTIONS, PROBE_INSTRUCTIONS, PROBE_MAX_TOKENS, PROBE_TEXT,
                                      READER_INSTRUCTIONS, STATEMENT_TEXT_NOTE, TYPE_HINT_TEXT, statement_text)
 from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
-from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
+from modules.ai.provider import CHAT_MAX_TOKENS, CutOffError, ProviderError, ProviderReply, ReaderProvider
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 MAX_OUTPUT_TOKENS = 8192          # planning figure: a bill or form reply in the fixtures is far below it
@@ -148,6 +148,19 @@ class GeminiReader(ReaderProvider):
         """(category, tokens in, tokens out). A reply outside the list is `unknown`."""
         reply = self._send(*self.build_lookup_request(name))
         return category_from_reply(reply.text), reply.input_tokens, reply.output_tokens
+
+    def build_chat_request(self, instructions, turns):
+        """(url, body) for one chat round (build prompt 19, Part B): no tools (no google_search), `store: false`,
+        a JSON reply with no schema, read by chat.parse_reply. Gemini names the assistant's turns "model"."""
+        body = {"systemInstruction": {"parts": [{"text": instructions}]},
+                "contents": [{"role": "user" if role == "user" else "model", "parts": [{"text": text}]}
+                             for role, text in turns],
+                "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": CHAT_MAX_TOKENS},
+                "store": False}
+        return f"{self._base_url}/models/{self._model}:generateContent", body
+
+    def chat_round(self, instructions, turns):
+        return self._send(*self.build_chat_request(instructions, turns))
 
     def probe_schema(self, schema):
         """One tiny text-only call (no document) with `schema` as Gemini would be sent it: True when accepted, else
