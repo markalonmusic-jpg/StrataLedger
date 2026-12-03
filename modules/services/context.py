@@ -52,6 +52,16 @@ class ServiceContext:
         section 13, R54). The user, company, time and paths stay as they are, so the audit log names the person."""
         return self._as("System")
 
+    def as_agent(self, agent_run_id):
+        """This person's context with origin Agent, for one assistant run ("AI and vendor enablers"; owner 2026-12-01
+        20:40). The assistant acts as this person with only the AGENT_ALLOWED codes, and every audit row carries the
+        run id (tx.py). Only a person's (Human) context starts a run; only the AI package calls this (static rule)."""
+        if self.origin != "Human":
+            raise ValidationError("Only a person's context can start an assistant run.")
+        if isinstance(agent_run_id, bool) or not isinstance(agent_run_id, int) or agent_run_id < 1:
+            raise ValidationError(f"agent_run_id must be a positive whole number; got {agent_run_id!r}")
+        return replace(self, origin="Agent", agent_run_id=agent_run_id)
+
     def as_import(self):
         """This person's context with origin Import, for an importer saving its entries (section 13, R54)."""
         return self._as("Import")

@@ -267,6 +267,53 @@ def test_anything_longer_goes_to_the_model_and_still_clicks_nothing(desk, text):
     assert desk.services.done == []
 
 
+@pytest.mark.parametrize("button", ["Save draft bill", "Discard", "Open in New bill"])
+def test_after_the_card_is_clicked_a_typed_yes_goes_to_the_model(desk, button):
+    """Build prompt 27, P3-1: a click (a discard included) takes the card off the waiting list."""
+    room, provider = chat(desk, propose("propose_bill", **BILL_VALUES), C_ANSWER)
+    (card,) = room.ask("Draft this bill", read=BILL_READ, file_name=FILE).cards
+    room.click(card, button, desk.person, desk.services)
+    assert room.pending == []
+    assert room.ask("yes").answer == "Done." and provider.chats[1][-1] == ("user", "yes")
+
+
+def test_a_refused_or_agent_click_keeps_nothing_saved_and_the_agent_cannot_clear_it(desk):
+    room, _ = chat(desk, propose("propose_bill", **BILL_VALUES))
+    (card,) = room.ask("Draft this bill", read=BILL_READ, file_name=FILE).cards
+    with pytest.raises(ValueError):
+        room.click(card, "Save draft bill", desk.agent, desk.services)
+    assert room.pending == [card] and desk.services.done == []
+
+
+def test_a_new_card_replaces_the_one_waiting(desk):
+    room, provider = chat(desk, propose("propose_bill", **BILL_VALUES),
+                          propose("propose_open_form", form="New bill"))
+    (first,) = room.ask("Draft this bill", read=BILL_READ, file_name=FILE).cards
+    (second,) = room.ask("open New bill instead").cards
+    assert room.pending == [second] and second is not first
+    room.click(second, "Open", desk.person, desk.services)
+    provider._replies.append(C_ANSWER)
+    assert room.ask("ok").answer == "Done."
+
+
+def test_the_bank_line_action_words_come_from_the_question_that_asked(desk):
+    """Build prompt 27, P3-5: "delete" typed in an earlier question does not count for this one."""
+    values = {"line": "BL-0042", "action": "delete"}
+    typed = ("delete the duplicate vendor", "what about this line?")
+    assert desk.card("propose_bank_line_change", values, typed=typed, bank_line_request="BL-0042") == (
+        None, K.NOT_FROM_SOURCES)
+    card, _ = desk.card("propose_bank_line_change", values, typed=("what is this?", "delete this line"),
+                        bank_line_request="BL-0042")
+    assert card is not None and card.values["action"] == "delete"
+
+
+def test_the_bank_line_action_words_through_the_chat(desk):
+    room, _ = chat(desk, C_ANSWER, propose("propose_bank_line_change", line="BL-0042", action="delete"), C_ANSWER)
+    room.ask("remove the old rule please")
+    result = room.ask("what is this line?", bank_line_request="BL-0042")
+    assert result.cards == [] and result.answer == "Done."
+
+
 def test_the_consent_set_is_the_prompts():
     assert C.CONSENT_WORDS == {"yes", "y", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved",
                                "save", "go ahead", "do it", "looks good", "lgtm"}

@@ -176,13 +176,13 @@ Sources read (only these, searched by section, date or code):
   - Discard needs a reason (OD-31). Rejected and deleted messages are kept `capture_rejected_retention_days` (default 30, owner) and then
     **purged**: the files and sender text are deleted and a stub row stays (status Purged, content fingerprint, sender, dates) so a repeat of the same
     message is still recognized (owner A20-Q4: the stub keeps only a content fingerprint, the sender and the dates; a re-sent bill photo is flagged "already received 01/12, rejected").
-  - **Assistant off:** the photo still arrives; the person types the delivery beside it (live). The reading is Phase 6; the tray works
+  - **Assistant off:** the photo still arrives; the person types the delivery beside it (live). The reading is Phase 6 (built on the AI lane (owner, 2026-12-01)); the tray works
     without it.
   - On Confirm the reply to the sender is previewed and, with a mailbox, sent and logged (`email_log` kind 'Capture reply'); with
     none, nothing is sent.
   - The desktop app reads mail only while open (owner A20-Q2: every 15 minutes, an Admin may choose 5, plus Check now; mail waits in the mailbox while the app is closed); the interval lives in §3.
 - **Serial numbers:** serial tracking is in (owner 12:53 AM; Area 9 §8.3). A delivery-ticket draft may carry typed serials into the Area 9 receipt, which a person
-  confirms; reading a serial list from a pallet label by the assistant is Phase 6.
+  confirms; reading a serial list from a pallet label by the assistant is Phase 6 (built on the AI lane (owner, 2026-12-01)).
 - Tests: `test_capture_message_never_booked_twice_same_provider_id`, `test_capture_unsorted_when_no_match_never_guessed`,
   `test_capture_sender_not_allowed_is_rejected_nothing_read_no_ai_cost`,
   `test_allow_sender_covers_only_that_address_and_reprocess_enters_review`,
@@ -273,7 +273,7 @@ Sources read (only these, searched by section, date or code):
 
 ## 9. AI assistant connection, usage and the capture draft path
 
-- Section 3 holds the settings and `ai_usage`. **Phase 6** builds the assistant; this area only makes the tray, the drafts and the
+- Section 3 holds the settings and `ai_usage`. **Phase 6** builds the assistant (built on the AI lane (owner, 2026-12-01)); this area only makes the tray, the drafts and the
   setting. `AGENT_ALLOWED` is unchanged; the assistant stays Agent origin with a run id; it never approves, posts or moves money; matching is
   local (AG6); extraction sends only the chosen file or pasted text (AG4); the model returns only that form's fields (AG5); every call is
   logged without content or key (AG8).
@@ -380,7 +380,7 @@ connections, with a reason; a document is marked sent only by a recorded send re
 
 - Delivery of notices to a phone, push or SMS; read receipts; mention emails to people without a user.
 - Bank feed connections and the payee-ID upload layout (Area 2 O1, "Area 20 or the bank connection"); not designed here.
-- Reading serial numbers from labels, and reading delivery photos and bills (Phase 6).
+- Reading serial numbers from labels, and reading delivery photos and bills (Phase 6; built on the AI lane (owner, 2026-12-01)).
 - Sending a statement or invoice by email as a bulk run; email templates and a company signature; bounce handling beyond "Failed".
 - Remittance advice format and the vendor document request wording (Area 3 owns the content; this area sends).
 - Hosted multi-mailbox and per-job capture addresses (M5).
@@ -399,3 +399,33 @@ connections, with a reason; a document is marked sent only by a recorded send re
   kept on the job's record for warranty (Area 9 §8.3). Live already has "Track serial numbers" and the String inverter 12 kW with 14 serials. §5, §14 item 6.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): boundary and setup.** Area 21 keeps `calendar.query`, `row_version` and `user_alert_state` (the per-user closed and snoozed alerts, §8); connections appear as a setup task in Area 21 §6; the notification feed stays here (§7).
+
+- **Amendment 2026-12-02 ("AI and vendor enablers" slice; owner 2026-12-01 01:05, 20:40, 21:30): built now.**
+  - **`ai_setting`** (one row): the section 3 columns plus `per_person_cap_cents` (optional), `merchant_lookup_on`
+    (OFF), `read_company_records` (OFF; turning it on needs an Admin or the Master and a reason, a service rule),
+    `block_post_while_amber` (Company control, OFF), `assistant_auto_post` (Company control, OFF) with
+    `assistant_auto_post_limit_cents` (default \$500.00, per entry), and `warning_acknowledged_by` and `_at`. The two
+    controls live here beside the AI settings rather than in `company_settings`, whose audit trigger is near SQLite's
+    `json_object` argument limit.
+  - **Removal list:** the fixed list lives in the app; `ai_removal_term` holds the terms an Admin adds (unique,
+    ignoring case).
+  - **`ai_usage`** (insert-only): the section 3 columns plus `model`, `input_tokens`, `output_tokens` (thinking counts
+    as output), `agent_run_id`, `usage_month` (the company's local month, YYYY-MM), and cost in integer
+    `cost_millicents` (replacing `cost_cents`).
+  - **`merchant_lookup`:** the local store of looked-up merchants (name, unique ignoring case; a short summary).
+  - **Capture inbox (section 5), built now:** `capture_address`, `capture_message` and `capture_draft` as planned,
+    with: `source` Email, Upload or Chat; the email columns required for Email and optional otherwise;
+    `uploaded_by_user_id` and `content_fingerprint` required for an upload or chat file, and the fingerprint is unique
+    among them (never booked twice; an email with the same content is not refused, it is flagged); `run_id` on the
+    message (the run that read it) as well as on the draft; `item_type` 'W-9'; the draft target 'Vendor' (a W-9 makes a
+    New vendor). `capture_review_setting` and the rest of section 5's services stay with this area. The audit trigger
+    stores `from_address` as "(removed)".
+- **Amendment 2026-12-02 (owner 07:15):** an upload's content fingerprint is unique only among messages that are not
+  Discarded (a Purged message was discarded first, so it counts as Discarded); a file whose earlier draft was discarded
+  can be uploaded again, like the Area 12 duplicate-file rule.
+- **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10):** `ai_usage` stays insert-only against replace
+  writes too: an INSERT OR REPLACE onto an existing usage row is refused (`ai_usage_no_replace`), as are updates and
+  deletes. The assistant's writer never changes `ai_setting` (Area 18 amendment of the same date).
+- **Amendment 2026-12-02 (owner answers 10:15):** only people (admins, through the service) keep the AI removal terms:
+  the assistant's writer never inserts, updates or deletes an `ai_removal_term` row, replace writes included
+  (`ai_removal_term_never_by_agent_*`).

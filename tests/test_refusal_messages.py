@@ -382,6 +382,16 @@ def test_the_agent_sentence_is_only_for_codes_an_agent_may_never_use():
         "Your role does not allow you to view the general ledger; ask an Admin to add this to your role.")
 
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it writes
+# Capture inbox drafts). These tests check what happens to an agent-origin document, so they give the code back
+# for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
+@pytest.mark.usefixtures("agent_may_create")
 def test_the_agent_running_as_a_user_without_the_role_gets_the_role_sentence(world, team):
     message, _ = _denied(world, lambda: authz.authorize(team["ctx"]("clerk", origin="Agent"), "je.create"))
     assert message.startswith("Your role does not allow you to create journal entries")

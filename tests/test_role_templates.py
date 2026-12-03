@@ -82,6 +82,8 @@ def test_every_code_is_real_and_sensitive_codes_only_come_from_the_sensitive_lis
     ("Sales", {"invoice.create", "customer.manage", "estimate.create"}, {"invoice.send", "invoice.void"}),
     ("Payroll", {"payroll.import", "time.approve"}, {"import.approve"}),
     ("Foreman", {"receiving.jobsite", "time.enter", "project.view"}, {"po.create"}),
+    # owner 2026-12-01 15:20: a Project Manager creates jobs, within its assigned scope
+    ("Project Manager", {"project.create", "project.manage", "project.view"}, {"estimate.approve", "contract.approve"}),
     ("Viewer", {"ledger.view", "report.job_cost"}, {"report.export", "audit.view"}),
 ])
 def test_owner_answers(role, has, lacks):
@@ -104,3 +106,13 @@ def test_every_sensitive_code_has_a_row_in_section_3():
 
 def test_admin_holds_every_code_as_the_doc_says():
     assert f"Admin is fixed and holds all {len(permissions.PERMISSIONS)} codes" in DOC.read_text(encoding="utf-8")
+
+
+def test_a_project_manager_creates_jobs_within_its_assigned_scope():
+    """Owner 2026-12-01 15:20: project.create is an exact extra code beside project.manage; the scope stays Assigned."""
+    pm = rt.ROLES["Project Manager"]
+    assert pm["extra"] == ["project.manage", "project.create"]
+    assert pm["levels"]["Projects / CRM"] == "Standard"  # the extra code, not a Full level
+    assert pm["scope"] == "Assigned"
+    assert "project.create" in rt.permissions_for("Project Manager")
+    assert "project.create" not in rt.permissions_for("Foreman")  # the other Assigned role is unchanged

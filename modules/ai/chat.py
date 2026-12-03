@@ -37,6 +37,14 @@ nouns the menu items declare (menu.COUNTED_NOUNS). The job scope is read before 
 questions drops the earlier results quietly; a change in the middle of a question drops them and ends the question
 with ACCESS_CHANGED.
 
+Build prompt 27: the scope is read again after every provider call, so a change during the last one ends the question
+before anything is shown; an answer whose figures need the earlier job-limited results must say their scope note too;
+a card leaves the waiting list when it is clicked (Chat.click, a discard included) or replaced by a new card.
+
+Build prompt 28: a refused click leaves its card waiting; a count in digits ("3 open bills") is checked against the
+app's counts even when the person typed it; a total missing an amount hidden by job scope is labelled "Total of the
+amounts shown" (menu.TOTAL_SHOWN), and an answer that calls it the total goes back with TOTAL_SHOWN_NOTE.
+
 Memory: the chat keeps its earlier questions and answers in memory for this app session only (owner O12); nothing is
 saved, and a new Chat starts empty.
 
@@ -83,6 +91,9 @@ NO_RESULTS = "(No look-up results.)"
 TABLE_ROWS = 20                                   # build prompt 23: rows a look-up in the fallback table
 TABLE_HINT = "Open the full list in the app to see every row."
 SCOPE_NOTE = "Your answer must say: {note}."      # Part C: a list limited to the person's jobs says so
+# Build prompt 28 item 3: a total missing an amount hidden by job scope is never called the total.
+TOTAL_SHOWN_NOTE = f"Call that figure the {menu.TOTAL_SHOWN.casefold()}, not the total."
+_TOTAL_WORD = re.compile(r"(?i)\btotals?\b")
 # Build prompt 20 (Q6): the fixed set. No typed words are ever a click; this only decides when the chat answers
 # NOT_A_CLICK instead of asking the model. Anything longer goes to the model as a normal message.
 CONSENT_WORDS = frozenset({"yes", "y", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved", "save",
@@ -118,6 +129,7 @@ def chat_instructions():
         "refused, tell the person the sentence it gives.",
         "Use only figures from the look-up results; the app supplies totals and counts.",
         "When a result has a \"scope\" note, say that note in your answer.",
+        "When a total has a label in \"total_labels\", call it by that label, never just the total.",
         ANSWER_DIRECTLY,
     ])
 
@@ -184,9 +196,12 @@ def results_table(calls):
             continue
         found = envelope["result"]
         rows = found.get("rows") or []
-        lines += ["", f"{name}:"] + ([found["scope"]] if found.get("scope") else [])
+        lines += ["", f"{name}:"] + ([found["scope"]] if found.get("scope") else []) \
+            + ([found["amounts_note"]] if found.get("amounts_note") else [])          # build prompt 27, P2-3
         if found.get("totals"):
-            lines.append("Totals: " + ", ".join(f"{key} {value}" for key, value in found["totals"].items()))
+            labels = found.get("total_labels") or {}
+            lines.append("Totals: " + ", ".join(f"{key} {value}" + (f" ({labels[key]})" if key in labels else "")
+                                                for key, value in found["totals"].items()))
         shown = rows[:TABLE_ROWS]
         columns = []
         for row in shown:
@@ -210,6 +225,27 @@ def scope_notes(calls):
         if note and note not in notes:
             notes.append(note)
     return notes
+
+
+def partial_totals(envelopes):
+    """The totals labelled TOTAL_SHOWN (a money field hidden by job scope on a row), as plain decimal strings."""
+    found = set()
+    for envelope in envelopes:
+        result = envelope.get("result", {}) if envelope.get("ok") else {}
+        for name in result.get("total_labels") or {}:
+            value = (result.get("totals") or {}).get(name)
+            if value is not None:
+                found |= {v for _, v in figures.numbers_in(value.lstrip("-"))}
+    return found
+
+
+def _calls_a_partial_total_the_total(answer, said, envelopes):
+    """True when the answer states a total of the amounts shown and speaks of a total without calling it the total of
+    the amounts shown (build prompt 28 item 3)."""
+    partial = partial_totals(envelopes)
+    if not partial or menu.TOTAL_SHOWN.casefold() in said or not _TOTAL_WORD.search(answer):
+        return False
+    return any(value in partial for _, value in figures.numbers_in(answer))
 
 
 def _cell(value):
@@ -312,6 +348,9 @@ class Chat:
                 result.refusal = str(error)
                 return result
             self._record(result, settings, price, reply.input_tokens, reply.output_tokens, "read")
+            if self.scope_moved():                   # build prompt 27, P3-2: re-read after the call, before showing
+                result.refusal = ACCESS_CHANGED
+                return result
             parsed = parse_reply(reply.text)
             if parsed is None:
                 if retried:
@@ -362,20 +401,48 @@ class Chat:
                              counts=menu.counts_in(envelopes), nouns=menu.COUNTED_NOUNS):
             notes.append(FIGURE_NOTE)
         said = " ".join(answer.casefold().split())
-        for note in scope_notes(result.calls):         # a list limited to the person's jobs must say so (Part C)
+        required = scope_notes(result.calls)           # a list limited to the person's jobs must say so (Part C)
+        if not notes and self._uses_earlier(answer, question, result, settings):   # build prompt 27, P3-4
+            required += [n for n in scope_notes([(None, e) for e in self.earlier]) if n not in required]
+        for note in required:
             if " ".join(note.casefold().split()) not in said:
                 notes.append(SCOPE_NOTE.format(note=note))
+        if _calls_a_partial_total_the_total(answer, said, envelopes):
+            notes.append(TOTAL_SHOWN_NOTE)
         return notes
 
+    def _uses_earlier(self, answer, question, result, settings):
+        """True when the answer's figures need the earlier results this session: they pass the check with them and
+        not without them (build prompt 27, P3-4). The earlier results' scope notes are then required too."""
+        if not self.earlier:
+            return False
+        current = [envelope for _, envelope in result.calls]
+        sources = "\n".join([json.dumps(current), *self.earlier_typed, question])
+        return bool(figures.unsourced(answer, sources, today=self.context.today, date_order=settings.date_order,
+                                      counts=menu.counts_in(current), nouns=menu.COUNTED_NOUNS))
+
     def propose(self, parsed, result):
-        """A proposal through cards.build: a card ends the question (None); a refusal goes back to the model."""
+        """A proposal through cards.build: a card ends the question (None); a refusal goes back to the model. The new
+        card replaces any card still waiting (build prompt 27, P3-1)."""
         card, refusal = cards.build(parsed.card, parsed.values, self._sources, self.card_services, self.context)
         if card is None:
             return {"propose": parsed.card, "ok": False, "error": {"kind": "validation", "message": refusal}}
         result.cards.append(card)
-        self.pending.append(card)
+        self.pending = [card]
         result.answer = CARD_SHOWN
         return None
+
+    def click(self, card, button, person_context, services):
+        """The person's click on a card shown in this chat (cards.click, in the person's own context). The card leaves
+        the waiting list when the click is done, a form opens or the person discards it (Discard, Cancel); a new card
+        replaces it too (propose). A refused click (a missing permission, Confirm receipt before every check passes,
+        the assistant's context) leaves it waiting, so the person can fix the cause and click again (build prompts
+        27 P3-1 and 28 item 1). A typed "yes" after the card has left goes to the model as a normal message."""
+        outcome = cards.click(card, button, person_context, services)
+        discarded = cards.CARDS[card.kind].actions[button] == cards.DISCARD
+        if outcome.done or outcome.open_form or discarded:
+            self.pending = [waiting for waiting in self.pending if waiting is not card]
+        return outcome
 
     def _record(self, result, settings, price, tokens_in, tokens_out, outcome):
         cost = usage_millicents(price, tokens_in, tokens_out) if price is not None else 0

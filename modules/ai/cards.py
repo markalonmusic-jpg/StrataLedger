@@ -258,12 +258,14 @@ def _decimal(raw):
 def _source(key, value, spec, card_type, sources):
     """"your file" when the checked read has the same field with the same value, "your words" when the person typed
     it, else None. A bank-line card's line is the one the person asked about (checked first, in build), and its
-    action must be in their words (edit: edit, change, fix, correct or update; delete: delete or remove)."""
+    action must be in their words (edit: edit, change, fix, correct or update; delete: delete or remove) in the
+    question that asked for the change, the last one typed, never an earlier question (build prompt 27, P3-5)."""
     if card_type.name == "propose_bank_line_change" and key in ("line", "action"):
         if key == "line":
             return YOU
         words = ACTION_WORDS[value]
-        typed = " ".join(str(t) for t in sources.typed if isinstance(t, str)).casefold()
+        asking = sources.typed[-1] if sources.typed else ""
+        typed = (asking if isinstance(asking, str) else "").casefold()
         return YOU if any(re.search(r"\b" + w + r"\b", typed) for w in words) else None
     if _from_read(card_type, sources):
         read = sources.read.fields.get(key)

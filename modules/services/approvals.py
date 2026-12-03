@@ -168,10 +168,11 @@ def submit_in_transaction(conn, context, document_type, record_type, record_id, 
     try:
         return conn.execute(
             "INSERT INTO approval_request (document_type, record_type, record_id, amount_cents, policy_id, "
-            "created_by, project_id, chain_json, status, submitted_by, submitted_at, document_digest) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?) RETURNING request_id",
+            "created_by, project_id, chain_json, status, submitted_by, submitted_at, document_digest, agent_run_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?) RETURNING request_id",
             (document_type, record_type, record_id, amount_cents, policy_id, created_by, project_id,
-             json.dumps(chain), context.user_id, context.now, document_digest),
+             json.dumps(chain), context.user_id, context.now, document_digest,
+             context.agent_run_id if context.origin == "Agent" else None),   # an assistant names its run (G2)
         ).fetchone()[0]
     except sqlite3.IntegrityError as error:
         if "approval_request.record_type" in str(error):

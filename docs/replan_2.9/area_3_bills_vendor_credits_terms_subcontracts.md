@@ -680,3 +680,21 @@ no refund request, no hold.
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q13a to Q13d; Planning reading for the mechanics, owner may correct): related-party bill rules.** WEC's side posts on save for anyone, with the WSB user's name in WEC's audit trail; the save is blocked when either company's period for the bill date is closed (change the date or ask WEC to reopen); a PO-matched bill cannot be split (the control is disabled with a reason); the same period check applies to voids and credit memos (Area 21 §7).
 
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q2f; Planning reading, owner may correct): accounts are found by role.** The intercompany and control accounts used here are the roles Due from (clearing), Due to (clearing), IC AR, IC AP, AP control and AR control, mapped by each company at setup in its own numbering; 1800, 2800, 1210, 2220, 2010 and 1110 are only the stock defaults (Area 21 §6 and §7). Tests look up accounts by role.
+- **Amendment 2026-12-02 ("AI and vendor enablers" part 3; owner 2026-12-01 01:05, 20:40; 2026-12-02 00:10), built now:**
+  - **W-9 vendor columns on `contact`:** `tax_classification` (the seven W-9 boxes: Individual or sole proprietor,
+    C corporation, S corporation, Partnership, Trust or estate, LLC, Other; `entity_type` stays the legal form), `is_1099`
+    (this area's flag, NOT NULL DEFAULT 0; the W-9 reader suggests it from the classification, always marked "Check
+    this", owner 12/01), `legal_name`, `remit_to_address` and `contact_name`. `form_1099_box` and the rest of section 1's
+    vendor columns stay with this area. No bank numbers are stored (11/14 rule).
+  - **1099 threshold:** ~~`company_settings.form_1099_threshold_cents`, integer cents, NULL until set~~ (superseded
+    2026-12-02 by `form_1099_threshold`, by tax year; amendment below).
+  - **Bill lines: unit price to 4 decimals.** `invoice_line.unit_price_cents` becomes `unit_price_hundredth_cents`
+    (integer hundredths of a cent: $0.3850 = 3850); amounts and subtotals stay whole cents, and the leave-Draft check
+    rounds each line half away from zero (quantity x price / 100). `invoice_line` also holds customer invoice lines
+    (Area 5), which take the same precision. Example: 1,000 ft of wire at $0.3850 = $385.00; 3 ft = $1.16.
+    (Confirmed 2026-12-02 for the verifier, owner 09:10: a vendor bill line is an `invoice_line` row of an invoice
+    whose `invoice_type` is 'Bill'; there is no separate bill-line table.)
+- **Amendment 2026-12-02 (owner 07:15): the 1099 threshold by tax year.** `form_1099_threshold` replaces
+  `company_settings.form_1099_threshold_cents`: `tax_year` (one row a year, payments made in that year) and
+  `threshold_cents`, seeded 2025 = $600.00 and 2026 = $2,000.00. An Admin adds later years; every change is audited.
+  No row for a year means 1099 prep says the year's threshold is missing.

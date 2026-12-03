@@ -432,6 +432,42 @@ def test_only_the_listed_modules_make_document_entries():
     assert problems == [], f"create_document_entry, as_system and as_import (section 13): {problems}"
 
 
+# "AI and vendor enablers" (owner 2026-12-01 20:40): as_agent makes an assistant context. Only the AI package
+# (modules/ai/, built on the AI lane) may name it; context.py defines it.
+AGENT_CONTEXT_CALLERS = ("ai/",)
+
+
+def agent_context_violations(source, filename="snippet.py"):
+    """Every use of as_agent outside the AI package: called, passed on, imported or looked up by string."""
+    if filename.startswith(AGENT_CONTEXT_CALLERS):
+        return []
+    problems = []
+    for node in ast.walk(ast.parse(source)):
+        if ((isinstance(node, ast.Name) and node.id == "as_agent")
+                or (isinstance(node, ast.Attribute) and node.attr == "as_agent")
+                or (isinstance(node, ast.Constant) and node.value == "as_agent")
+                or (isinstance(node, ast.ImportFrom) and any(a.name == "as_agent" for a in node.names))):
+            problems.append(f"{filename}:{node.lineno}")
+    return problems
+
+
+@pytest.mark.parametrize("snippet", ["ctx.as_agent(1)\n", "f = getattr(ctx, 'as_agent')\n", "g(as_agent)\n"])
+def test_the_agent_context_checker_catches_a_use(snippet):
+    assert agent_context_violations(snippet, "services/bills.py") == ["services/bills.py:1"]
+    assert agent_context_violations(snippet, "ai/reader.py") == []
+
+
+def test_only_the_ai_package_makes_agent_contexts():
+    problems = []
+    for path in sorted((ROOT / "modules").rglob("*.py")):
+        name = path.relative_to(ROOT / "modules").as_posix()
+        if name == "services/context.py":
+            continue                                           # defines as_agent
+        problems += agent_context_violations(path.read_text(encoding="utf-8"), name)
+    assert problems == [], f"as_agent outside modules/ai/: {problems}"
+    assert "def as_agent(self, agent_run_id)" in (SERVICES_DIR / "context.py").read_text(encoding="utf-8")
+
+
 def test_ledger_defines_the_narrow_path():
     source = (SERVICES_DIR / "ledger.py").read_text(encoding="utf-8")
     assert "def create_document_entry(conn, context, *," in source

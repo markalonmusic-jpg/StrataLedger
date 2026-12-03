@@ -72,7 +72,7 @@ Master file: no change. Live feeds stay held (B11a, AG8): v1.0 ships the file pr
   is restorable, logged; Undo moves a posted line back to for review and reverses or unlinks what posting created
   (11-14 banking rules; 11-15 11:48 AM; C90).
 - Exact matches (amount, date ±2 days, reference) are **suggested only**; a person confirms (one click or "match
-  all suggested"); the assistant proposes, never confirms (11-14; AI guardrails).
+  all suggested"); the assistant proposes, never confirms (11-14; AI guardrails). **Amended 2026-12-01 (owner 01:05): "suggested only; a person confirms" holds unless the rules-based posting control is on (section 12).**
 - A bank line can match one or more records (combined deposit, a pay run's payments), with an optional adjustment
   line for a difference (11-15 11:48 AM; B3 "many receipts to one bank line").
 - Own-account transfers: one transfer matches the line in both accounts' feeds; transfers and card payments are
@@ -134,7 +134,7 @@ reuses `import_mapping` (`:92`).
 
 **Matching rules** ("Playbook rules", C90 Rules): `bank_rule` (name, `bank_account_id` or all, conditions as typed
 columns: description contains, amount range, direction; actions: payee, account, job, cost code; `is_active`,
-`sort_order`, `row_version`). A rule only fills a suggestion; a person posts. Rules land in this 2.9 pass (Q18 A); they work on file imports.
+`sort_order`, `row_version`). A rule only fills a suggestion; a person posts **unless the rules-based posting control is on (section 12, owner 2026-12-01 01:05)**. Rules land in this 2.9 pass (Q18 A); they work on file imports.
 
 ### 1.4 Services (new module `bank_feed.py`)
 
@@ -285,7 +285,7 @@ Amendment 2026-11-21 (banking audit): Store bank clearing state and Date cleared
 
 **`bank_reconciliation_event`** (append-only history; feeds History, the report and "changes since"):
 `event_id`, `recon_id`, `event` CHECK IN ('Started', 'Finished', 'Changed', 'Reopened', 'Undone', 'Adjustment
-posted'), `difference_cents`, `reason` (required for Changed by unmatch, Reopened, Undone), `user_id`, `acted_at`,
+posted'), `difference_cents`, `reason` (required for Changed, Reopened, Undone; section 12, owner 13:50), `user_id`, `acted_at`,
 `period_status_history_id` (for Reopened by a period reopen). Triggers refuse UPDATE and DELETE (insert-only
 integrity backstop, as `period_status_history`).
 
@@ -759,3 +759,152 @@ All twenty answered A, one by one. The options as asked are kept in 9.1.
 - **Amendment 2026-11-25 (pointer, Area 19 revised; owner A19-Q7b): "Card and spend import".** F11 and BF1: the generic uploader for Ramp, Divvy, Bill.com or any other card or spend system is called **Card and spend import**, its own area for v1.1 with the never-booked-twice (BF1) test; Ramp stays an `import_source` name. Replaces "Ramp provider step" in the pointer above.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): open payments limits.** The 30 and 180 day limits are `company_policy` keys `open_payments.min_days` and `open_payments.max_days` (Q16 A; Area 21 §4). `row_version` and the stale-save refusal are Area 21 §3 (`tx.update_versioned`, `StaleVersionError`, mapped to `conflict`; insert-only tables exempt).
+
+## 12. Amendments 2026-12-01 (owner 01:05; built in the 2.9 schema pass)
+
+- **Rules-based posting (new Company control, OFF by default; `company_settings.rules_based_posting`).** Bank and card lines
+  that match exactly, or that the company's own bank rules fully code, may post by themselves, only when: the control is
+  on; the bank or card account's own switch is on (`bank_account.rules_posting_enabled`, OFF by default); the amount is
+  within the account's limit (`bank_account.rules_posting_limit_cents`, default 50000 = $500.00); the period and area
+  are open (Area 13's guard triggers); and the approval matrix would not require approval (a **service** rule: the
+  service does not offer a post that needs approval). The entry's `origin` is `'Rule'` (new value), shown as "Posted by
+  rule" and listed in "Posted automatically", which is a query over `origin = 'Rule'`
+  (index `idx_journal_entry_rule_posted`). The assistant's suggestions never post; it proposes a rule and a person saves it.
+  Example: a $42.18 Home Depot card line matches "Home Depot -> 5100 Job materials" and posts by rule; a $612.00 line on
+  the same account waits for a person.
+- **Database guards (Q-X4: guard triggers only):** `journal_entry_post_rule_control_off`, `journal_entry_post_rule_account_off`
+  and `journal_entry_post_rule_over_limit` **(amended 13:50 below: per entry, and an inactive account is refused)** refuse the post of an `origin = 'Rule'` entry when the control is off, the
+  account's switch is off (or the entry touches no bank or card account), or a bank or card line is over the account's limit.
+- **Statement files.** A CSV, OFX or QFX statement dropped anywhere goes to the bank statement import, not the Capture inbox,
+  with no AI call; PDF statements are deferred **(amended 16:35 below: added)** (when added, accepted only if the beginning balance plus the lines equals the
+  ending balance to the penny). `import_batch` records the file: `bank_account_id`, `file_sha256`, `storage_key`,
+  `line_count`, `file_format` (CSV, OFX, QFX, QBO; PDF added 16:35 below) and `file_origin` ('Import screen' or 'Dropped file'); a 'Bank
+  statement' batch requires the account, hash, format and origin.
+- **Built as drafted in section 3.3 and 5.3 with these notes:** `bank_account.kind` has the default 'Checking' so today's
+  callers keep working (the service sets the real kind); `bank_line_clearing`'s finished-reconciliation guard allows
+  only the unmatch transition (back to Not cleared) while the reconciliation is Finished, and any change once it has
+  left Finished (an undo or a period reopen moves the state first); `journal_line.recon_id` is dropped, so a posted
+  line has no editable column; `permissions.py` and the Controller template list the three bank codes.
+- **Amended 2026-12-01 (owner 08:45), the four follow-up answers:** (1) `bank_account.kind` keeps DEFAULT 'Checking'; the
+  bank service always requires the kind. (2) The un-match guard stays as built; the service sets "Changed after finish"
+  before it un-matches a line in a finished reconciliation, and there is no workflow trigger (H4). (3) The database
+  refuses a second import of the same statement file for the same account: unique index
+  `import_batch_statement_file_unique` on `(bank_account_id, file_sha256)` for 'Bank statement' batches. Example:
+  march_checking.csv dropped Monday and again Tuesday: the second import is refused; the same file for another account
+  is allowed. (4) The first deposit number is DEP-1001, like vouchers (owner 13:50).
+- **Amended 2026-12-01 (owner 09:05):** Undo import sets the batch to Voided. The row stays as history and
+  `import_batch_statement_file_unique` ignores Voided batches, so the same file can be imported again for that account.
+  Example: march_checking.csv is imported, undone, then dropped again: accepted. A Voided batch cannot be made active
+  again while another import of the same file for that account is active.
+- **Amended 2026-12-01 (owner 13:50, after the fresh verify):**
+  - **Finished reconciliation:** no clearing row joins a Finished reconciliation, by insert
+    (`bank_line_clearing_finished_lock_insert`) or by update (`bank_line_clearing_finished_lock` checks the new row too).
+    Once set, `finished_at` and `finished_by` are never cleared; finishing again writes new values. The id never changes.
+  - **Rules limit, per entry:** the entry's lines on each bank or card account are added up, and each total is compared
+    with that account's own limit. Example: two $300.00 lines on one card in one entry total $600.00, over a $500.00
+    limit, so the entry waits for a person; $250.00 + $250.00 posts.
+  - **Inactive account:** a 'Rule' post to a bank or card account with `is_active = 0` is refused
+    (`journal_entry_post_rule_account_inactive`).
+  - **Event reasons:** a Changed, Reopened or Undone event needs a non-blank reason; a history link does not replace it.
+  - **Audit:** `import_batch` has audit triggers, so setting Voided is logged.
+- **Amended 2026-12-01 (owner 15:10):** the update that posts an entry cannot change its origin away from 'Rule'
+  (`journal_entry_post_rule_keeps_origin`), so the rule guards run on that update. Example: a script posting a $900.00 card line
+  by rule and relabelling it Human in the same step is refused.
+- **Amended 2026-12-01 (owner 20:05):** an entry with origin 'Rule' keeps it for good, on a draft or as it posts. The
+  trigger `journal_entry_rule_origin_frozen` (it replaces `journal_entry_post_rule_keeps_origin`) refuses any update that
+  changes 'Rule' to another origin (an update only; deleting a Rule draft and re-creating it, or `INSERT OR REPLACE`,
+  goes to the audit's final pass with finding 5). Example: relabelling a $900.00 rule draft 'Human' is refused at the relabel, so the
+  entry still waits for a person. An entry of another origin can still be edited and relabelled; once 'Rule', no update changes it.
+- **Amended 2026-12-01 (owner 16:35): PDF bank statements.** A PDF statement is read by the assistant; its lines have
+  `bank_statement_line.source = 'PDF'` beside File, Feed and Manual, and its batch has `file_format = 'PDF'`. The batch
+  records the tie-out in `statement_beginning_balance_cents`, `statement_lines_total_cents` and
+  `statement_ending_balance_cents`; a CHECK refuses a PDF batch unless all three are set and beginning plus lines equals
+  ending to the penny. Example: $10,000.00 at the start, $250.75 out, $9,749.25 at the end is accepted; $9,749.24 is
+  refused. That the lines total matches the staged lines is a service rule: the import stages the batch and its lines in one
+  transaction. **(Amended 21:40 below: the line and batch pairing is a database check.)**
+- **Amended 2026-12-01 (owner 21:40):** a statement line's source matches its batch's format. A 'PDF' line goes only in
+  a PDF batch, and a PDF batch holds only 'PDF' lines (a CSV or OFX line, or a Feed or Manual line, never goes in one);
+  `bank_statement_line_pdf_batch_insert` and `_update` refuse the rest, and `import_batch_pdf_format_kept` refuses
+  changing a batch with lines to or from PDF. Deleting a Rule draft stays allowed (no change).
+- **Amended 2026-12-01 (owner 21:45):**
+  - Only a 'Bank statement' batch can have `file_format = 'PDF'`; a Bills batch, or any other type, with PDF is refused.
+  - **Completion guard:** `import_batch_statement_lines_add_up` refuses moving a statement batch that states a lines total
+    to In review, Approved or Posted unless its lines really add up to that total. Example: a -$250.50 stated total with
+    one -$0.01 line cannot be completed; lines of -$250.00 and -$0.50 can. Undo import (Voided) is never refused. The
+    guard checks every move forward, not only leaving Imported, so a batch that starts at another status is checked too;
+    a statement batch inserted already forward may state only a zero lines total
+    (`import_batch_statement_lines_add_up_insert`), and changing `batch_type` in the same update does not skip it.
+    The check runs on the status move; after completion the import is locked (amended 22:45 below).
+  - **Service rule (bank service):** the import service computes the lines total from the lines it writes and refuses
+    a batch that does not tie out. Its test comes with the bank service.
+- **Amended 2026-12-01 (owner 22:45): a finished statement import is locked in the database.** While an import is
+  In review, Approved or Posted:
+  - its lines cannot be added or deleted, and no line's amount, date, source or batch changes; no line moves into or out
+    of it (`bank_statement_line_finished_import_insert`, `_update`, `_delete`). Example: the -$250.50 line changed to
+    -$25.05 is refused; the same change while the batch is Imported is allowed;
+  - its three balance figures cannot be edited (`import_batch_finished_figures_locked`);
+  - matching and coding a line (status, exclusion, posting fields, description, payee) stay allowed.
+  - **Undo import** works as before: the service sets the batch to Voided first, which unlocks it, and then deletes its
+    lines in the same transaction. Deleting the lines before setting Voided is refused.
+  - **Moving back:** see the amendments of owner 23:45 and 00:45 below: a finished import never moves back to Imported, nor back between
+  the finished statuses.
+- **Amended 2026-12-01 (owner 23:45, 23:15):**
+  - **No move back:** a finished statement import (In review, Approved or Posted) cannot move back to Imported
+    (`import_batch_finished_no_move_back`). Undo import, then importing again, is the only way to change it. Moves
+    forward and to Voided are unchanged. Moves back between the finished statuses are refused too (amended 00:45 below).
+  - **Status never empty; Voided stays Voided** (planning readings, verifier findings): a statement import's status
+    cannot be set to empty (`import_batch_status_never_empty`; a batch inserted with no status is unchanged), and a
+    Voided import cannot move to any other status (`import_batch_voided_stays_voided`; whatever its type from 01:10 below).
+  - **Type and bank account:** a finished import keeps its `batch_type` and `bank_account_id`, including in the update
+    that finishes it (`import_batch_finished_identity_locked`), and a locked line keeps its `bank_account_id`.
+  - **Replace writes:** `INSERT OR REPLACE` and `UPDATE OR REPLACE` remove the old row without the delete guards or the
+    audit trigger firing. A write that would collide with another statement line, by id or by account and external id,
+    is refused for every line, finished import or not (`bank_statement_line_no_replace_insert`, `_update`), so no line
+    is removed without an audited delete. The same gap in the other Area 12 tables goes to the audit's final pass.
+  - **Figures fixed as an import finishes:** the stated lines total and the beginning and ending balances cannot be
+    changed or cleared in the same update that moves an import to In review, Approved or Posted
+    (`import_batch_finished_figures_locked` now checks the new status too). Example: a CSV import approved while its
+    stated total is set to empty is refused, and so is changing a total that is a cent out so that it ties; correct it
+    first, while Imported.
+  - **CSV and OFX balances (owner 23:15):** a CSV or OFX import whose beginning balance plus its lines does not equal its
+    ending balance is not refused. The app warns and bank reconciliation finds the difference; there is no database
+    rule for it. A PDF keeps its strict tie-out.
+- **Amended 2026-12-02 (owner 00:45):**
+  - **Forward only:** a Bank statement import moves Imported, In review, Approved, Posted, plus Voided (Undo import)
+    from any of them (`import_batch_forward_only`). Posted to Approved, Posted to In review and Approved to In review
+    are refused. Skipping forward (for example Imported straight to Approved) is not described in this plan and stays
+    allowed; the completion guard checks it.
+  - **Import replace writes:** an `INSERT OR REPLACE` that collides with another import's id, or an update of an
+    import's id (amended 01:10 below: the id never changes), is refused for every import, and one that collides with a finished statement import's file through the duplicate-file
+    index is refused too (`import_batch_no_replace_insert`, `_update`), so a finished import cannot come back as
+    Imported and no import is removed without an audited delete. A replace onto an Imported import's file (same account
+    and file) is not covered and goes to the audit's final pass with `bank_reconciliation`, `bank_line_clearing`,
+    `bank_statement_match` and `bank_reconciliation_event`.
+- **Amended 2026-12-02 (planning readings 01:10, after a fresh verify), for every import type:**
+  - **Type:** an import's `batch_type` cannot change once it has statement lines, and cannot change at all once it is
+    past Imported (In review, Approved, Posted or Voided) (`import_batch_type_fixed`). Example: an Imported statement
+    that does not add up cannot switch to 'Payroll run' to skip the tie-out, and a Voided one cannot switch type to
+    come back. An Imported import with no lines can still change type.
+  - **Delete:** an import past Imported cannot be deleted (`import_batch_kept_past_imported`); Undo import keeps the row
+    (13:40). An Imported import with no lines can still be deleted; one with lines is kept by its lines' foreign key.
+  - **Id:** an import's `batch_id` never changes (`import_batch_id_fixed`).
+  - **Voided:** a Voided import stays Voided whatever its type (`import_batch_voided_stays_voided` no longer checks the
+    type).
+  - A replace through account and file hash onto a finished import was already refused since the 00:45 amendment. A
+    replace onto an Imported import's file, and the four reconciliation tables, stay for the audit's final pass.
+- **Amended 2026-12-02 (planning reading 02:40, carried into the "AI and vendor enablers" slice):** a finished
+  import's lines also keep their `external_id` and `fingerprint` (identity, not coding), like amount and date
+  (`bank_statement_line_finished_import_update`). `description`, `payee_text` and `check_number` stay editable (coding).
+- **Amended 2026-12-02 (owner 12/01 23:50, recorded 12/02 00:55; "AI and vendor enablers" part 2):** a bank or card
+  line never posts with origin 'Agent'. A line posts by itself only on an exact match or the company's own rule; a guess
+  waits for a person and offers to save a rule. Guards: an 'Agent' entry never posts to a bank or card account
+  (`journal_entry_post_agent_bank_account`), and no statement line is matched to an 'Agent' entry or matched by the
+  assistant (`bank_statement_match_never_agent`). Example: a $38.12 card line "SHELL OIL 5521" with no rule, which the
+  assistant would code as Fuel, waits for a person.
+- **Amended 2026-12-02 (owner 07:15):** only an automatic 'Agent' post is refused: the assistant posting an 'Agent'
+  entry to a bank or card account by itself, or matching a statement line itself. A person posting an 'Agent' entry
+  after review may post it to a bank or card account, and may match a statement line to it.
+- **Amended 2026-12-02 (verifier findings on 579beba, owner 09:10):** the assistant's writer also never releases or
+  removes a match (`bank_statement_match_never_agent_update`, `_delete`); a person still releases one.
+- **Amended 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes a
+  `bank_account` (`bank_account_never_by_agent_*`, replace writes included); people keep the bank accounts service.

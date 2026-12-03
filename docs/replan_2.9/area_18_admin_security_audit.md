@@ -94,7 +94,7 @@ writes the row's columns as JSON, `old_value` for the old row and `new_value` fo
 | contact | 4200, 4242, 4313 | `tax_id_last4` only (`:4219`, `:4260`); `exemption_cert_no` left out; includes `bank_payee_id` and `memo` |
 | contact_site | 4355, 4380, 4417 | |
 | company_entity | 4442, 4462, 4489 | |
-| fiscal_period_lock | 4509, 4529, 4556 | |
+| period_lock (was fiscal_period_lock) | 4509, 4529, 4556 | |
 | cost_code | 4576, 4597, 4626 | |
 | service_type | 4647, 4665, 4688 | |
 | service_stage | 4706, 4728, 4759 | |
@@ -181,7 +181,7 @@ this change.", R27 style), and the trigger copies the reason. A CHECK cannot do 
 | Void an invoice, bill, credit memo or payment | persona audit 7 | `invoice.void_reason` (`:626`); payment: area 1 |
 | Reject an approval | R16 | `approval_action.reason` (`:1154`) |
 | Release an allocation | step 7 | `payment_allocation.release_reason` (`:330`) |
-| Set or remove a period lock | area 13 | `fiscal_period_lock.reason` (`:3918`) |
+| Set or remove a period lock | area 13 | `period_lock.lock_reason` and `unlock_reason` (was `fiscal_period_lock.reason`) |
 | Restore a company (K5 Master override) | AX2, 2.8 | `backup_run.reason` (section 4) |
 | Edit a posted document by reverse-and-repost (rule 8) | rule 8 | the document's version history (area 5) |
 
@@ -930,7 +930,7 @@ for uploaded files.
 | `record_id` | INTEGER NOT NULL (polymorphic, no FK; the service checks the record exists) |
 | `file_name` | TEXT NOT NULL CHECK (length BETWEEN 1 AND 255) |
 | `storage_key` | TEXT NOT NULL UNIQUE. A relative key from `storage.py` (H3), never a path: on the desktop under `DATA_DIR/Uploaded_Files/<company_code>/`, in hosted in blob storage |
-| `size_bytes` | INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 20971520) (20 MB, C72). The allowed types are a company setting (area 21) |
+| `size_bytes` | INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 20971520) (20 MB, C72; **amended 2026-12-02: 25 MB, `26214400`, below**). The allowed types are a company setting (area 21) |
 | `content_type` | TEXT NOT NULL |
 | `sha256` | TEXT NOT NULL CHECK (64 lowercase hex) |
 | `document_kind` | TEXT, NULL except for loans: CHECK IN ('Loan agreement', 'Promissory note', 'Security agreement', 'Amendment or rate change', 'Payoff letter', 'Statement', 'Other') |
@@ -994,7 +994,7 @@ rewritten in place above.
 - No printed or emailed document contains its memo (every document type). Static: no `memo` in any print
   template's allow-list.
 - `attachment`: DELETE is refused; a change to any column but the removal ones is refused; removal is set once;
-  removal without a reason is refused; over 20 MB is refused; a bad `sha256` is refused.
+  removal without a reason is refused; over 25 MB is refused (amended 2026-12-02); a bad `sha256` is refused.
 - A posted record accepts a new attachment, and its journal and chain are unchanged.
 - Test the three posted-document blockers independently, each with the other two clear: an active document area
   lock refuses removal; a closed posting period refuses it; and `lock_documents_after_posting` ON refuses it.
@@ -1022,7 +1022,7 @@ reason required.
 - `company_settings` is one row (`001_company.sql:734-787`) holding controls and preferences. Its update trigger
   (`:3587`) writes the whole old and new row as JSON on every change, so before and after exist; a reason does not.
   `document_approval_setting` (`:3718`), `approval_policy` and `approval_step` (`:3402-3506`) and
-  `fiscal_period_lock` (`:4509-4556`) are audited the same way. `company_settings.update_setting`
+  `period_lock` (was `fiscal_period_lock`, `:4509-4556`) are audited the same way. `company_settings.update_setting`
   (`modules/services/company_settings.py:121`) takes no reason.
 - Backups: `database.backup_database(db_path, reason=...)` (`modules/database.py:179`) writes
   `Backups/<stem>_<timestamp>_<reason>.db` and `<backup>.sha256`, and returns `{path, sha256}`. `prune_backups`
@@ -1033,7 +1033,7 @@ reason required.
 ### 4.2 Decided and proposed detail
 
 **Settings history: read from `audit_log`, no second table (Q16 A).** A service read over the settings tables
-(`company_settings`, `document_approval_setting`, `approval_policy`, `approval_step`, `fiscal_period_lock`, area
+(`company_settings`, `document_approval_setting`, `approval_policy`, `approval_step`, `period_lock`, area
 21's policy tables, and the access tables of section 2) diffs `old_value` and `new_value` in Python (H5). It returns
 one line per changed setting: setting, before, after, who, when, reason. Labels come from the service registry the
 Controls page uses. **A reason is required for controls and optional for preferences (Q15 A).**
@@ -1560,3 +1560,105 @@ Source: `Strata_Teams\docs\owner_decisions_2026-11-22.md`, "Owner answer to Area
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q2f; Planning reading, owner may correct): system account roles.** Four roles are added to the System Accounts list for intercompany: `due_from_clearing`, `due_to_clearing`, `ic_ar`, `ic_ap` (mapped per counterparty entity, required only when a second entity exists), beside the six required roles; a company maps them at setup in its own numbering (Area 21 §6 'System accounts' task, §7). The role reassignment rules of §8.1 apply unchanged.
 
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q13g; Planning reading, owner may correct): the Opening Balance Equity role.** §8.1's rule that a system-role account stays refused for deactivation at any balance has one exception: the Admin control "Turn off Opening Balance Equity" (`company.settings`), allowed only at a zero balance, which inactivates the account holding the role `opening_balance_equity`; turn-off and reactivation are audit-logged (Area 21 §5, §12 item 11).
+
+- **Amendment 2026-12-02 ("AI and vendor enablers" slice; owner 2026-12-01 01:05, 20:40):**
+  - **Attachments: 25 MB everywhere.** The planned `attachment.size_bytes` ceiling is `26214400` (was `20971520`), and
+    Area 21's `attachments.max_bytes` ceiling follows. Plan text only: the `attachment` table is built with this area.
+  - **Audit origin, built now:** `audit_log` and `audit_context` gain `origin` (CHECK IN 'Human', 'Agent', 'Import',
+    'System') and `agent_run_id`; every audit trigger copies both from `audit_context`; `tx.py` sets them for a write
+    to the company file and clears them before commit. The master file is unchanged (the agent never writes it).
+    `event` and `event_id` (section 1.2) still come with this area.
+  - **Agent tables, built now:** `agent_run` (who it runs as, kind, start and finish, status Running, Finished, Failed
+    or Stopped, model, agent version) and `agent_suggestion` (run, record, rationale, rule citations, agent version,
+    status Proposed, Accepted or Dismissed with who and when; no confidence column, owner 01:05).
+  - **AI price table, built now:** `ai_model_price`, one row per provider and model: input and output price per
+    million tokens in integer millicents (\$0.30 = 30000) and an "as of" date; Admin-editable, audited.
+- **Amendment 2026-12-02 ("AI and vendor enablers" part 4; owner 2026-12-01 20:40, 2026-11-13): permissions and the
+  agent context.** Two codes join the registry and the seeded table: `capture.draft` ("Write Capture inbox drafts", AI,
+  not sensitive, on `AGENT_ALLOWED`: the assistant's one narrow write) and `playbook.rules` ("Create and change Playbook
+  rules", AI, not sensitive, not agent-allowed; owner 11/13: a per-user switch an Admin or the Master turns on, off for
+  everyone else, so no role template holds it). `invoice.create`, `bill.create`, `je.create` and `credit_memo.create`
+  come off `AGENT_ALLOWED`. `ServiceContext.as_agent(agent_run_id)` makes a person's context for one assistant run
+  (origin Agent, the run id on every audit row); only a Human context starts a run, and a static rule lets only the
+  `modules/ai/` package name it. Which role templates hold `capture.draft` is an owner question (only Admin today).
+- **Amendment 2026-12-02 (owner 07:15, after the "AI and vendor enablers" slice):** every starter role holds
+  `capture.draft`, Viewer included (`role_templates.EVERY_ROLE`). A row with origin 'Agent' carries its agent run id:
+  `audit_context` and `audit_log` refuse origin 'Agent' with no `agent_run_id` (a CHECK), so an assistant write
+  without a run is refused and writes nothing. `journal_entry` and `purchase_order` carry an origin but no run id
+  column; their run is on the audit rows of each write. `capture_draft` already requires `run_id` for origin 'Agent'.
+- **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10; rules already decided, roles_permissions_design
+  section 8):** the assistant's writer never changes the AI settings, roles, role permissions, approval limits or a
+  user's project scope: `ai_setting`, `role`, `role_permission`, `approval_limit` and `user_project_scope` refuse an
+  insert, update or delete when `audit_context.origin` is 'Agent'. The planned per-user tables
+  (`user_permission_override`, `user_approval_limit` and the other approval-limit tables) take the same guard when they
+  are built. `ai_model_price` refuses a replace write (by price id, or by provider and model), so a price changes in
+  place and the audit log keeps the old price.
+- **Amendment 2026-12-02 (owner 12:35, decisions v174: the assistant's second wall):** every assistant guard keys on
+  `audit_context.origin`, so while it is 'Agent' nobody changes who is writing (`audit_context_agent_stamp_locked`):
+  the origin, user and agent run stay as `tx.py` stamped them, through UPDATE or UPDATE OR REPLACE. The one change
+  allowed is `tx.py`'s clear before COMMIT, which empties every stamp column in one statement (`AuditStamp.end`); the
+  next transaction stamps a person. The stamp row is never deleted (as before) or replaced, by anyone
+  (`audit_context_no_replace`). The assistant's writer never inserts, updates or deletes `company_settings` or
+  `ledger_chain_key` (`*_never_by_agent_*`; Areas 12, 13 and 14 amend the other control tables). People's paths (the
+  company setup, settings and key services) are unchanged; project scope and approval limits stay service checks.
+  Limit, for the record: the schema cannot tell `tx.py`'s clear from the same statement run inside an assistant
+  transaction; the agent runtime (Phase 6) never runs SQL itself, only services.
+- **Amendment 2026-12-02 (owner 14:16, owner_decisions v177: the assistant's connection is locked):** SQL cannot tell
+  `tx.py`'s clear from the same statement sent by the assistant, so the lock is on the connection. Every assistant
+  write gets its connection from `tx.open_assistant_connection`: a fresh connection per assistant write transaction,
+  stamped 'Agent' once, then locked by a SQLite authorizer (`modules/database.py`). Statements sent through it are
+  refused when they write `audit_context` (every form), create or drop a table, view, index, trigger or virtual table
+  (temp ones too), alter a table, ANALYZE or REINDEX, attach or detach a file, end or start the transaction (COMMIT,
+  ROLLBACK, BEGIN, END), write any PRAGMA, or write anything outside the stamped transaction. Statements a trigger
+  runs, reads, savepoints and the read-only PRAGMAs in `ASSISTANT_READ_PRAGMAS` / `ASSISTANT_ARGUMENT_PRAGMAS` still
+  work (the app sends none today). `tx.py`'s `AuditStamp` never restamps or clears an assistant connection. The stamp
+  is a row in the shared file, so `tx.finish_assistant_connection` removes it before COMMIT as its own unlocked step
+  (no statement sent through the connection can); left behind, it would block the next person, or be cleared by them
+  and leave a later assistant write unstamped. People's connections are unchanged. The 2eb545f stamp triggers stay as
+  the layer underneath.
+  Accepted residual (Phase 6): code running in the same Python process could still call `set_authorizer(None)`, use
+  the connection's private unlock, or open its own `sqlite3` connection. Phase 6's rule that the assistant only calls
+  services, never runs code or SQL, covers that; the schema and the connection do not try to.
+- **Amendment 2026-12-02 (owner 14:40 and 14:55, owner_decisions_2026-11-22: the AI safety check; replaces the
+  write path of the 14:16 amendment above):** the assistant's own connection is read-only. `tx.open_assistant_connection`
+  opens the file with mode=ro and `PRAGMA query_only = ON`, and the authorizer refuses every write, schema change
+  (temp too), ATTACH and DETACH, `load_extension`, and any PRAGMA outside the read-only lists (a `query_only` change
+  included). It carries no Agent stamp: nothing is written through it, so nothing could read one. The assistant's
+  writes go through services under `as_agent`, on `write_transaction`'s normal connections, where `AuditStamp` stamps
+  origin 'Agent' and every Agent guard applies.
+  No raw reads of sensitive data: the authorizer's read hook refuses `audit_context`, `audit_log`, `access_event`,
+  `ledger_chain_key`, any table named `payroll*` (none in the baseline yet), the tax IDs (`contact.tax_id`,
+  `company_settings.tax_id`), the bank details (`bank_account.account_number`, `routing_number`, `account_last4`,
+  `contact.bank_payee_id`) and the payroll costs (`time_entry.wage_cents`, `burden_cents`). Bank account details
+  never reach the assistant; 1099s and payroll costs will reach it only through report services, which show at most
+  the last 4 of a tax ID (not built yet; they read on a normal service connection, so the lock is not in their way).
+  The Agent writer is deny by default: every table not on its allowed list refuses INSERT, UPDATE and DELETE under
+  the Agent stamp (`*_agent_denied_*`, or an older unconditional `*_never_by_agent_*` guard), and a static test fails
+  for a new table until it is placed. Allowed: `journal_entry`, `journal_line`, `journal_line_dimension` (its own
+  unposted drafts); `entry_number_sequence` (UPDATE by exactly one, for the approved auto-post; INSERT and DELETE
+  refused); `capture_message`, `capture_draft`; `agent_run`, `agent_suggestion`, `ai_usage` (insert only),
+  `merchant_lookup`; `approval_request` (Pending insert and cancel); the import drafts `import_batch`,
+  `staged_transaction`, `staged_line`, `bank_statement_line` (review statuses only: no Approved, Posted, Rejected,
+  Excluded, approver, posting or reconciliation link); `audit_log` (INSERT by the audit triggers only; UPDATE and
+  DELETE refused for everyone); `audit_context` (the writer stamp, which only `tx.py` clears, whole). The assistant
+  changes no setting; it may prepare settings lists as drafts a person accepts. It keeps `import.run`, and an import
+  it starts stops at review.
+- **Amendment 2026-12-02 (owner 17:58, owner_decisions_2026-11-22: the verifier's six assistant-write gaps G1-G6 on
+  1d1c054):** every Agent guard now asks one view, `agent_writer`: the writer is the assistant while the stamp's
+  origin is 'Agent', and also while the origin is NULL with a run id left over (G4). `tx.py`'s clear before COMMIT
+  empties the origin, user, terminal and version and keeps `agent_run_id`, so anything written after it, in the same
+  transaction or on a later raw connection, is still the assistant's. `audit_context_agent_stamp_locked` lets the stamp
+  off the assistant's run only as the first change on a new connection (`total_changes() = 0`): the next
+  `write_transaction`'s stamp, now one statement. A static test keeps the clear the last statement before COMMIT.
+  While the stamp is the assistant's, its terminal and software version are locked too (G5). The runner guards its
+  own tables (`schema_version`, `schema_baseline`) in every company file, and the coverage test reads a built file
+  (G1). A bank line a person imported is never edited or deleted by the assistant; its own lines (origin 'Agent') only
+  while For review; the assistant asks for any other change with an approval request (`record_type`
+  'bank_statement_line', document type 'Import batch') whose `change_json` shows the old and the new values and whose
+  `agent_run_id` names its run; once approved, the service makes the change as that person (Human origin, their user
+  id). That service is not built yet; the schema side is (G2). `import_batch`, `staged_transaction` and `staged_line`
+  gain `origin` ('Agent' set only by the Agent writer, and always by it; never changed): the assistant deletes only its
+  own staged rows and never moves a batch out of Approved, Posted or Voided, or a staged row out of Approved, Posted or
+  Rejected (G3; the staged-row half is the same rule applied to the row level). One assistant run steps the entry
+  number counter at most 500 times (a planning reading the owner may change): each step is logged in the audit log,
+  and step 501 is refused; a new run starts from zero (G6).
