@@ -23,7 +23,7 @@ from modules.ai.codex_agent import CODEX_NOT_FOUND, CODEX_NOT_SIGNED_IN
 from modules.ai.local_agent import LOCAL_NOT_FOUND, LOCAL_NOT_SIGNED_IN
 from modules.ai.ports import (FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, LOCAL_PROVIDERS, MILLICENTS_PER_CENT, NOT_FOUND,
                               PROVIDER_CODES, UsageRow, codex_changed)
-from modules.services.authz import authorize
+from modules.services.authz import authorize, is_allowed
 from modules.services.errors import PermissionDeniedError
 
 USE_PERMISSION = "ai.use"
@@ -116,6 +116,23 @@ def _codex_version_check(context, ports, settings):
         return CODEX_CHANGED
     ports.settings.update_codex_install(context.company_id, install.version, install.path)
     return ""
+
+
+def refusal_for(context, permission, project_id=None, *, record_type=None):
+    """The real `authorize` for one chat menu item or one card click (build prompt 19): "" when allowed, else the
+    sentence the person would see (R27, never the code). A menu item takes the assistant's Agent context, so
+    AGENT_ALLOWED applies; a card click takes the person's own context, never the assistant's. This module stays the
+    only one in the AI package that reaches `authorize`."""
+    try:
+        authorize(context, permission, project_id, record_type=record_type)
+    except PermissionDeniedError as denied:
+        return str(denied)
+    return ""
+
+
+def allowed(context, permission, project_id=None):
+    """The same decision without logging (authz.is_allowed): job scope on rows, and whether a button is shown."""
+    return is_allowed(context, permission, project_id)
 
 
 def record_usage(context, ports, *, provider, model, form_code, input_tokens, output_tokens, cost_millicents,

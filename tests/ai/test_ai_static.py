@@ -11,7 +11,9 @@ its error type. `pdf_text.py` is the only one that may import pdfplumber (and io
 statement's text out on this computer (build prompt 8, Part B; owner 12/01). `local_run.py` is the only one that may
 start a process (subprocess, os, shutil, tempfile; build prompt 11): it runs the Claude Code installed on this
 computer with every tool off, and `local_agent.py` reaches it only through that module; so does `codex_agent.py`
-(build prompt 13: Codex, locked down as far as it goes).
+(build prompt 13: Codex, locked down as far as it goes). `menu_ports.py` is the only other module that may import a
+service, and only the two read services the chat menu wraps (build prompt 19, Part A): `periods` (list_periods,
+close_checks) and `contacts` (list_customers); WRAPPED_READS names the functions, and nothing else of them is used.
 """
 import ast
 from pathlib import Path
@@ -32,7 +34,11 @@ FORBIDDEN = {
 NETWORK_MODULE = "https.py"
 EXTRA_IMPORTS = {"https.py": {"ssl", "urllib.error", "urllib.request"}, "gemini.py": {"base64"},
                  "claude.py": {"base64"}, "openai.py": {"base64"}, "pdf_text.py": {"io", "pdfplumber"},
-                 "local_run.py": {"os", "shutil", "subprocess", "tempfile", "contextlib", "pathlib"}}
+                 "local_run.py": {"os", "shutil", "subprocess", "tempfile", "contextlib", "pathlib"},
+                 "menu_ports.py": {"modules.services.contacts", "modules.services.periods"}}
+MENU_PORTS = "menu_ports.py"
+WRAPPED_READS = {"modules.services.contacts": ("list_customers",),
+                 "modules.services.periods": ("close_checks", "list_periods")}
 PROCESS_MODULE = "local_run.py"
 PROCESS_WORDS = ("subprocess", "Popen", "os.system", "os.environ", "tempfile")
 ADAPTERS = {"gemini.py": "generativelanguage.googleapis.com", "claude.py": "api.anthropic.com",
@@ -130,8 +136,18 @@ def test_exactly_the_named_modules_use_the_network_and_only_the_gate_reaches_aut
         for adapter, host in ADAPTERS.items():
             if path.name != adapter:
                 assert host not in text, (path.name, host)
-        if path.name != GATE_MODULE:
+        if path.name not in (GATE_MODULE, MENU_PORTS):
             assert "modules.services" not in {m for m, _ in _imports(path)} and                 not any(m.startswith("modules.services") for m, _ in _imports(path)), path.name
+
+
+def test_the_menu_ports_import_only_the_wrapped_read_functions():
+    """Build prompt 19: menu_ports.py wraps periods.list_periods, periods.close_checks and contacts.list_customers,
+    read-only; it imports those names and nothing else from a service, and never authz (only the gate reaches it)."""
+    found = {}
+    for module, names in _imports(PACKAGE / MENU_PORTS):
+        if module.startswith("modules.services"):
+            found[module] = tuple(sorted(names))
+    assert found == WRAPPED_READS
 
 
 def test_exactly_one_module_starts_a_process():

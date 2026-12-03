@@ -1,0 +1,316 @@
+"""The chat menu: the fixed list of look-ups the model may pick from (build prompt 19, Part A; contract section 5).
+
+    run_item(context, ai_ports, menu_ports, name, args) -> {"ok": true, "result": {...}} or {"ok": false, "error": ...}
+
+The model can only NAME an item on this list and give its inputs; the app decides everything else. Every item
+declares its inputs (typed), its outputs (the only fields that can come back), the tables it reads, the permission
+it is checked with (the service map's "Agent OK?" column), whether it needs "Let the assistant read company
+records", and whether its result leaves the computer (sent to the provider). For each call, in this order:
+
+1. The item must be on the list and its arguments must be exactly its inputs, typed; anything else is refused with
+   a fixed sentence (the model cannot name a company, a user or a field).
+2. 5.3 items need the records switch (contract 5.3; owner 15.1); 5.2 items work with it off.
+3. `authorize` with origin Agent, as the signed-in person, in the open company (through gate.refusal_for, so
+   AGENT_ALLOWED applies). A job named in the arguments is checked with its project (job scope); rows that carry a
+   job are kept only when the person may see that job.
+4. An item with money fields is refused whole for a role that can't see money, with the report contract's sentence;
+   nothing is partly shown.
+5. The result keeps only the item's output fields, then the removal list (O15) is applied: tax IDs, bank and card
+   numbers, passwords, keys, sign-in details, audit log content and per-person wages or burden never come back, by
+   field name and by what the text looks like. Internal ids never leave (keys starting "_", or ending "_id").
+   Money is a decimal string, dates "YYYY-MM-DD", at most 50 rows with "and N more".
+A refused item returns the sentence the person would see, for the model to repeat.
+"""
+import re
+from dataclasses import dataclass
+
+from modules.ai import gate
+
+ROW_LIMIT = 50                         # planning figure (contract 5.1)
+TEXT, DATE, YES_NO, ENUM, NUMBER_TEXT = "text", "date", "yes_no", "enum", "display_number"
+
+UNKNOWN_ITEM = "The assistant asked for something that is not on the menu, so nothing was looked up."
+BAD_ARGUMENTS = "The assistant asked with details this look-up does not take, so nothing was looked up."
+RECORDS_OFF = ("Turn on 'Let the assistant read company records' on the AI settings page to let the assistant look "
+               "this up.")
+MONEY_HIDDEN = "This report uses money fields your role can't see."
+NO_SUCH_JOB = "No job with that number was found."
+NO_SUCH_REPORT = "No report with that name was found."
+NO_SUCH_DOCUMENT = "No bill, invoice or purchase order with that number was found."
+REMOVED = "[removed]"
+
+# The removal list (O15): always removed, whatever an Admin adds; an Admin can add names, never take these off.
+ALWAYS_REMOVED = frozenset({
+    "tax_id", "tin", "ssn", "ein", "bank_account", "bank_account_number", "account_number", "routing_number",
+    "card_number", "iban", "swift", "password", "api_key", "key", "secret", "token", "username",
+    "email", "sign_in", "audit", "audit_log", "wage", "wage_rate", "pay_rate", "hourly_rate", "salary", "burden",
+    "burden_rate", "employee",
+})
+# A field whose name holds one of these words is removed too (password_*, *_card_*, *_wage, ...).
+REMOVED_WORDS = ("password", "secret", "token", "tax_id", "ssn", "bank", "card", "routing", "iban", "wage",
+                 "burden", "salary", "audit", "api_key")
+# What a tax ID, a bank or card number looks like in text: SSN, EIN, and any run of 9 to 19 digits.
+_LOOKS_SECRET = re.compile(r"\b\d{3}-\d{2}-\d{4}\b|\b\d{2}-\d{7}\b|\b(?:\d[ -]?){8,18}\d\b")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DISPLAY_NUMBER = re.compile(r"[A-Za-z]{1,4}[0-9A-Za-z]*-[0-9A-Za-z-]{1,20}")
+
+
+@dataclass(frozen=True)
+class Input:
+    name: str
+    kind: str
+    required: bool = False
+    choices: tuple = ()
+    max_length: int = 200
+
+
+@dataclass(frozen=True)
+class MenuItem:
+    name: str
+    section: str                    # "5.2" works with the records switch off; "5.3" needs it
+    inputs: tuple                   # Input, typed
+    outputs: tuple                  # the only fields a row may carry
+    tables: tuple                   # what the service reads (for the review; the real service names them)
+    permission: str                 # the code checked; run_report and get_document pick theirs from the arguments
+    port: str                       # the MenuPorts attribute that answers it
+    money: tuple = ()               # outputs that are money (cents -> decimal string)
+    dates: tuple = ()               # outputs that are dates
+    line_outputs: tuple = ()        # a document's or report's `lines`: the only fields a line may carry
+    job_input: str = ""             # the argument naming a job: checked with its project (job scope)
+    leaves_computer: bool = True    # the result is sent to the provider (every item today; pick_report sends no
+    #                                 figures, only the report and its settings)
+
+    @property
+    def needs_records(self):
+        return self.section == "5.3"
+
+
+def _items(*items):
+    return {item.name: item for item in items}
+
+
+JOB = Input("job", NUMBER_TEXT)
+MENU = _items(
+    # --- 5.2: needs no company records ---------------------------------------------------------------------------
+    MenuItem("explain_screen", "5.2", (Input("screen", TEXT, required=True, max_length=80),), ("screen", "text"),
+             ("bundled help",), "ai.use", "help_text"),
+    MenuItem("pick_report", "5.2",
+             (Input("report", TEXT, required=True, max_length=120), Input("from", DATE), Input("to", DATE),
+              Input("basis", ENUM, choices=("accrual", "cash")),
+              Input("compare", ENUM, choices=("none", "prior_year", "prior_period"))),
+             ("report", "kind", "from", "to", "basis", "compare"), ("report list",), "ai.use", "reports",
+             dates=("from", "to")),
+    # --- 5.3: needs the records switch ----------------------------------------------------------------------------
+    MenuItem("run_report", "5.3",
+             (Input("report", TEXT, required=True, max_length=120), Input("from", DATE), Input("to", DATE),
+              Input("basis", ENUM, choices=("accrual", "cash")),
+              Input("compare", ENUM, choices=("none", "prior_year", "prior_period")), JOB),
+             ("line", "job", "amount", "compare_amount"), ("journal_line", "account", "project"), "report.financial",
+             "reports", money=("amount", "compare_amount"), job_input="job"),
+    MenuItem("find_vendor", "5.3", (Input("text", TEXT, required=True, max_length=100),),
+             ("code", "name", "kind", "active", "terms", "is_1099", "open_balance"), ("contact", "bill"), "ap.view",
+             "vendors", money=("open_balance",)),
+    MenuItem("find_customer", "5.3", (Input("text", TEXT, required=True, max_length=100),),
+             ("code", "name", "open_balance", "overdue_amount"), ("contact", "invoice"), "ar.view", "customers",
+             money=("open_balance", "overdue_amount")),
+    MenuItem("find_job", "5.3", (Input("text", TEXT, required=True, max_length=100),),
+             ("job_number", "name", "customer", "stage", "contract_value", "billed_to_date", "cost_to_date"),
+             ("project", "invoice", "journal_line"), "project.view", "jobs",
+             money=("contract_value", "billed_to_date", "cost_to_date")),
+    MenuItem("job_cost_summary", "5.3", (Input("job", NUMBER_TEXT, required=True),),
+             ("job", "cost_code", "budget", "committed", "actual", "variance", "percent_complete"),
+             ("project", "cost_code", "journal_line", "purchase_order"), "report.job_cost", "job_costs",
+             money=("budget", "committed", "actual", "variance"), job_input="job"),
+    MenuItem("list_open_bills", "5.3",
+             (Input("vendor", TEXT, max_length=100), JOB, Input("due_before", DATE)),
+             ("voucher_number", "vendor", "bill_number", "job", "bill_date", "due_date", "amount", "open_amount",
+              "status", "holds"), ("bill", "contact", "project"), "ap.view", "open_bills",
+             money=("amount", "open_amount"), dates=("bill_date", "due_date")),
+    MenuItem("list_open_invoices", "5.3",
+             (Input("customer", TEXT, max_length=100), JOB, Input("overdue_only", YES_NO)),
+             ("invoice_number", "customer", "job", "invoice_date", "due_date", "amount", "open_amount",
+              "days_overdue"), ("invoice", "contact", "project"), "ar.view", "open_invoices",
+             money=("amount", "open_amount"), dates=("invoice_date", "due_date")),
+    MenuItem("list_purchase_orders", "5.3",
+             (Input("vendor", TEXT, max_length=100), JOB, Input("open_only", YES_NO)),
+             ("po_number", "vendor", "job", "ordered", "received", "not_billed"), ("purchase_order", "goods_receipt"),
+             "po.view", "purchase_orders", money=("ordered", "received", "not_billed")),
+    MenuItem("get_document", "5.3", (Input("number", NUMBER_TEXT, required=True),),
+             ("number", "kind", "party", "job", "date", "due_date", "total", "open_amount", "status", "lines"),
+             ("bill", "invoice", "purchase_order"), "ap.view", "documents",
+             money=("total", "open_amount", "amount"), dates=("date", "due_date"),
+             line_outputs=("description", "quantity", "unit", "amount")),
+    MenuItem("list_uncleared_payments", "5.3", (Input("account", TEXT, max_length=100),),
+             ("date", "party", "amount", "date_paid", "account"), ("payment", "bank_account"), "ledger.view",
+             "uncleared_payments", money=("amount",), dates=("date", "date_paid")),
+    MenuItem("list_unmatched_bank_lines", "5.3", (Input("account", TEXT, max_length=100),),
+             ("date", "description", "amount", "account"), ("bank_statement_line",), "ledger.view",
+             "unmatched_bank_lines", money=("amount",), dates=("date",)),
+    MenuItem("period_status", "5.3", (), ("period", "year", "start_date", "end_date", "status", "checks_passed",
+                                          "checks_total"), ("fiscal_period", "fiscal_year", "period_close_check"),
+             "period.view", "periods", dates=("start_date", "end_date")),
+    MenuItem("read_playbook_page", "5.3", (Input("title", TEXT, required=True, max_length=120),),
+             ("title", "area", "text"), ("playbook_page",), "ai.use", "playbook"),
+)
+assert len(MENU) == 15
+DOCUMENT_PERMISSIONS = (("VCH-", "ap.view"), ("BILL-", "ap.view"), ("INV-", "ar.view"), ("PO-", "po.view"))
+REPORT_PERMISSIONS = {"financial": "report.financial", "job_cost": "report.job_cost"}
+# The menu's codes that project scope applies to (permissions.PROJECT_SCOPED; a test keeps the two in step).
+PROJECT_SCOPED_CODES = frozenset({"project.view", "report.job_cost"})
+
+
+def refused(message, kind="permission"):
+    return {"ok": False, "error": {"kind": kind, "message": message}}
+
+
+def _checked_args(item, args):
+    """The arguments as the item takes them, or None when anything is unknown, missing, mistyped or too long."""
+    if not isinstance(args, dict):
+        return None
+    inputs = {i.name: i for i in item.inputs}
+    if set(args) - set(inputs):
+        return None
+    checked = {}
+    for spec in item.inputs:
+        value = args.get(spec.name)
+        if value is None:
+            if spec.required:
+                return None
+            continue
+        if spec.kind == YES_NO:
+            if not isinstance(value, bool):
+                return None
+        elif not isinstance(value, str) or not value.strip() or len(value) > spec.max_length:
+            return None
+        elif spec.kind == DATE and not _DATE.fullmatch(value):
+            return None
+        elif spec.kind == ENUM and value not in spec.choices:
+            return None
+        elif spec.kind == NUMBER_TEXT and not _DISPLAY_NUMBER.fullmatch(value.strip()):
+            return None
+        checked[spec.name] = value.strip() if isinstance(value, str) else value
+    return checked
+
+
+def _permission(item, args, menu_ports):
+    """(permission, refusal): the code this call is checked with."""
+    if item.name == "get_document":
+        number = args["number"].upper()
+        for prefix, code in DOCUMENT_PERMISSIONS:
+            if number.startswith(prefix):
+                return code, ""
+        return None, NO_SUCH_DOCUMENT
+    if item.name == "run_report":
+        report, kind = menu_ports.reports.kind_of(args["report"])
+        if report is None:
+            return None, NO_SUCH_REPORT
+        return REPORT_PERMISSIONS[kind], ""
+    return item.permission, ""
+
+
+def run_item(context, ai_ports, menu_ports, name, args):
+    """One menu call, as the signed-in person through the assistant (origin Agent). Returns the envelope."""
+    if context.origin != "Agent":
+        raise ValueError("A menu item takes the assistant's context, with origin Agent")
+    item = MENU.get(name) if isinstance(name, str) else None
+    if item is None:
+        return refused(UNKNOWN_ITEM, "validation")
+    args = _checked_args(item, {} if args is None else args)
+    if args is None:
+        return refused(BAD_ARGUMENTS, "validation")
+    if item.needs_records and not ai_ports.settings.get(context.company_id).read_company_records:
+        return refused(RECORDS_OFF)
+    permission, refusal = _permission(item, args, menu_ports)
+    if refusal:
+        return refused(refusal, "not_found")
+    project = None
+    if item.job_input and args.get(item.job_input):
+        project = menu_ports.jobs.project_of(context, args[item.job_input])
+        if project is None:
+            return refused(NO_SUCH_JOB, "not_found")
+    # Job scope (MR3): a project-scoped code with a job is checked with that job; without one, a person whose scope is
+    # Assigned sees only the rows of their own jobs. Any other code is checked whole, before anything is read.
+    by_row = permission in PROJECT_SCOPED_CODES and project is None and not gate.allowed(context, permission)
+    if not by_row:
+        refusal = gate.refusal_for(context, permission, project, record_type="ai_menu")
+        if refusal:
+            return refused(refusal)
+    if item.money and not menu_ports.money.can_see_money(context):
+        return refused(MONEY_HIDDEN)                       # before the query runs; nothing is partly shown
+    if item.name == "pick_report":                         # no figures: the report and its settings (G4)
+        report, kind = menu_ports.reports.kind_of(args["report"])
+        if report is None:
+            return refused(NO_SUCH_REPORT, "not_found")
+        settings = {k: v for k, v in args.items() if k != "report"}
+        return {"ok": True, "result": {"item": item.name, "rows": [{"report": report, "kind": kind, **settings}],
+                                       "more": 0, "run_here": True}}
+    rows = getattr(menu_ports, item.port).read(context, args)
+    if item.name == "get_document" and not rows:
+        return refused(NO_SUCH_DOCUMENT, "not_found")
+    if by_row:
+        visible = [r for r in rows if r.get("_project_id") is not None
+                   and gate.allowed(context, permission, r["_project_id"])]
+        if not visible:                                    # nothing of theirs: the sentence they would see
+            first = next((r["_project_id"] for r in rows if r.get("_project_id") is not None), None)
+            refusal = gate.refusal_for(context, permission, first, record_type="ai_menu")
+            if refusal:
+                return refused(refusal)
+        rows = visible
+    removal = ALWAYS_REMOVED | {str(n).casefold() for n in menu_ports.removal_added}
+    shaped = [_shape(item, row, removal) for row in rows]
+    result = {"item": item.name, "rows": shaped[:ROW_LIMIT], "more": max(0, len(shaped) - ROW_LIMIT)}
+    if result["more"]:
+        result["note"] = f"and {result['more']} more"
+    if item.name == "run_report":
+        result["report"] = menu_ports.reports.kind_of(args["report"])[0]
+        result["settings"] = {k: v for k, v in args.items() if k != "report"}
+    return {"ok": True, "result": result}
+
+
+def _shape(item, row, removal, line=False):
+    allowed = item.line_outputs if line else item.outputs
+    out = {}
+    for name in allowed:
+        if name not in row or is_removed(name, removal):
+            continue
+        value = row[name]
+        if name == "lines" and not line:
+            out[name] = [_shape(item, r, removal, line=True) for r in (value or [])][:ROW_LIMIT]
+        elif name in item.money:
+            out[name] = money_text(value)
+        elif name in item.dates:
+            out[name] = date_text(value)
+        else:
+            out[name] = scrub(value)
+    return out
+
+
+def is_removed(name, removal=ALWAYS_REMOVED):
+    """The removal list (O15) by field name, and internal ids: keys starting "_" or ending "_id" never leave."""
+    folded = name.casefold()
+    return (folded in removal or any(word in folded for word in REMOVED_WORDS) or folded.startswith("_")
+            or folded.endswith("_id"))
+
+
+def money_text(cents):
+    """Integer cents as a decimal string, minus sign for negative ("-1234.50"); None stays None."""
+    if cents is None:
+        return None
+    if isinstance(cents, bool) or not isinstance(cents, int):
+        raise TypeError("Money is integer cents")
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02d}"
+
+
+def date_text(value):
+    """'YYYY-MM-DD', or None when the value is not a date."""
+    return value[:10] if isinstance(value, str) and _DATE.match(value) else None
+
+
+def scrub(value):
+    """Text with anything that looks like a tax ID, bank or card number replaced, whatever field it came in."""
+    if isinstance(value, str):
+        return _LOOKS_SECRET.sub(REMOVED, value)
+    if isinstance(value, (bool, int, float)) or value is None:
+        return value
+    return scrub(str(value))
