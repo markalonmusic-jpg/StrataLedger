@@ -26,6 +26,11 @@ table under TABLE_SENTENCE. Each try is a round with its own usage row. When a r
 jobs, its scope note ("Your jobs only: J-1001") must be in the answer too, under the same retry; the table shows
 it above that result.
 
+Build prompt 23: the look-up results already returned earlier in this app session count as sources too (kept in
+memory like the conversation, never saved; a new Chat starts with none). When the person's job scope changes
+between questions, the earlier results are dropped. The fallback table shows at most TABLE_ROWS rows a look-up,
+then the app's "and N more" line and TABLE_HINT; the app's totals and the scope note sit above each table.
+
 Memory: the chat keeps its earlier questions and answers in memory for this app session only (owner O12); nothing is
 saved, and a new Chat starts empty.
 
@@ -68,6 +73,8 @@ ANSWER_DIRECTLY = "Answer directly. Don't show your checking."
 FIGURE_NOTE = "Use only figures from the look-up results; the app supplies totals."
 TABLE_SENTENCE = "Here are the results; I couldn't summarise them reliably."
 NO_RESULTS = "(No look-up results.)"
+TABLE_ROWS = 20                                   # build prompt 23: rows a look-up in the fallback table
+TABLE_HINT = "Open the full list in the app to see every row."
 SCOPE_NOTE = "Your answer must say: {note}."      # Part C: a list limited to the person's jobs says so
 # Build prompt 20 (Q6): the fixed set. No typed words are ever a click; this only decides when the chat answers
 # NOT_A_CLICK instead of asking the model. Anything longer goes to the model as a normal message.
@@ -162,7 +169,8 @@ def clean_answer(text):
 
 def results_table(calls):
     """The look-up results as a plain table under TABLE_SENTENCE: what the person sees when the model's answer
-    twice used a figure with no source (build prompt 22). Only the app's own values: rows, "and N more", totals."""
+    twice used a figure with no source (build prompt 22). Only the app's own values: for each look-up its scope note
+    and totals above, then at most TABLE_ROWS rows, then "and N more" (from the app's count) and TABLE_HINT."""
     lines = [TABLE_SENTENCE]
     for name, envelope in calls:
         if not envelope.get("ok"):
@@ -170,16 +178,18 @@ def results_table(calls):
         found = envelope["result"]
         rows = found.get("rows") or []
         lines += ["", f"{name}:"] + ([found["scope"]] if found.get("scope") else [])
+        if found.get("totals"):
+            lines.append("Totals: " + ", ".join(f"{key} {value}" for key, value in found["totals"].items()))
+        shown = rows[:TABLE_ROWS]
         columns = []
-        for row in rows:
+        for row in shown:
             columns += [key for key in row if key not in columns]
         if columns:
             lines.append(" | ".join(columns))
-            lines += [" | ".join(_cell(row.get(column)) for column in columns) for row in rows]
-        if found.get("note"):
-            lines.append(found["note"])
-        if found.get("totals"):
-            lines.append("Totals: " + ", ".join(f"{key} {value}" for key, value in found["totals"].items()))
+            lines += [" | ".join(_cell(row.get(column)) for column in columns) for row in shown]
+        everything = (found.get("count") or {}).get("all", len(rows) + (found.get("more") or 0))
+        if everything > len(shown):
+            lines += [f"and {everything - len(shown)} more", TABLE_HINT]
     if len(lines) == 1:
         lines.append(NO_RESULTS)
     return "\n".join(lines)
@@ -230,6 +240,8 @@ class Chat:
         self.turns = []                  # earlier questions and answers, this app session only
         self.typed = []                  # the person's own questions this session: a card's typed-words source
         self.pending = []                # cards shown and waiting for the person's click
+        self.earlier = []                # look-up results of earlier questions this session: figure sources (prompt 23)
+        self._scope = None               # the job scope those results were read under
         self._sources = cards.Sources()
 
     def ask(self, question, *, read=None, file_name="", checks_pass=False, bank_line_request=""):
@@ -240,6 +252,14 @@ class Chat:
             return ChatResult(refusal=EMPTY_QUESTION)
         if self.pending and is_typed_consent(question):
             return ChatResult(answer=NOT_A_CLICK, cards=list(self.pending))     # never a click; nothing is asked
+        scope = menu.job_scope(self.context, self.menu_ports)
+        if scope != self._scope:                     # another job scope: earlier results no longer count
+            self.earlier, self._scope = [], scope
+        result = self._ask(question, read, file_name, checks_pass, bank_line_request)
+        self.earlier += [envelope for _, envelope in result.calls]
+        return result
+
+    def _ask(self, question, read, file_name, checks_pass, bank_line_request):
         self.typed.append(question.strip())
         self._sources = cards.Sources(typed=tuple(self.typed), read=read, file_name=file_name,
                                       checks_pass=checks_pass, bank_line_request=bank_line_request)
@@ -312,9 +332,9 @@ class Chat:
 
     def answer_notes(self, answer, question, result, settings):
         """What is wrong with an answer before it is shown (build prompt 22): [] when every figure in it comes from
-        this question's look-up results (the app's totals and counts included), the person's question or today's
-        date; else the fixed note to send back once."""
-        sources = json.dumps([envelope for _, envelope in result.calls]) + "\n" + question
+        look-up results of this question or of earlier ones this session under the same job scope (the app's totals
+        and counts included), the person's question or today's date; else the fixed note to send back once."""
+        sources = json.dumps(self.earlier + [envelope for _, envelope in result.calls]) + "\n" + question
         notes = []
         if figures.unsourced(answer, sources, today=self.context.today, date_order=settings.date_order):
             notes.append(FIGURE_NOTE)

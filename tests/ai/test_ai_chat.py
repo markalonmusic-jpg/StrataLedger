@@ -277,8 +277,9 @@ def test_a_second_answer_without_sources_shows_the_results_as_a_table(room):
     result = r.ask("Show me all open bills")
     lines = result.answer.splitlines()
     assert lines[0] == C.TABLE_SENTENCE == "Here are the results; I couldn't summarise them reliably."
-    assert "list_open_bills:" in lines and lines[lines.index("list_open_bills:") + 1].startswith("voucher_number | ")
-    assert "Totals: amount 7295.00, open_amount 7295.00" in lines and "7,300" not in result.answer
+    at = lines.index("list_open_bills:")
+    assert lines[at + 1] == "Totals: amount 7295.00, open_amount 7295.00" and lines[at + 2].startswith("voucher_number | ")
+    assert "7,300" not in result.answer and C.TABLE_HINT not in lines      # 4 rows: no "and N more"
     assert len(r.usage) == 3 and result.ok
 
 
@@ -315,7 +316,8 @@ def test_a_second_answer_without_the_note_shows_the_table_with_the_note_above(ro
     lines = r.ask("Show me open bills for every job").answer.splitlines()
     assert lines[0] == C.TABLE_SENTENCE
     at = lines.index("list_open_bills:")
-    assert lines[at + 1] == "Your jobs only: J-1001" and lines[at + 2].startswith("voucher_number | ")
+    assert lines[at + 1] == "Your jobs only: J-1001" and lines[at + 2].startswith("Totals: ")
+    assert lines[at + 3].startswith("voucher_number | ")
 
 
 def test_an_all_jobs_answer_needs_no_note(room):
@@ -325,6 +327,81 @@ def test_an_all_jobs_answer_needs_no_note(room):
 
 def test_the_instructions_ask_for_a_direct_answer():
     assert C.ANSWER_DIRECTLY == "Answer directly. Don't show your checking." and C.ANSWER_DIRECTLY in C.chat_instructions()
+
+
+# --- Follow-ups, number words, the table's size (build prompt 23) -----------------------------------------------------
+
+def test_a_follow_up_may_use_a_figure_from_an_earlier_result_this_session(room):
+    r = room(BILLS, answer("Four open bills."), answer("Together they come to 7,295.00."))
+    r.ask("Show me all open bills")
+    result = r.ask("And what do they come to?")
+    assert result.answer == "Together they come to 7,295.00." and len(r.usage) == 3
+
+
+def test_a_figure_from_a_previous_session_is_sent_back(room):
+    r = room(BILLS, answer("Four open bills."))
+    r.ask("Show me all open bills")
+    fresh = C.Chat(r.books.context, r.books.ai, r.books.menu,
+                   FakeProvider([answer("Together they come to 7,295.00."), answer("Let me look that up.")]))
+    assert fresh.earlier == []
+    assert fresh.ask("And what do they come to?").answer == "Let me look that up."
+    assert fresh.provider.chats[1][-1] == ("user", C.FIGURE_NOTE)
+
+
+def test_another_job_scope_drops_the_earlier_results(room):
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
+    r.ask("Show me open bills")
+    total = r.chat.earlier[0]["result"]["totals"]["open_amount"]
+    r.provider._replies += [answer(f"They come to {total}."), answer("Let me look again.")]
+    r.books.world.assign("PARENT", r.books.user, r.books.jobs[1])      # now J-1001 and J-1002
+    assert r.ask("What do they come to?").answer == "Let me look again."
+    assert r.chat.earlier == []
+
+
+def test_the_same_job_scope_keeps_the_earlier_results(room):
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
+    r.ask("Show me open bills")
+    total = r.chat.earlier[0]["result"]["totals"]["open_amount"]
+    r.provider._replies += [answer(f"They come to {total}.")]
+    assert r.ask("What do they come to?").answer == f"They come to {total}."
+
+
+def test_a_wrong_number_word_is_sent_back(room):
+    r = room(BILLS, answer("There are three open bills."), answer("Here are the open bills."))
+    assert r.ask("Show me all open bills").answer == "Here are the open bills." and len(r.usage) == 3
+
+
+@pytest.mark.parametrize("text", ["There are four open bills.", "This one is the largest: VCH-1048.",
+                                  "One of them is from Ridge Electric."])
+def test_a_number_word_matching_the_count_or_a_pronoun_passes(room, text):
+    r = room(BILLS, answer(text))
+    assert r.ask("Show me all open bills").answer == text and len(r.usage) == 2
+
+
+def test_both_bills_against_a_count_of_two_passes(room):
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
+    result = r.ask("Show me open bills")
+    assert result.answer == "Your jobs only: J-1001. Both bills are open." and len(r.usage) == 2
+    assert result.calls[0][1]["result"]["count"]["all"] == 2
+
+
+def test_the_number_words_read():
+    from modules.ai import figures as FIG
+    assert FIG.number_words_in("this one, one of the bills, Three open bills, a dozen POs, both vendors, "
+                               "twenty  rows, eleven people, line one\nline two") == [
+        ("Three open bills", "3"), ("a dozen POs", "12"), ("both vendors", "2"), ("twenty rows", "20")]
+    assert FIG.unsourced("three bills", '{"count": 4}', today="2026-12-01") == ["three bills"]
+    assert FIG.unsourced("four bills", '{"count": 4}', today="2026-12-01") == []
+
+
+def test_the_table_stops_at_twenty_rows_with_how_many_more(room):
+    r = room(call("list_open_bills", vendor="Acme Lumber"), answer("Total open: 999,999.99."),
+             answer("Still 999,999.99."), extra_bills=61)
+    lines = r.ask("Show me Acme's open bills").answer.splitlines()
+    at = lines.index("list_open_bills:")
+    assert lines[at + 1].startswith("Totals: ") and lines[at + 2].startswith("voucher_number | ")
+    assert lines[at + 23:at + 25] == ["and 42 more", C.TABLE_HINT] and len(lines) == at + 25
+    assert C.TABLE_ROWS == 20
 
 
 # --- Every provider speaks the same protocol, no tools ------------------------------------------------------------------

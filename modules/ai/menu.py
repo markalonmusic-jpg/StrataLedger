@@ -292,6 +292,12 @@ def run_item(context, ai_ports, menu_ports, name, args):
     return {"ok": True, "result": result}
 
 
+def job_scope(context, menu_ports):
+    """The person's job scope now (build prompt 23): None when they are not limited to assigned jobs, else their scope
+    note. The chat clears its earlier look-up results when this changes between questions."""
+    return scope_note(context, menu_ports, gate.JOB_VIEW) if gate.assigned_jobs_only(context) else None
+
+
 def scope_note(context, menu_ports, code):
     """"Your jobs only: J-1001, ..." for the jobs this person may see with `code`, from the jobs port."""
     numbers = [str(row.get("job_number")) for row in menu_ports.jobs.read(context, {})
