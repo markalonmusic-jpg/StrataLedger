@@ -34,6 +34,7 @@ def test_the_probe_as_the_owner_reported_it():
                                  ("claude", "vendor_intake"): "no_page_found"}
     assert all(SF.accepted_form("gemini", code) is None for code in F.DOCUMENT_TYPES)
     assert SF.accepted_form("claude", None) is None                  # no hint: the contract form, as before
+    assert all(SF.accepted_form("claude", code) is None for code in F.WAVE1_CODES)   # not probed: contract form
 
 
 def claude_read(code, file_bytes):
@@ -54,7 +55,10 @@ def header_pages(read):
     return out
 
 
-@pytest.mark.parametrize("code", sorted(F.DOCUMENT_TYPES))
+PROBED = sorted(code for _, code in SF.ACCEPTED_FORMS)          # the wave 1 types are not probed yet (prompt 25)
+
+
+@pytest.mark.parametrize("code", PROBED)
 def test_a_claude_read_sends_the_probed_form_and_maps_the_reply_back(code):
     form, sent, outcome = claude_read(code, MANY_PAGES)
     assert sent["output_config"]["format"]["schema"] == claude_reply_schema(SF.form_reply_schema(code, form))
@@ -64,7 +68,7 @@ def test_a_claude_read_sends_the_probed_form_and_maps_the_reply_back(code):
     assert set(header_pages(outcome.result)) == {None}                  # no page in the reply, no page in the read
 
 
-@pytest.mark.parametrize("code", sorted(F.DOCUMENT_TYPES))
+@pytest.mark.parametrize("code", PROBED)
 def test_a_one_page_file_still_gets_page_1(code):
     _, _, outcome = claude_read(code, ONE_PAGE)
     read = outcome.result

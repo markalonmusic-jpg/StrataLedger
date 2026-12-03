@@ -24,6 +24,8 @@
   (from the ServiceContext, which gets it from clock.py); this package never reads the clock.
 * A value that cannot be converted becomes no value, marked "unreadable"; it does not fail the whole read.
 * Nothing from a reply is put into a failure's message or detail: only fixed sentences and field paths.
+* Wave 1 types (build prompt 25): a text value shaped like a bank account, routing or card number refuses the whole
+  reply (BANK_SHAPED), with the one retry; a choice in a compact row that is not on its list is no value, marked.
 """
 import json
 import re
@@ -103,6 +105,7 @@ class _Options:
 # text, never document text: the sentence is chosen by the reason code alone.
 TYPE_REASON, UNKNOWN_KEY, MISSING_KEY, REPEATED_KEY, NOT_JSON_REASON, TOO_LONG_REASON, SHAPE_REASON = (
     "type", "unknown_key", "missing_key", "repeated_key", "not_json", "too_long", "shape")
+BANK_REASON = "bank_number"
 RETRY_NOTES = {
     TYPE_REASON: "Your reply used a type that is not in the list.",
     UNKNOWN_KEY: "Your reply had a key that is not in the field list.",
@@ -111,10 +114,13 @@ RETRY_NOTES = {
     NOT_JSON_REASON: "Your reply was not one JSON object.",
     TOO_LONG_REASON: "Your reply was too long.",
     SHAPE_REASON: "Your reply had a value of the wrong kind for the schema.",
+    BANK_REASON: "Your reply had a bank account, routing or card number; leave those out.",
 }
+BANK_SHAPED = "holds a bank account, routing or card number"
 _REASONS = {"is not an allowed type": TYPE_REASON, "has a key that is not in the field list": UNKNOWN_KEY,
             "has a key that is not in the value shape": UNKNOWN_KEY, "is missing a field": MISSING_KEY,
-            "is missing part of the value shape": MISSING_KEY, "repeats a key": REPEATED_KEY}
+            "is missing part of the value shape": MISSING_KEY, "repeats a key": REPEATED_KEY,
+            BANK_SHAPED: BANK_REASON}
 
 
 class _Refused(Exception):
@@ -176,7 +182,39 @@ def _validate(raw, type_hint, opts):
                   for name, checked in values.items()}
     else:
         values = _ssn_masked(values)
+    if doc_type in F.WAVE1_CODES:
+        _no_bank_numbers(values, F.DOCUMENT_TYPES[doc_type].fields, "fields")
     return CheckedRead(doc_type, values, tuple(notes))
+
+
+# --- No bank account, routing or card number on a wave 1 read (build prompt 25, contract section 1 item 6) ----------
+
+# A run of 9 to 19 digits, spaces or dashes allowed between them: a routing number (9), an account or a card number.
+# A phone number (555-201-4400) or a ZIP+4 code (98402-1234) is not one. Money, quantities and rates are numbers, not
+# looked at.
+_BANK_SHAPE = re.compile(r"(?<![0-9])(?:[0-9][ -]?){8,18}[0-9](?![0-9])")
+_PHONE_SHAPE = re.compile(r"(?<![0-9])(?:\(?[0-9]{3}\)?[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{5}-[0-9]{4})(?![0-9])")
+_NUMERIC_KINDS = (F.MONEY, F.NUMBER, F.RATE)
+
+
+def looks_like_a_bank_number(text):
+    return isinstance(text, str) and bool(_BANK_SHAPE.search(_PHONE_SHAPE.sub(" ", text)))
+
+
+def _no_bank_numbers(values, entries, path):
+    """A wave 1 reply whose text holds a bank-number shape is refused whole, and the one retry applies; the path is
+    the only thing the failure carries."""
+    for entry in entries:
+        item, sub = values.get(entry.name), f"{path}.{entry.name}"
+        if isinstance(entry, F.ListField):
+            for i, row in enumerate(item or []):
+                _no_bank_numbers(row, entry.item_fields, f"{sub}[{i}]")
+        elif isinstance(entry, F.GroupField):
+            if item is not None:
+                _no_bank_numbers(item, entry.item_fields, sub)
+        elif entry.kind not in _NUMERIC_KINDS and isinstance(item, CheckedValue):
+            if any(looks_like_a_bank_number(t) for t in (item.value, item.as_printed, *item.alternatives)):
+                raise _Refused(sub, BANK_SHAPED)
 
 
 def _as_hinted_type(fields, type_hint, opts, notes):
@@ -352,6 +390,8 @@ def _check_compact_row(row, entry, path, opts):
             raise _Refused(f"{path}.{field.name}", "is not text")
         issues = list(page_issues)
         converted, _ = _convert(value, field, None, [], opts, issues)
+        if field.kind == F.ENUM and converted is None:     # a choice not on the list (build prompt 25): no value
+            issues.append(UNREADABLE)
         out[field.name] = CheckedValue(converted, None, page, True, (), tuple(dict.fromkeys(issues)))
     return out
 

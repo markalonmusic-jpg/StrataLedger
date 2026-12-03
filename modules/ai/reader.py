@@ -84,6 +84,8 @@ def checks_for(read, *, possible_duplicate=False):
         return C.value_checks(read) + C.ticket_checks(read)
     if read.doc_type == "vendor_intake":
         return intake_checks(read, possible_duplicate)
+    if read.doc_type in F.WAVE1_CODES:              # build prompt 25: the value checks; Part B adds the contract's
+        return C.value_checks(read)
     return [C.Check("other_type", None, "This file is not a bill, delivery ticket or vendor form.")]
 
 
