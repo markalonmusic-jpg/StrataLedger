@@ -128,6 +128,51 @@ def test_without_today_no_expiry_is_judged():
     assert W.certificate_checks(read_of("insurance_certificate", D.COI_02)) == []
 
 
+def licence(**over):
+    fields = dict(document_kind=v("contractor_license", "CONTRACTOR LICENSE"), insured_name=v("Apex Electric, Inc."),
+                  license_number=v("APEXEI*123AB"), license_class=v("Electrical Contractor"),
+                  license_state=v("WA"), license_expiration=v("2027-06-30", "06/30/2027"))
+    return read_of("insurance_certificate", dict(fields, **over))
+
+
+@pytest.mark.parametrize("expires, code", [("2026-12-02", "license_expired"), ("2026-12-03", "license_expiring"),
+                                           ("2027-01-02", "license_expiring"), ("2027-01-03", None)])
+def test_a_contractor_licence_expired_or_expiring_within_30_days(expires, code):
+    found = W.certificate_checks(licence(license_expiration=v(expires)), D.TODAY)
+    assert codes(found) == ([code] if code else [])
+    assert all(c.field == "license_expiration" for c in found)
+
+
+def test_a_licence_date_on_an_insurance_certificate_is_not_judged_as_a_licence():
+    read = certificate(license_expiration=v("2026-01-01"))
+    assert "license_expired" not in codes(W.certificate_checks(read, D.TODAY))
+
+
+def test_a_licence_is_judged_by_its_own_kind_in_review():
+    found = codes(W.review(licence(license_expiration=v("2026-11-01")), demo_books(), today=D.TODAY).summary.checks)
+    assert "license_expired" in found and "coverage_missing" not in found
+
+
+@pytest.mark.parametrize("today", [D.TODAY, None])
+def test_a_policy_or_licence_with_no_expiry_date_is_a_check(today):
+    read = certificate(policies=[row("insurance_certificate", "policies", coverage="general_liability",
+                                     each_occurrence_limit="1000000.00"),
+                                 row("insurance_certificate", "policies", coverage="auto",
+                                     expiration_date="2027-07-01")])
+    found = W.certificate_checks(read, today)
+    assert [(c.code, c.field, c.reason) for c in found] == [
+        ("expiry_missing", "policies[0].expiration_date", "No expiry date found.")]
+    found = W.certificate_checks(licence(license_expiration=nf()), today)
+    assert [(c.code, c.field, c.reason) for c in found] == [
+        ("expiry_missing", "license_expiration", "No expiry date found.")]
+
+
+def test_an_unreadable_expiry_is_flagged_once():
+    read = licence(license_expiration=v("sometime", "sometime"))
+    found = [c for c in W.certificate_checks(read, D.TODAY) if c.field == "license_expiration"]
+    assert len(found) == 1 and found[0].code != "expiry_missing"
+
+
 def test_insured_not_a_vendor_and_a_missing_required_coverage():
     read = certificate(insured_name=v("Unknown Roofing"))
     books = replace(demo_books(), requirements={"": (CoverageRequirement("umbrella"),)})
@@ -185,12 +230,20 @@ def lines_with(i, **cells):
     ({"retainage_amount": v("3500.00"), "total_earned_less_retainage": v("32200.00"),
       "current_payment_due": v("13300.00")}, "retainage_math"),
     ({"total_earned_less_retainage": v("32000.00"), "current_payment_due": v("13100.00")}, "earned_math"),
-    ({"contract_sum_to_date": v("61000.00")}, "lines_scheduled_total"),
+    ({"contract_sum": v("61000.00"), "contract_sum_to_date": v("61000.00")}, "lines_scheduled_total"),
+    ({"change_orders_total": v("1500.00")}, "contract_sum_math"),                          # build prompt 26 item 1
+    ({"contract_sum": v("58500.00"), "change_orders_total": v("1000.00")}, "contract_sum_math"),
     ({"completed_and_stored_to_date": v("35000.00"), "retainage_amount": v("3500.00"),
       "total_earned_less_retainage": v("31500.00"), "current_payment_due": v("12600.00")}, "lines_to_date_total"),
 ])
 def test_each_pay_application_arithmetic_rule(over, code):
     assert codes(W.pay_application_checks(application(**over))) == [code]
+
+
+def test_change_orders_that_add_up_pass_and_a_missing_figure_is_not_judged():
+    assert W.pay_application_checks(application(contract_sum=v("58500.00"), change_orders_total=v("1500.00"))) == []
+    assert W.pay_application_checks(application(contract_sum=v("61500.00"), change_orders_total=v("-1500.00"))) == []
+    assert W.pay_application_checks(application(change_orders_total=nf(), contract_sum=v("1.00"))) == []
 
 
 def test_a_line_over_100_percent_is_flagged():

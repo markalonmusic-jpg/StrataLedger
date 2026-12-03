@@ -91,25 +91,36 @@ def _waiver_review(read, books, draw_number):
 
 # --- B. Insurance certificate or licence ----------------------------------------------------------------------------
 
+NO_EXPIRY = "No expiry date found."
+
+
 def certificate_checks(read, today=None):
-    """Contract B.3 on the document: a policy expired, or expiring within 30 days of `today` (the company's date,
-    from the caller's context; without it no expiry check is made)."""
+    """Contract B.3 on the document: a policy, or a contractor licence (build prompt 26 item 2), expired or expiring
+    within 30 days of `today` (the company's date, from the caller's context; without it no expiry is judged). A
+    policy or licence with no expiration date read is "Check this" whatever the date (prompt 26 item 3)."""
     found = list(value_checks(read))
-    if _value(read, "document_kind") == "other":
+    kind = _value(read, "document_kind")
+    if kind == "other":
         found.append(Check("not_a_certificate", "document_kind",
                            "This doesn't look like an insurance certificate or a licence."))
-    if today is None:
-        return found
-    day = date.fromisoformat(today)
-    for i, policy in enumerate(read.fields["policies"]):
-        expires = policy["expiration_date"].value
+    dated = [(f"policies[{i}].expiration_date", policy["expiration_date"].value, "policy",
+              "A policy has expired.", "A policy expires within 30 days.")
+             for i, policy in enumerate(read.fields["policies"])]
+    if kind == "contractor_license":
+        dated.append(("license_expiration", _value(read, "license_expiration"), "license",
+                      "The licence has expired.", "The licence expires within 30 days."))
+    flagged = {c.field for c in found}
+    day = date.fromisoformat(today) if today is not None else None
+    for path, expires, what, expired, expiring in dated:
         if expires is None:
+            if path not in flagged:
+                found.append(Check("expiry_missing", path, NO_EXPIRY))
+        elif day is None:
             continue
-        if date.fromisoformat(expires) < day:
-            found.append(Check("policy_expired", f"policies[{i}].expiration_date", "A policy has expired."))
+        elif date.fromisoformat(expires) < day:
+            found.append(Check(f"{what}_expired", path, expired))
         elif date.fromisoformat(expires) <= day + timedelta(days=EXPIRING_DAYS):
-            found.append(Check("policy_expiring", f"policies[{i}].expiration_date",
-                               "A policy expires within 30 days."))
+            found.append(Check(f"{what}_expiring", path, expiring))
     return found
 
 
@@ -188,6 +199,11 @@ def pay_application_checks(read):
         total = _value(read, total_name)
         if lines and total is not None and None not in values and sum(values) != total:
             found.append(Check(code, total_name, reason))
+    contract, orders, to_date = (_value(read, name) for name in
+                                 ("contract_sum", "change_orders_total", "contract_sum_to_date"))
+    if None not in (contract, orders, to_date) and contract + orders != to_date:      # build prompt 26 item 1
+        found.append(Check("contract_sum_math", "contract_sum_to_date",
+                           "The contract sum plus change orders isn't the contract sum to date."))
     completed, percent = _value(read, "completed_and_stored_to_date"), _value(read, "retainage_percent")
     retainage, earned = _value(read, "retainage_amount"), _value(read, "total_earned_less_retainage")
     previous, due = _value(read, "previous_certificates"), _value(read, "current_payment_due")

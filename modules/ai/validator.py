@@ -26,6 +26,8 @@
 * Nothing from a reply is put into a failure's message or detail: only fixed sentences and field paths.
 * Wave 1 types (build prompt 25): a text value shaped like a bank account, routing or card number refuses the whole
   reply (BANK_SHAPED), with the one retry; a choice in a compact row that is not on its list is no value, marked.
+  A policy, licence, application or check number is exempt unless its printed text carries a routing-style label
+  (build prompt 26 item 4).
 """
 import json
 import re
@@ -195,10 +197,22 @@ def _validate(raw, type_hint, opts):
 _BANK_SHAPE = re.compile(r"(?<![0-9])(?:[0-9][ -]?){8,18}[0-9](?![0-9])")
 _PHONE_SHAPE = re.compile(r"(?<![0-9])(?:\(?[0-9]{3}\)?[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{5}-[0-9]{4})(?![0-9])")
 _NUMERIC_KINDS = (F.MONEY, F.NUMBER, F.RATE)
+# Printed identifiers on these forms (build prompt 26 item 4): a long policy, licence, application or check number is
+# not refused for its digits alone, only when its printed text also carries a routing-style label.
+IDENTIFIER_FIELDS = frozenset({"policy_number", "license_number", "application_number", "check_number"})
+_BANK_LABEL = re.compile(r"\b(?:routing|aba\b|accounts?\b|acct\b|iban\b|swift\b)", re.IGNORECASE)
 
 
 def looks_like_a_bank_number(text):
     return isinstance(text, str) and bool(_BANK_SHAPE.search(_PHONE_SHAPE.sub(" ", text)))
+
+
+def _holds_a_bank_number(name, item):
+    texts = (item.value, item.as_printed, *item.alternatives)
+    if not any(looks_like_a_bank_number(t) for t in texts):
+        return False
+    printed = item.as_printed if item.as_printed is not None else item.value   # a compact row's value is as printed
+    return name not in IDENTIFIER_FIELDS or bool(isinstance(printed, str) and _BANK_LABEL.search(printed))
 
 
 def _no_bank_numbers(values, entries, path):
@@ -213,7 +227,7 @@ def _no_bank_numbers(values, entries, path):
             if item is not None:
                 _no_bank_numbers(item, entry.item_fields, sub)
         elif entry.kind not in _NUMERIC_KINDS and isinstance(item, CheckedValue):
-            if any(looks_like_a_bank_number(t) for t in (item.value, item.as_printed, *item.alternatives)):
+            if _holds_a_bank_number(entry.name, item):
                 raise _Refused(sub, BANK_SHAPED)
 
 

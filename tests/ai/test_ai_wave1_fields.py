@@ -165,11 +165,17 @@ def test_an_unknown_key_in_a_row_or_a_group_is_refused():
 
 
 @pytest.mark.parametrize("doc, over", [
-    ("lien_waiver", {"check_number": v("021000021")}),                                    # a routing number
+    ("lien_waiver", {"maker_of_check": v("021000021")}),                                  # a routing number
     ("lien_waiver", {"maker_of_check": v("Harbor Ridge, acct 4417 0099 1234 5")}),          # an account number
     ("lien_waiver", {"signer_title": v("PM", "PM 4111 1111 1111 1111")}),                  # a card number, printed
+    # Build prompt 26 item 4: an identifier field whose printed text carries a routing-style label still refuses.
+    ("lien_waiver", {"check_number": v("021000021", "ABA 021000021")}),
+    ("lien_waiver", {"check_number": v("021000021", "Routing no. 021000021")}),
+    ("lien_waiver", {"check_number": v("4417009912345", "Acct# 4417009912345")}),
     ("insurance_certificate", {"policies": [row("insurance_certificate", "policies",
-                                                policy_number="000123456789")]}),
+                                                policy_number="Account 000123456789")]}),
+    ("insurance_certificate", {"license_number": v("DE89370400440532", "IBAN DE89370400440532")}),
+    ("sub_pay_application", {"application_number": v("021000021", "SWIFT/ABA 021000021")}),
     ("vendor_statement", {"items": [row("vendor_statement", "items", reference="ABA 021-000-021",
                                         amount="48000.00")]}),
     ("vendor_statement", {"customer_number_at_vendor": v("123456789012")}),
@@ -191,13 +197,39 @@ def test_a_value_shaped_like_a_bank_number_refuses_the_reply(doc, over):
     ("insurance_certificate", {"policies": [row("insurance_certificate", "policies", policy_number="CGL-448213",
                                                 aggregate_limit="100000000.00")]}),         # money is not looked at
     ("vendor_statement", {"customer_number_at_vendor": v("HRB-0042")}),
+    # Build prompt 26 item 4: long printed identifiers on these forms are not bank numbers.
+    ("lien_waiver", {"check_number": v("021000021")}),
+    ("lien_waiver", {"check_number": v("0004417009912", "Check No. 0004417009912")}),
+    ("insurance_certificate", {"policies": [row("insurance_certificate", "policies",
+                                                policy_number="000123456789")]}),
+    ("insurance_certificate", {"policies": [row("insurance_certificate", "policies",
+                                                policy_number="7701 2234 5567 8")]}),
+    ("insurance_certificate", {"license_number": v("123456789", "Lic. No. 123456789")}),
+    ("sub_pay_application", {"application_number": v("2026110001", "Application No. 2026110001")}),
+    ("lien_waiver", {"check_number": v("10482", "ABA check 10482")}),             # a label, but no bank shape
 ])
 def test_ordinary_numbers_are_not_bank_numbers(doc, over):
     assert isinstance(check(doc, **over), V.CheckedRead)
 
 
+@pytest.mark.parametrize("name", ["maker_of_check", "signer_name", "signer_title", "claimant_name"])
+def test_every_other_text_field_keeps_the_bank_number_rule(name):
+    failure = check("lien_waiver", **{name: v("123456789")})
+    assert isinstance(failure, V.ReadFailure) and failure.retry_note == V.RETRY_NOTES[V.BANK_REASON]
+
+
+def test_the_identifier_fields_are_exactly_the_four():
+    assert V.IDENTIFIER_FIELDS == {"policy_number", "license_number", "application_number", "check_number"}
+
+
+@pytest.mark.parametrize("label", ["routing", "ROUTING #", "ABA", "account", "Accounts", "acct", "IBAN", "Swift"])
+def test_each_routing_style_label_refuses_an_identifier(label):
+    failure = check("lien_waiver", check_number=v("021000021", f"{label} 021000021"))
+    assert isinstance(failure, V.ReadFailure) and failure.retry_note == V.RETRY_NOTES[V.BANK_REASON]
+
+
 def test_a_bank_number_reply_is_retried_once_then_read():
-    bad = reply("lien_waiver", **dict(WAIVER, check_number=v("021000021")))
+    bad = reply("lien_waiver", **dict(WAIVER, check_number=v("021000021", "ABA 021000021")))
     good = reply("lien_waiver", **WAIVER)
     provider = FakeProvider([bad, good])
     outcome = read_document(provider, b"%PDF-1.4 made up", "application/pdf", today=TODAY, type_hint="lien_waiver")
