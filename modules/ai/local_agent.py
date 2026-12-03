@@ -163,6 +163,10 @@ class ThisComputer:
     def status(self, provider):
         return self.detection(provider).status
 
+    def still_on(self, provider):
+        """The tools still on that this computer's agent reports (Codex; build prompt 15, Part B)."""
+        return self.detection(provider).still_on
+
     def detection(self, provider):
         if provider not in self._detectors:
             return Detection(NOT_FOUND)

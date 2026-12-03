@@ -22,6 +22,7 @@ from tests.authz_world import world  # noqa: F401  (fixture)
 PDF = b"%PDF-1.4 made up"
 CODEX = "codex_local"
 NOW = "2026-12-02T21:00:00+00:00"
+SEEN = ("unified_exec", "daemon_updates")      # the tools still on the warning showed
 FEATURES = """apps                                     stable             false
 shell_tool                               stable             false
 unified_exec                             stable             true
@@ -82,30 +83,32 @@ def test_no_save_without_the_tick():
     with pytest.raises(CodexRiskNotAccepted):
         choose_provider(AiSettings(), CODEX)
     with pytest.raises(CodexRiskNotAccepted):
-        choose_provider(AiSettings(), CODEX, accepted_by=7)                 # who, but not when
+        choose_provider(AiSettings(), CODEX, accepted_by=7, still_on_seen=SEEN)     # who, but not when
     with pytest.raises(CodexRiskNotAccepted):
-        choose_provider(AiSettings(), CODEX, accepted_at=NOW)               # when, but not who
+        choose_provider(AiSettings(), CODEX, accepted_at=NOW, still_on_seen=SEEN)   # when, but not who
+    with pytest.raises(CodexRiskNotAccepted):
+        choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW)        # not the list it saw
 
 
-def test_the_tick_is_recorded_with_who_and_when():
-    chosen = choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW)
+def test_the_tick_is_recorded_with_who_when_and_the_list_seen():
+    chosen = choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=list(SEEN))
     assert (chosen.provider, chosen.model, chosen.fallback_model) == (CODEX, "gpt-6-luna", "gpt-6.1-sol")
-    assert (chosen.codex_risk_accepted_by, chosen.codex_risk_accepted_at) == (7, NOW)
+    assert (chosen.codex_risk_accepted_by, chosen.codex_risk_accepted_at, chosen.codex_risk_still_on) == (7, NOW, SEEN)
 
 
 def test_changing_away_from_codex_and_back_asks_again():
-    chosen = choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW)
+    chosen = choose_provider(AiSettings(), CODEX, accepted_by=7, accepted_at=NOW, still_on_seen=SEEN)
     away = choose_provider(chosen, "claude")
-    assert (away.codex_risk_accepted_by, away.codex_risk_accepted_at) == (None, None)
+    assert (away.codex_risk_accepted_by, away.codex_risk_accepted_at, away.codex_risk_still_on) == (None, None, None)
     with pytest.raises(CodexRiskNotAccepted):
         choose_provider(away, CODEX)
-    again = choose_provider(away, CODEX, accepted_by=8, accepted_at="2026-12-03T09:00:00+00:00")
+    again = choose_provider(away, CODEX, accepted_by=8, accepted_at="2026-12-03T09:00:00+00:00", still_on_seen=SEEN)
     assert again.codex_risk_accepted_by == 8
 
 
 def test_another_provider_needs_no_tick_and_ignores_one():
-    chosen = choose_provider(AiSettings(), "claude_code_local", accepted_by=7, accepted_at=NOW)
-    assert chosen.codex_risk_accepted_by is None
+    chosen = choose_provider(AiSettings(), "claude_code_local", accepted_by=7, accepted_at=NOW, still_on_seen=SEEN)
+    assert chosen.codex_risk_accepted_by is None and chosen.codex_risk_still_on is None
 
 
 # --- The warnings ----------------------------------------------------------------------------------------------------
@@ -143,9 +146,9 @@ def test_the_plan_billing_note_is_the_owners_exact_wording_for_both_agents():
 @pytest.fixture
 def codex(setup):
     _, context, ports = setup
-    settings = choose_provider(ON, CODEX, accepted_by=context.user_id, accepted_at=NOW)
+    settings = choose_provider(ON, CODEX, accepted_by=context.user_id, accepted_at=NOW, still_on_seen=SEEN)
     ports = replace(ports, settings=InMemorySettings({context.company_id: settings}), prices=InMemoryPrices.seeded(),
-                    local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}))
+                    local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}, {CODEX: SEEN}))
     return context, ports
 
 
@@ -169,8 +172,74 @@ def test_without_the_tick_the_gate_refuses_and_nothing_is_sent(codex):
                                               (FOUND_NOT_SIGNED_IN, X.CODEX_NOT_SIGNED_IN)])
 def test_not_found_or_not_signed_in_is_refused(codex, status, sentence):
     context, ports = codex
-    ports = replace(ports, local_agents=InMemoryLocalAgents({CODEX: status}))
+    ports = replace(ports, local_agents=InMemoryLocalAgents({CODEX: status}, {CODEX: SEEN}))
     assert gate.check_before_read(context, ports, 1).refusal == sentence
+
+
+# --- A new tool asks again (build prompt 15, Part B) ----------------------------------------------------------------------
+
+def with_tools_on(ports, tools_on):
+    return replace(ports, local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}, {CODEX: tools_on}))
+
+
+def test_codex_changed_sentence_is_fixed():
+    assert gate.CODEX_CHANGED == ("Codex changed since an Admin approved it. An Admin must review the warning again on "
+                                  "the AI settings page.")
+
+
+@pytest.mark.parametrize("now", [SEEN, tuple(reversed(SEEN))])
+def test_the_same_list_passes_and_keeps_the_tick(codex, now):
+    context, ports = codex
+    ports = with_tools_on(ports, now)
+    assert gate.check_before_read(context, ports, 1).ok
+    assert ports.settings.get(context.company_id).codex_risk_still_on == SEEN
+
+
+@pytest.mark.parametrize("now", [SEEN + ("apps",),           # a new Codex version turned on a flag not on --disable
+                                 ("unified_exec",),            # one fewer is a different list too
+                                 None, ("unknown",)])          # a list that can't be read counts as changed
+def test_a_changed_or_unread_list_clears_the_tick_and_refuses(codex, now):
+    context, ports = codex
+    ports = with_tools_on(ports, now)
+    reader = FakeProvider([good_reply()])
+    result = RF.read_file(context, ports, reader, None, PDF, "application/pdf", "vendor_bill")
+    assert result.refusal == gate.CODEX_CHANGED and reader.calls == [] and ports.usage.rows == []
+    cleared = ports.settings.get(context.company_id)
+    assert (cleared.codex_risk_accepted_by, cleared.codex_risk_accepted_at, cleared.codex_risk_still_on) == (
+        None, None, None)
+    assert cleared.provider == CODEX                                     # still the choice; only the tick is gone
+
+
+def test_after_a_change_it_stays_refused_until_an_admin_ticks_again(codex):
+    context, ports = codex
+    assert gate.check_before_read(context, with_tools_on(ports, SEEN + ("apps",)), 1).refusal == gate.CODEX_CHANGED
+    back = with_tools_on(ports, SEEN)                                  # even with the old list back
+    assert gate.check_before_read(context, back, 1).refusal == gate.CODEX_NOT_ACCEPTED
+    new_list = SEEN + ("apps",)
+    ticked = choose_provider(ports.settings.get(context.company_id), CODEX, accepted_by=context.user_id,
+                             accepted_at="2026-12-03T09:00:00+00:00", still_on_seen=new_list)
+    ports.settings.by_company[context.company_id] = ticked
+    assert gate.check_before_read(context, with_tools_on(ports, new_list), 1).ok
+
+
+def test_a_tick_without_a_readable_list_seen_counts_as_changed(codex):
+    context, ports = codex
+    unread = replace(ports.settings.get(context.company_id), codex_risk_still_on=("unknown",))
+    ports = replace(ports, settings=InMemorySettings({context.company_id: unread}))
+    assert gate.check_before_read(context, with_tools_on(ports, ("unknown",)), 1).refusal == gate.CODEX_CHANGED
+
+
+def test_claude_code_is_not_asked_about_a_list(setup):
+    _, context, ports = setup
+    settings = choose_provider(ON, "claude_code_local")
+    ports = replace(ports, settings=InMemorySettings({context.company_id: settings}), prices=InMemoryPrices.seeded(),
+                    local_agents=InMemoryLocalAgents({"claude_code_local": FOUND_SIGNED_IN}))
+    assert gate.check_before_read(context, ports, 1).ok
+
+
+def test_this_computer_reports_the_tools_still_on():
+    computer = L.ThisComputer(detectors={CODEX: lambda: L.Detection(FOUND_SIGNED_IN, "0.173.0", SEEN)})
+    assert computer.still_on(CODEX) == SEEN
 
 
 # --- detect() ---------------------------------------------------------------------------------------------------------

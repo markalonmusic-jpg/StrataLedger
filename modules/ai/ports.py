@@ -52,6 +52,9 @@ class AiSettings:
     # the real columns go to the schema lane.
     codex_risk_accepted_by: Optional[int] = None
     codex_risk_accepted_at: Optional[str] = None
+    # The tools still on that the Admin saw in the warning when ticking (build prompt 15, Part B). When this
+    # computer's Codex reports a different list, the gate clears the tick and refuses until an Admin ticks again.
+    codex_risk_still_on: Optional[tuple] = None
 
 
 # The read model and the fallback model per provider (build prompt 10, Part C; owner 12/02: "Haiku, Sonnet on failure").
@@ -70,21 +73,35 @@ class CodexRiskNotAccepted(ValueError):
     """Codex was chosen without the Admin's tick on its warning (build prompt 13): the choice is not saved."""
 
 
-def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None):
+NO_CODEX_TICK = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None, "codex_risk_still_on": None}
+
+
+def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, still_on_seen=None):
     """The settings with this provider and its two models. The key is not touched: each provider keeps its own
     credential entry (providers.key_store). An unknown provider is a ValueError. Codex on this computer is saved only
-    with the Admin's tick on its warning, recorded with who (`accepted_by`) and when (`accepted_at`); without both,
-    CodexRiskNotAccepted. Choosing any other provider clears the tick, so changing back to Codex asks again."""
+    with the Admin's tick on its warning, recorded with who (`accepted_by`), when (`accepted_at`) and the tools still
+    on that the warning showed (`still_on_seen`, build prompt 15); without all three, CodexRiskNotAccepted. Choosing
+    any other provider clears the tick, so changing back to Codex asks again."""
     if provider not in MODEL_CHOICES:
         raise ValueError("Unknown AI provider")
     read, fallback = MODEL_CHOICES[provider]
     if provider == "codex_local":
-        if accepted_by is None or not accepted_at:
+        if accepted_by is None or not accepted_at or still_on_seen is None:
             raise CodexRiskNotAccepted("Tick \"I understand\" on the Codex warning to choose Codex.")
-        tick = {"codex_risk_accepted_by": accepted_by, "codex_risk_accepted_at": accepted_at}
+        tick = {"codex_risk_accepted_by": accepted_by, "codex_risk_accepted_at": accepted_at,
+                "codex_risk_still_on": tuple(still_on_seen)}
     else:
-        tick = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None}
+        tick = NO_CODEX_TICK
     return replace(settings, provider=provider, model=read, fallback_model=fallback, **tick)
+
+
+def codex_changed(still_on_seen, still_on_now):
+    """True when the tools still on now differ from the list the Admin saw (build prompt 15, Part B). Order does not
+    matter. A list that can't be read (None, or one naming "unknown") on either side counts as changed."""
+    unreadable = lambda names: names is None or "unknown" in names
+    if unreadable(still_on_seen) or unreadable(still_on_now):
+        return True
+    return set(still_on_seen) != set(still_on_now)
 
 
 @dataclass(frozen=True)
@@ -133,7 +150,8 @@ class AiPorts:
     usage: object             # .month_to_date(company_id, month, user_id=None) -> millicents; .append(UsageRow)
     prices: object            # .get(provider, model) -> Price or None
     key: object               # .has_key() -> bool (an AiKeyStore for the company)
-    local_agents: object = None   # .status(provider) -> FOUND_SIGNED_IN / FOUND_NOT_SIGNED_IN / NOT_FOUND (prompt 11)
+    local_agents: object = None   # .status(provider) -> FOUND_SIGNED_IN / FOUND_NOT_SIGNED_IN / NOT_FOUND (prompt 11);
+    #                               .still_on(provider) -> the tools still on, or None when unread (prompt 15)
 
 
 class UnpricedCall(ValueError):
@@ -199,6 +217,11 @@ class InMemorySettings:
     def get(self, company_id):
         return self.by_company.get(company_id, AiSettings())
 
+    def clear_codex_tick(self, company_id):
+        """Forget the Admin's tick on the Codex warning (build prompt 15, Part B): Codex changed since it was given.
+        Stand-in only: the real write goes through the AI settings service, audit-logged, with the schema lane."""
+        self.by_company[company_id] = replace(self.get(company_id), **NO_CODEX_TICK)
+
 
 @dataclass
 class InMemoryUsage:
@@ -249,11 +272,16 @@ SEED_PRICES = {
 
 @dataclass
 class InMemoryLocalAgents:
-    """provider code -> status, as this computer would answer; a provider not listed is not found."""
+    """provider code -> status, as this computer would answer; a provider not listed is not found. `tools_on`:
+    provider code -> the tools still on (prompt 15); a provider not listed has a list that can't be read."""
     statuses: dict = field(default_factory=dict)
+    tools_on: dict = field(default_factory=dict)
 
     def status(self, provider):
         return self.statuses.get(provider, NOT_FOUND)
+
+    def still_on(self, provider):
+        return self.tools_on.get(provider)
 
 
 @dataclass

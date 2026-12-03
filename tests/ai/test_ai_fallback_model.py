@@ -51,7 +51,8 @@ def test_a_read_and_a_fallback_model_per_provider():
 
 @pytest.mark.parametrize("provider", PROVIDER_CODES)
 def test_choosing_a_provider_sets_its_two_models(provider):
-    tick = {"accepted_by": 1, "accepted_at": "2026-12-02T21:00:00+00:00"} if provider == "codex_local" else {}
+    tick = {"accepted_by": 1, "accepted_at": "2026-12-02T21:00:00+00:00",
+            "still_on_seen": ("unified_exec",)} if provider == "codex_local" else {}
     chosen = choose_provider(AiSettings(), provider, **tick)            # Codex needs the tick (prompt 13)
     assert (chosen.provider, chosen.model, chosen.fallback_model) == (provider, *MODEL_CHOICES[provider])
 

@@ -5,7 +5,9 @@ sentence. Order: who may use it first (rule 10: the real `authorize` for `ai.use
 Admin chose (none by default, build prompt 10), then the company's switches, the key, the paid plan, the model and price, and the two caps. A refusal means no provider call is made.
 For Claude Code on this computer (build prompt 11) the key check is replaced by this computer's answer (the
 local_agents port): not found or not signed in is refused with a fixed sentence; no key is looked at. Codex on this
-computer (build prompt 13) is also refused until the Admin's tick on its warning is recorded.
+computer (build prompt 13) is also refused until the Admin's tick on its warning is recorded, and (build prompt 15)
+when the tools still on differ from the list the Admin saw: the tick is then cleared, so it stays refused until an
+Admin ticks again.
 
 The context must already have origin Agent (the person it acts for, limited to AGENT_ALLOWED). This module does not
 switch a context's origin: the repo allows that only through ServiceContext's own methods (static rule, section 13),
@@ -19,7 +21,7 @@ from dataclasses import dataclass
 from modules.ai.codex_agent import CODEX_NOT_FOUND, CODEX_NOT_SIGNED_IN
 from modules.ai.local_agent import LOCAL_NOT_FOUND, LOCAL_NOT_SIGNED_IN
 from modules.ai.ports import (FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, LOCAL_PROVIDERS, MILLICENTS_PER_CENT, NOT_FOUND,
-                              PROVIDER_CODES, UsageRow)
+                              PROVIDER_CODES, UsageRow, codex_changed)
 from modules.services.authz import authorize
 from modules.services.errors import PermissionDeniedError
 
@@ -34,6 +36,8 @@ NOT_PAID = "The AI key is not confirmed as a paid plan, so no company files are 
 NO_MODEL = "No AI model is chosen. An Admin can choose one in Settings > Connections."
 NO_PRICE = "The AI price for this model is not set, so the spending cap cannot be checked."
 CODEX_NOT_ACCEPTED = "Codex needs an Admin to tick \"I understand\" on its warning on the AI settings page."
+CODEX_CHANGED = ("Codex changed since an Admin approved it. An Admin must review the warning again on the AI settings "
+                 "page.")
 COMPANY_CAP ="The company's AI spending cap for this month is reached."
 PERSON_CAP = "Your AI spending cap for this month is reached."
 
@@ -67,6 +71,9 @@ def check_before_read(context, ports, estimated_cost):
             if status == FOUND_NOT_SIGNED_IN:
                 return GateResult(False, CODEX_NOT_SIGNED_IN if codex else LOCAL_NOT_SIGNED_IN)
             return GateResult(False, CODEX_NOT_FOUND if codex else LOCAL_NOT_FOUND)
+        if codex and codex_changed(settings.codex_risk_still_on, agents.still_on(settings.provider)):
+            ports.settings.clear_codex_tick(context.company_id)   # asks again until an Admin ticks (prompt 15)
+            return GateResult(False, CODEX_CHANGED)
     elif not ports.key.has_key():
         return GateResult(False, NO_KEY)
     if not settings.paid_plan_confirmed:
