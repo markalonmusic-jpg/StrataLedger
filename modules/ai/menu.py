@@ -20,7 +20,8 @@ records", and whether its result leaves the computer (sent to the provider). For
 5. The result keeps only the item's output fields, then the removal list (O15) is applied: tax IDs, bank and card
    numbers, passwords, keys, sign-in details, audit log content and per-person wages or burden never come back, by
    field name and by what the text looks like. Internal ids never leave (keys starting "_", or ending "_id").
-   Money is a decimal string, dates "YYYY-MM-DD", at most 50 rows with "and N more".
+   Money is a decimal string, dates "YYYY-MM-DD", at most 50 rows with "and N more". Every result carries the app's
+   own counts, and a list's carries its totals over exactly the rows the person may see (build prompt 22).
 A refused item returns the sentence the person would see, for the model to repeat.
 """
 import re
@@ -157,6 +158,11 @@ MENU = _items(
 assert len(MENU) == 15
 DOCUMENT_PERMISSIONS = (("VCH-", "ap.view"), ("BILL-", "ap.view"), ("INV-", "ar.view"), ("PO-", "po.view"))
 REPORT_PERMISSIONS = {"financial": "report.financial", "job_cost": "report.job_cost"}
+# Items whose envelope carries the app's totals of its money fields (build prompt 22, Part A). run_report brings its
+# own total lines and get_document its own total; pick_report has no figures.
+TOTALLED_ITEMS = frozenset({"find_vendor", "find_customer", "find_job", "job_cost_summary", "list_open_bills",
+                            "list_open_invoices", "list_purchase_orders", "list_uncleared_payments",
+                            "list_unmatched_bank_lines"})
 # Items whose rows a person limited to assigned jobs sees only for their jobs (build prompt 20, owner).
 OWN_JOBS_ITEMS = frozenset({"list_open_bills", "list_open_invoices", "list_purchase_orders", "get_document"})
 # The menu's codes that project scope applies to (permissions.PROJECT_SCOPED; a test keeps the two in step).
@@ -269,10 +275,27 @@ def run_item(context, ai_ports, menu_ports, name, args):
     result = {"item": item.name, "rows": shaped[:ROW_LIMIT], "more": max(0, len(shaped) - ROW_LIMIT)}
     if result["more"]:
         result["note"] = f"and {result['more']} more"
+    result["count"] = {"shown": len(result["rows"]), "not_shown": result["more"], "all": len(shaped)}
+    if item.name in TOTALLED_ITEMS:
+        result["totals"] = totals(item, rows, removal)
     if item.name == "run_report":
         result["report"] = menu_ports.reports.kind_of(args["report"])[0]
         result["settings"] = {k: v for k, v in args.items() if k != "report"}
     return {"ok": True, "result": result}
+
+
+def totals(item, rows, removal=ALWAYS_REMOVED):
+    """The app's own totals (build prompt 22, Part A): for each money field of a row, the sum over exactly the rows
+    the person may see (after job scope, every one of them, including any past the 50 shown), as a decimal string.
+    The model is told to use these, never to add up figures itself."""
+    found = {}
+    for name in item.money:
+        if name not in item.outputs or is_removed(name, removal):
+            continue
+        values = [row[name] for row in rows if isinstance(row.get(name), int) and not isinstance(row[name], bool)]
+        if values:
+            found[name] = money_text(sum(values))
+    return found
 
 
 def _own_jobs(context, item, rows):

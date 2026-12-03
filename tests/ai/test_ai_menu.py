@@ -230,6 +230,37 @@ def test_a_person_with_no_job_view_is_not_limited_here(world):
     assert len(rows(books.run("list_open_bills", {}))) == 4
 
 
+# --- The app's own totals and counts (build prompt 22, Part A) --------------------------------------------------------
+
+def test_a_list_carries_the_apps_count_and_totals(books):
+    result = books.run("list_open_bills", {})["result"]
+    assert result["count"] == {"shown": 4, "not_shown": 0, "all": 4}
+    assert result["totals"] == {"amount": "7295.00", "open_amount": "7295.00"}      # the owner's 7,295.00
+
+
+def test_totals_cover_only_the_rows_the_person_may_see(world):
+    result = assigned(world).run("list_open_bills", {})["result"]
+    assert result["count"]["all"] == 2
+    assert result["totals"] == {"amount": "5005.00", "open_amount": "5005.00"}      # 4605.00 + their 400.00 part
+
+
+def test_totals_include_rows_past_the_fifty_shown(world):
+    result = Books(world, extra_bills=61).run("list_open_bills", {"vendor": "Acme Lumber"})["result"]
+    assert result["count"] == {"shown": 50, "not_shown": 12, "all": 62}
+    assert result["totals"]["amount"] == "10723.30"                                  # 4605.00 + 61 bills
+
+
+def test_job_cost_and_the_other_lists_carry_totals_and_reports_bring_their_own(books):
+    costs = books.run("job_cost_summary", {"job": "J-1001"})["result"]
+    assert costs["totals"] == {"budget": "60000.00", "committed": "52000.00", "actual": "41000.00",
+                               "variance": "19000.00"}
+    assert books.run("list_open_invoices", {})["result"]["totals"]["open_amount"] == "48625.00"
+    report = books.run("run_report")["result"]
+    assert "totals" not in report and report["rows"][-1] == {"line": "Gross profit", "amount": "21500.00"}
+    assert report["count"]["all"] == 3
+    assert "totals" not in books.run("get_document")["result"]
+
+
 # --- The records switch --------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", sorted(MENU.MENU))
