@@ -148,7 +148,19 @@ class ThisComputer:
     the company, but the answer comes from here, so a company file opened on a computer without the tool gets
     "Not found" and the gate makes no call. Each agent is asked separately (Claude Code, and Codex from build prompt
     13). A signed-in answer is kept for this run of the app; any other answer is asked again next time, so signing in
-    needs no restart. `refresh()` forgets them (the settings page, later). `detector` alone is Claude Code's only."""
+    needs no restart. `detector` alone is Claude Code's only.
+
+    When agents are checked (build prompt 16, Part B): the app builds its port with `at_app_start()`, which detects
+    every agent at once; the AI settings page will call `refresh()`, which forgets the kept answers for Claude Code
+    and Codex and detects them again, so an Admin who updates Codex during a session can re-check without
+    restarting. A changed list of Codex tools still on then clears the Admin's tick at the next read (gate, prompt
+    15). The page's button is a view, for the design lane later."""
+
+    @classmethod
+    def at_app_start(cls, detector=None, *, detectors=None):
+        computer = cls(detector, detectors=detectors)
+        computer.check_all()
+        return computer
 
     def __init__(self, detector=None, *, detectors=None):
         if detectors is None:
@@ -177,8 +189,14 @@ class ThisComputer:
             self._signed_in[provider] = found
         return found
 
+    def check_all(self):
+        """Every agent's answer now, provider code -> Detection (a kept signed-in answer is not asked again)."""
+        return {provider: self.detection(provider) for provider in self._detectors}
+
     def refresh(self):
+        """Forget the kept answers and detect every agent again; returns check_all()'s answers for the page."""
         self._signed_in.clear()
+        return self.check_all()
 
 
 class ClaudeCodeReader(ReaderProvider):

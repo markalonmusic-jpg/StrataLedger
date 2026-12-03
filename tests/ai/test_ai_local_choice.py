@@ -91,9 +91,8 @@ def test_this_computer_keeps_a_signed_in_answer_and_asks_again_otherwise():
     assert computer.status(LOCAL) == NOT_FOUND
     assert computer.status(LOCAL) == FOUND_SIGNED_IN and computer.status(LOCAL) == FOUND_SIGNED_IN
     assert answers == []
-    computer.refresh()
-    with pytest.raises(IndexError):                                         # refresh asks again
-        computer.status(LOCAL)
+    with pytest.raises(IndexError):                                         # refresh asks again, at once (prompt 16)
+        computer.refresh()
 
 
 def test_this_computer_knows_no_other_local_agent():

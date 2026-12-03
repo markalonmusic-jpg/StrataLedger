@@ -280,6 +280,48 @@ def test_claude_code_is_not_asked_about_a_list(setup):
     assert gate.check_before_read(context, ports, 1).ok
 
 
+class Agents:
+    """Detectors for both agents on this computer that count their runs; Codex's answer can change (an update)."""
+
+    def __init__(self, codex_tools=SEEN):
+        self.runs, self.codex_tools = [], codex_tools
+
+    def detectors(self):
+        return {"claude_code_local": lambda: self.runs.append("claude") or L.Detection(FOUND_SIGNED_IN, "2.1.332"),
+                CODEX: lambda: self.runs.append("codex") or L.Detection(FOUND_SIGNED_IN, "0.173.0", self.codex_tools)}
+
+
+def test_both_agents_are_detected_at_app_start_and_a_signed_in_answer_is_kept():
+    agents = Agents()
+    computer = L.ThisComputer.at_app_start(detectors=agents.detectors())
+    assert sorted(agents.runs) == ["claude", "codex"]
+    assert computer.status(CODEX) == computer.status("claude_code_local") == FOUND_SIGNED_IN
+    assert computer.still_on(CODEX) == SEEN and sorted(agents.runs) == ["claude", "codex"]   # kept for the session
+
+
+def test_refresh_detects_both_agents_again_and_returns_their_answers():
+    agents = Agents()
+    computer = L.ThisComputer.at_app_start(detectors=agents.detectors())
+    agents.codex_tools = SEEN + ("apps",)                                # Codex updated during the session
+    assert computer.still_on(CODEX) == SEEN                              # not seen until a refresh
+    answers = computer.refresh()
+    assert sorted(agents.runs) == ["claude", "claude", "codex", "codex"]
+    assert set(answers) == {"claude_code_local", CODEX} and answers[CODEX].still_on == SEEN + ("apps",)
+    assert computer.still_on(CODEX) == SEEN + ("apps",) and len(agents.runs) == 4
+
+
+def test_a_changed_tool_list_after_refresh_clears_the_tick(codex):
+    context, ports = codex
+    agents = Agents()
+    ports = replace(ports, local_agents=L.ThisComputer.at_app_start(detectors=agents.detectors()))
+    assert gate.check_before_read(context, ports, 1).ok
+    agents.codex_tools = SEEN + ("apps",)                                # an update mid-session
+    assert gate.check_before_read(context, ports, 1).ok                  # the kept answer until a refresh
+    ports.local_agents.refresh()
+    assert gate.check_before_read(context, ports, 1).refusal == gate.CODEX_CHANGED
+    assert ports.settings.get(context.company_id).codex_risk_accepted_by is None
+
+
 def test_this_computer_reports_the_tools_still_on():
     computer = L.ThisComputer(detectors={CODEX: lambda: L.Detection(FOUND_SIGNED_IN, "0.173.0", SEEN)})
     assert computer.still_on(CODEX) == SEEN
