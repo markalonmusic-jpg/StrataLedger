@@ -4,6 +4,7 @@ Approvals in posting (step 4) are tested in tests/test_ledger_approvals.py; here
 approval is refused until it has one. Reversals and auto-reversal (step 5) are in tests/test_ledger_reversals.py;
 rounding and document entries (step 6) are in tests/test_ledger_rounding.py.
 """
+from tests.ledger_helpers import DOC_AREA
 import dataclasses
 import re
 import sqlite3
@@ -87,7 +88,7 @@ def document_draft(env, ctx=None, *, source, entry_date="2026-03-15", entry_line
     if source in ledger.ROUNDING_SOURCES:
         kwargs.setdefault("source_rows", [2, 3])
     with write_transaction(ctx.company_db_path, ctx) as conn:
-        return ledger.create_document_entry(conn, ctx, source=source, entry_date=entry_date,
+        return ledger.create_document_entry(conn, ctx, source=source, lock_area_code=DOC_AREA.get(source), entry_date=entry_date,
                                             lines=entry_lines if entry_lines is not None else lines(env),
                                             **kwargs)["entry_id"]
 
@@ -389,6 +390,16 @@ def test_the_default_provider_refuses(monkeypatch):
 
 # --- anything that needs an approval is refused until it has one (R20; tests/test_ledger_approvals.py) -----
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it
+# writes Capture inbox drafts). These tests check what happens to an agent-origin entry, so they give the code
+# back for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
+@pytest.mark.usefixtures("agent_may_create")
 def test_an_agent_drafted_entry_waits_for_the_approval_step(env, ctx):
     entry_id = draft(env, ctx_for(env, "Agent"))
     refused(env, lambda: ledger.post_journal_entry(ctx, entry_id, confirm=True), PostingError, APPROVAL_MESSAGE)

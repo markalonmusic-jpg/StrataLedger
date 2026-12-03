@@ -51,7 +51,7 @@ ROLES = {
         "sensitive": ["period.reopen", "year.reopen", "je.approve", "bill.approve", "bill.override_match",
                       "payment.approve", "payment.release_hold", "po.approve", "payapp.approve", "asset.approve",
                       "import.approve", "payroll.view", "view.tax_ids", "view.bank_details", "audit.view",
-                      "ledger.verify"],
+                      "ledger.verify", "bank.unreconcile"],
         "scope": "All",
     },
     "Accountant": {
@@ -87,7 +87,7 @@ ROLES = {
     "Project Manager": {
         "levels": _row(vendors_ap="View", purchasing="Standard", inventory="View", projects_crm="Standard",
                        pay_applications="Standard", time="Standard", reports="Standard"),
-        "extra": ["project.manage"],
+        "extra": ["project.manage", "project.create"],  # project.create: owner 2026-12-01 15:20
         "sensitive": ["bill.approve", "po.approve", "subcontract.approve", "change_order.approve", "time.approve"],
         "scope": "Assigned",
         "construction_only": True,
@@ -138,9 +138,13 @@ def codes_for_level(module, level):
     return codes
 
 
+# Owner 2026-12-02 07:15: every role that can sign in holds the assistant's Capture inbox draft code, Viewer included.
+EVERY_ROLE = ("capture.draft",)
+
+
 def permissions_for(role_code):
     role = ROLES[role_code]
-    codes = set(role["extra"]) | set(role["sensitive"])
+    codes = set(role["extra"]) | set(role["sensitive"]) | set(EVERY_ROLE)
     for module, level in role["levels"].items():
         codes |= set(codes_for_level(module, level))
     return codes

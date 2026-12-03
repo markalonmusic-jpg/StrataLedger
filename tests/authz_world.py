@@ -160,9 +160,12 @@ class World:
 
     # --- contexts ----------------------------------------------------------------
     def ctx(self, user_id, company, origin="Human"):
+        # An 'Agent' context carries a run id, as ServiceContext.as_agent gives one (owner 2026-12-02 07:15: an 'Agent'
+        # row names its run); run 1 stands in for the assistant's run in the test world.
         return ServiceContext(
             user_id=user_id, company_id=self.company_id(company), origin=origin,
             company_db_path=str(self.path(company)), master_db_path=str(self.master),
+            agent_run_id=1 if origin == "Agent" else None,
         )
 
 
@@ -176,6 +179,11 @@ class _Conn:
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        # Setup is a person's own transaction: as its connection's first change it clears a run id an earlier
+        # assistant transaction left in a company file's stamp (G4; agent_writer would otherwise still name it).
+        # Only when one is left: a plain read (rows()) must not take the write lock.
+        if "agent_run_id" in {row[1] for row in self.conn.execute("PRAGMA table_info(audit_context)")} and                 self.conn.execute("SELECT agent_run_id FROM audit_context WHERE id = 1").fetchone()[0] is not None:
+            self.conn.execute("UPDATE audit_context SET origin = NULL, agent_run_id = NULL WHERE id = 1")
         return self.conn
 
     def __exit__(self, exc_type, exc, tb):

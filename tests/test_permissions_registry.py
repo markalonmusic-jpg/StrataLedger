@@ -36,7 +36,7 @@ def test_agent_allowed_is_exactly_the_decided_list():
     expected = (
         {c for c in p.PERMISSIONS if c.endswith(".view")}
         | {c for c in p.PERMISSIONS if c.startswith("report.") and c != "report.export"}
-        | {"ai.use", "import.run", "invoice.create", "bill.create", "je.create", "credit_memo.create"}
+        | {"ai.use", "import.run", "capture.draft"}  # owner 2026-12-01 20:40: the four create codes came off
     ) - {c for c, perm in p.PERMISSIONS.items() if perm.is_sensitive}
     assert set(p.AGENT_ALLOWED) == expected
 

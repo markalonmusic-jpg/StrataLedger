@@ -55,6 +55,10 @@ def _insert_period(conn, start, end, *, name=None, closed=False):
     ).fetchone()[0]
 
 
+# Area 13: a Payment or Import document entry names its lock area (its service knows the side or the file).
+DOC_AREA = {"Payment": "payments_received", "Import": "journal_entries"}
+
+
 def ensure_period(conn, entry_date):
     """Return the period covering entry_date, adding contiguous month periods if needed."""
     row = conn.execute(
@@ -126,7 +130,7 @@ def make_account(conn, code, **columns):
 def make_entry(conn, lines, *, entry_date="2026-03-15", period_id=None, created_by=USER, **columns):
     period_id = period_id or ensure_period(conn, entry_date)
     values = {"entry_date": entry_date, "period_id": period_id, "description": "test",
-              "created_by": created_by, **columns}
+              "created_by": created_by, "lock_area_code": "journal_entries", **columns}
     entry_id = conn.execute(
         f"INSERT INTO journal_entry ({', '.join(values)}) VALUES ({', '.join('?' * len(values))}) "
         "RETURNING entry_id",
@@ -192,8 +196,9 @@ def make_reversal(conn, original_id, reason, *, entry_date="2026-03-16", period_
         note = f"test {reason.lower()}"
     reversal_id = conn.execute(
         "INSERT INTO journal_entry (entry_date, period_id, reverses_entry_id, reversal_reason, reversal_note, "
-        "created_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING entry_id",
-        (entry_date, period_id, original_id, reason, note, USER),
+        "created_by, lock_area_code) VALUES (?, ?, ?, ?, ?, ?, (SELECT lock_area_code FROM journal_entry "
+        "WHERE entry_id = ?)) RETURNING entry_id",
+        (entry_date, period_id, original_id, reason, note, USER, original_id),
     ).fetchone()[0]
     if lines is None:
         lines = [
@@ -254,8 +259,8 @@ def make_invoice(conn, *, itype="Invoice", ledger_side=None, contact_id=None, li
     ).fetchone()[0]
     for quantity, price in lines:
         conn.execute(
-            "INSERT INTO invoice_line (invoice_id, quantity, unit_price_cents) VALUES (?, ?, ?)",
-            (invoice_id, quantity, price),
+            "INSERT INTO invoice_line (invoice_id, quantity, unit_price_hundredth_cents) VALUES (?, ?, ?)",
+            (invoice_id, quantity, price * 100),  # `price` is in cents; the column holds hundredths of a cent
         )
     path = {"Draft": [], "Sent": ["Sent"], "Paid": ["Sent", "Paid"], "Void": ["Sent", "Void"],
             "Covered by advance": ["Covered by advance"]}[status]

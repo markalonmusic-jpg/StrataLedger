@@ -70,7 +70,7 @@ def close_months(ctx, *numbers, year="FY2027"):
 def draft_entry(ctx, entry_date, period_name):
     conn = raw(ctx)
     try:
-        conn.execute("INSERT INTO journal_entry (entry_date, period_id, created_by) VALUES (?, ?, 1)",
+        conn.execute("INSERT INTO journal_entry (entry_date, period_id, created_by, lock_area_code) VALUES (?, ?, 1, 'journal_entries')",
                      (entry_date, pid(ctx, period_name)))
         conn.commit()
     finally:
@@ -248,7 +248,7 @@ def _post_into(ctx, period_name, entry_date):
     conn = raw(ctx)
     try:
         account = q(ctx, "SELECT account_id FROM account WHERE is_postable = 1 LIMIT 2")
-        entry = conn.execute("INSERT INTO journal_entry (entry_date, period_id, created_by) VALUES (?, ?, 1) "
+        entry = conn.execute("INSERT INTO journal_entry (entry_date, period_id, created_by, lock_area_code) VALUES (?, ?, 1, 'journal_entries') "
                              "RETURNING entry_id", (entry_date, pid(ctx, period_name))).fetchone()[0]
         conn.execute("INSERT INTO journal_line (entry_id, account_id, debit_cents, credit_cents) VALUES (?, ?, 100, 0)",
                      (entry, account[0]["account_id"]))

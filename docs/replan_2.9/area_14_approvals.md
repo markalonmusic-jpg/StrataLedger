@@ -582,3 +582,56 @@ covering limit (MR4, Area 18 §2: approve codes are explicit grants); the page w
 - **Amendment 2026-11-25 (pointer, Area 19 draft): 'Payroll import' row.** Area 19 reviews the exact mapped rows through a stored `review_digest` (always on); when this row is ON the entry posts on final approval, and any row, mapping or batch change after review voids the review and the approval (Area 19 §5). Planning proposal, owner may revise.
 
 - **Amendment 2026-11-25 (pointer, Area 21 draft; Planning reading, owner may correct): row version.** `row_version` and the stale-save refusal are Area 21 §3 (`tx.update_versioned`, `StaleVersionError`, mapped to `conflict`; insert-only tables exempt). Applies to `approval_kind`, `approval_policy` and `approval_request` (Area 21 §3).
+- **Amendment 2026-12-02 (owner 2026-12-01 20:40; "AI and vendor enablers" part 2): assistant auto-post.** A new
+  Company control, OFF by default (`ai_setting.assistant_auto_post`, with `assistant_auto_post_limit_cents`, default
+  $500.00 per entry): an entry with origin 'Agent' whose checks all pass may post by itself, shown "Posted by assistant"
+  and listed in a "Posted by assistant" review list. Guards when the assistant posts by itself (the writer in
+  `audit_context` is 'Agent'): the control must be on (`journal_entry_post_agent_control_off`) and the entry's total
+  within the limit (`journal_entry_post_agent_over_limit`). A person posting an 'Agent' entry after their OK on the
+  preview is the O5 approval path, not auto-post, and these two don't apply. For every entry: Area 13's open, unlocked period rule;
+  "never when the approval matrix would require approval" stays in the service; an 'Agent' origin is fixed from
+  creation and no entry becomes 'Agent' later (`journal_entry_agent_origin_frozen`); the assistant never approves
+  (`approval_action_never_by_agent`) and never pays (`payment_never_by_agent_*`, `pay_run_never_by_agent_*`, and no
+  'Agent' entry with source Payment). "The assistant never approves or pays" reads the writer's origin from
+  `audit_context`, which `tx.py` sets. Example: a $240.00 vendor bill whose checks all pass posts by itself; a $610.00
+  bill waits in the Capture inbox for a person.
+- **Amendment 2026-12-02 (owner 07:15):** `journal_entry_post_agent_bank_account` and
+  `bank_statement_match_never_agent` refuse only the assistant's own (automatic) post or match; a person posting a
+  reviewed 'Agent' entry is not refused by them.
+- **Amendment 2026-12-02 (verifier findings on 579beba, owner 09:10; rules already decided):**
+  - A journal entry is never replaced: `journal_entry_no_replace_insert` and `_update` refuse an INSERT OR REPLACE or
+    UPDATE OR REPLACE that would collide with another entry on its id, entry number, chain hash or one-reversal-per-kind
+    key (the statement-line approach). A replace removed the old row without the delete or lock guards firing, so it
+    could relabel an entry's origin (Agent to Human or back) or turn a posted entry back into a draft.
+  - Under the assistant's writer (`audit_context.origin` 'Agent') an entry is made and posted only with origin 'Agent'
+    (`journal_entry_agent_writer_insert`, `_post`): a person's entry, or a payment's, never posts under it. Example: a
+    $610.00 'Agent' draft with auto-post off still waits for a person; relabelling it is refused, and the assistant
+    cannot post a 'Human' entry either.
+  - The assistant never approves: its writer cannot change or remove an `approval_action`
+    (`approval_action_never_by_agent_update`, `_delete`) or change an `approval_limit` (Area 18 amendment of the same
+    date).
+- **Amendment 2026-12-02 (owner answers 10:15, the OWNER? items of ae25bcb):** an approval request's status changes
+  only by a person's decision. The assistant's writer submits a request only as 'Pending'
+  (`approval_request_pending_by_agent_insert`) and never approves, rejects or reopens one
+  (`approval_request_status_never_by_agent`). It may only cancel a 'Pending' or 'Approved' request, never a person's
+  rejection.
+  No request is replaced, by anyone (`approval_request_no_replace_insert`, `_update`): a replace would delete it
+  without `approval_request_no_delete` firing and could turn a decided request back into a pending one.
+- **Amendment 2026-12-02 (owner answers 11:25, decisions v172):** when the assistant edits an entry because its
+  user asked it to, the edit goes through the approval process again: the approvals service cancels the old request
+  (R15), the only status change the assistant's writer may make, and the entry is submitted again as a new 'Pending'
+  request. Every other `approval_request` column is read-only under the assistant's writer
+  (`approval_request_columns_never_by_agent`): `chain_json`, `amount_cents` and the rest; `completed_at` moves only
+  with that cancel. A changed entry amount cancels the request and raises a new one; it never edits the old one.
+  People's normal paths (the approvals service) are unchanged.
+- **Amendment 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes an
+  `approval_policy` (`approval_policy_never_by_agent_*`). It writes `journal_line` rows only on its own draft entries
+  (origin 'Agent', not posted): never on a person's entry or a posted one, never moving a line between entries, and
+  never onto an existing line id (`journal_line_agent_own_draft_*`; a replace write would delete another entry's
+  line). A person still edits any draft's lines, the assistant's preview included. Project scope and the use of
+  approval limits stay in the service layer.
+- **Amendment 2026-12-02 (owner, decisions v175):** a journal line is never replaced, by anyone
+  (`journal_line_no_replace_insert`, `_update`): an insert onto an existing line id, or an UPDATE OR REPLACE moving a
+  line onto one, is refused, so an INSERT OR REPLACE can no longer delete a posted line without the posted-line locks
+  firing (the `journal_entry` approach of ae25bcb). The assistant's writer also never inserts, updates or deletes an
+  `approval_step` (`approval_step_never_by_agent_*`); people keep the approvals and company setup services.

@@ -230,6 +230,9 @@ def test_starter_roles_are_seeded_from_the_approved_table(world, master):
     roles = {r["role_code"]: r["project_scope"] for r in rows_in(path, "SELECT role_code, project_scope FROM role")}
     assert set(roles) == {"Admin"} | set(rt.ROLES)
     assert roles["Project Manager"] == "Assigned" and roles["Controller"] == "All"
+    pm = {r["permission_code"] for r in rows_in(
+        path, "SELECT permission_code FROM role_permission WHERE role_code = 'Project Manager'")}
+    assert {"project.create", "project.manage"} <= pm  # owner 2026-12-01 15:20
     for role in rt.ROLES:
         granted = {r["permission_code"] for r in rows_in(
             path, "SELECT permission_code FROM role_permission WHERE role_code = ?", (role,))}

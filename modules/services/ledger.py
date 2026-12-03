@@ -94,6 +94,11 @@ ROUNDING_MEMO = "Rounding (1 cent)"
 # Saved only with origin Import, so they always need one human review (CLAUDE.md section 0, R18, R55). Typed opening
 # balances are Conversion entries too (R55).
 IMPORTER_SOURCES = ("Import", "Payroll", "Conversion")
+# Area 13: the lock area each source posts under when its service does not name one. A Payment entry (its side) and an
+# Import entry (what was imported) have no default: their service passes the area, or the entry cannot post.
+MANUAL_AREA = "journal_entries"
+SOURCE_AREA = {"Invoice": "invoices_credit_memos", "Bill": "bills_vendor_credits", "Payroll": "payroll",
+               "Deferral": MANUAL_AREA, "Completion": MANUAL_AREA, "Conversion": MANUAL_AREA}
 LINE_FIELDS = ("account_id", "debit_cents", "credit_cents", "memo", "contact_id", "project_id", "cost_code_id",
                "external_ref")
 STATES = ("draft", "posted")
@@ -430,9 +435,9 @@ def create_entry(context, *, entry_date, lines=(), description=None, reference=N
         cleaned = check_lines(conn, lines)
         entry_id = conn.execute(
             "INSERT INTO journal_entry (entry_date, period_id, reference, description, source, created_by, origin, "
-            "auto_reverse_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING entry_id",
+            "auto_reverse_date, lock_area_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING entry_id",
             (entry_date, resolved, reference, description, source, context.user_id, context.origin,
-             auto_reverse_date)).fetchone()[0]
+             auto_reverse_date, MANUAL_AREA)).fetchone()[0]
         _insert_lines(conn, entry_id, cleaned)
     return entry_id
 
@@ -514,7 +519,7 @@ def delete_entry(context, entry_id):
 # --- Document entries: the one narrow path (audit design section 13, R50, R54) ----------------------------------
 
 def create_document_entry(conn, context, *, source, entry_date, lines, description=None, reference=None,
-                          source_rows=None, post=False, exempt_from_approval=False):
+                          source_rows=None, post=False, exempt_from_approval=False, lock_area_code=None):
     """Save (and with post=True, post) a document, import, payroll or conversion entry inside the caller's write
     transaction, so the document and its entry are written together or not at all.
 
@@ -531,6 +536,10 @@ def create_document_entry(conn, context, *, source, entry_date, lines, descripti
     the existing group on the same account that that opening line started. Importers cannot set it.
     exempt_from_approval is only for an allocation's application entry (R59, payments.py; a static test fixes
     the caller): it is a system consequence of the allocation, like the R47 automatic reversal.
+
+    lock_area_code is the Close-screen area the entry is locked under (Area 13). Invoice, Bill, Payroll, Deferral,
+    Completion and Conversion entries default to their own area; a Payment or Import entry names it (its service
+    knows the side or what was imported), or the entry is saved without one and cannot be posted.
 
     Returns {'entry_id', 'entry_number' (None unless posted), 'rounding_cents'}: the difference (debits - credits)
     the rounding line balanced, 1 (a 1-cent credit), -1 (a 1-cent debit) or 0.
@@ -552,15 +561,20 @@ def create_document_entry(conn, context, *, source, entry_date, lines, descripti
         source_rows = _source_rows(source_rows)
     description, reference = _text(description, "description"), _text(reference, "reference")
     _iso_date(entry_date, "date")
+    lock_area_code = lock_area_code or SOURCE_AREA.get(source)
+    if lock_area_code is not None and conn.execute("SELECT 1 FROM lock_area WHERE area_code = ?",
+                                                   (lock_area_code,)).fetchone() is None:
+        raise ValidationError(f"'{lock_area_code}' is not a lock area")
     period_id = _open_period(conn, entry_date, None)
     clearing, lines = _clearing_requests(conn, lines, source)
     cleaned = check_lines(conn, lines)
     _check_clearing_groups(conn, clearing, cleaned)
     stored, difference = _rounded(conn, source, cleaned, _entry_label(reference, entry_date, source_rows))
     entry_id = conn.execute(
-        "INSERT INTO journal_entry (entry_date, period_id, reference, description, source, created_by, origin) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING entry_id",
-        (entry_date, period_id, reference, description, source, context.user_id, context.origin)).fetchone()[0]
+        "INSERT INTO journal_entry (entry_date, period_id, reference, description, source, created_by, origin, "
+        "lock_area_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING entry_id",
+        (entry_date, period_id, reference, description, source, context.user_id, context.origin,
+         lock_area_code)).fetchone()[0]
     _apply_clearing(conn, clearing, _insert_lines(conn, entry_id, stored))
     number = None
     if post:
@@ -1000,11 +1014,11 @@ def _insert_reversal(conn, context, target, target_number, kind, *, entry_date, 
     try:
         reversal_id = conn.execute(
             "INSERT INTO journal_entry (entry_date, period_id, reference, description, source, created_by, origin, "
-            "reverses_entry_id, reversal_reason, reversal_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "reverses_entry_id, reversal_reason, reversal_note, lock_area_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "RETURNING entry_id",
             (entry_date, period_id, target["reference"],
              _reversal_description(kind, target_number, target["description"]), target["source"], context.user_id,
-             origin, target["entry_id"], kind, note)).fetchone()[0]
+             origin, target["entry_id"], kind, note, target["lock_area_code"])).fetchone()[0]
     except sqlite3.IntegrityError:
         # Lost the race for the slot (another Void or Correction committed after the plan's check): say so.
         # Anything else is a real database error, left to write_transaction (R35).

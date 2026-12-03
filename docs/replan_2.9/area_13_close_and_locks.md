@@ -83,6 +83,7 @@ Credit card, plus `company_settings.undeposited_funds_acct_id`; this replaces "B
 ### 1.2 Decided
 
 - Partial locks as in close.html: full period (L1, B1) plus area locks plus account locks (planning log 16:27).
+- **Amendment 2026-12-01 (owner 01:20 Q2, Q5):** locks are also enforced in the database by guard triggers on posting (section 1.4); every journal entry stores `lock_area_code`, set by its posting service.
 - Nothing is locked unless a person sets it; who, when and why audited; checked by every posting service; a post,
   void or reversal touching a locked account or area is refused, never moved to another period (R48 style).
 - Posting rule (11-14 1:00 PM; C56): a transaction dated in the period is refused if its document area is
@@ -218,7 +219,7 @@ Callers and their area (registry in `period_locks.py`; each area's own service a
 | `custom_fields.set_value` on a posted invoice or bill | Invoices and credit memos / Bills and vendor credits | none (Q6 A) |
 | attachment removal on a posted document (area 18 O6) | the document's area | none (Q6 A) |
 
-No trigger backstop for partial locks (H4: workflow rules in services). The closed-period trigger stays as the
+~~No trigger backstop for partial locks (H4: workflow rules in services).~~ **Amended 2026-12-01 (owner 00:20 and 01:20 Q5; Q-X4: H4 covers workflow only):** the database also refuses a post into a locked area, a post to an account locked for the period, a post dated on or before `company_settings.books_closed_through` (the Special cutoff), and a post to an inactive account (reversals included); the services still check first. These are guard triggers on `journal_entry` (`journal_entry_post_refuse_no_area`, `_locked_area`, `_locked_account`, `_after_cutoff`, `_inactive_account`); the area is `journal_entry.lock_area_code`, set by the posting service (`ledger.py`; `payments.py` by side; an Import names its own, with no default) and copied by a reversal; a post with no area is refused. The closed-period trigger stays as the
 integrity backstop. A static test lists every service function that writes `journal_line` or changes a posted
 record and fails if it does not call `period_locks.check_open` (Q7 A).
 
@@ -807,7 +808,7 @@ The options as asked are kept below each answer for the record.
 | Q4 Reason when locking | **B:** required to lock and to unlock; close.html gains a reason field on the lock dialog | 1.3, 1.8, 7 |
 | Q5 Area of prepaid and reclass | A: both Journal entries; account locks apply | 1.4 |
 | Q6 Locks on non-GL edits | A: closed period, `lock_documents_after_posting` and the document's area lock; no account locks | 1.4 |
-| Q7 Enforcement | A: service only plus a static test | 1.4 |
+| Q7 Enforcement | A: service only plus a static test; **amended 2026-12-01 (owner 01:20 Q5): account locks and area locks are also enforced by guard triggers** | 1.4 |
 | Q8 Partial locks after reopen | A: kept; reopen dialog offers "Unlock these too" | 1.5 |
 | Q9 Reviewed-by | A: `closed_by`/`closed_at`, labelled Reviewed by; reopen clears them (logged); `period_status_history` keeps each closer | 1.5, 3.3 |
 | Q10 Checklist creation | A: at period start or first open, whichever is first | 2.4 |
@@ -979,3 +980,9 @@ area 18 O6)?
 - **Amendment 2026-11-25 (pointer, Area 21 revision; owner A21-Q9): [Updated: the pointer above said Q9 open; it is answered.]** A mid-month go-live is allowed: the conversion posts the day before go-live and Special cutoff closes through that day; the full close still happens at month end.
 
 - **Amendment 2026-11-25 (pointer, Area 21; owner A21-Q13g; Planning reading, owner may correct): Opening Balance Equity on the close checklist.** While Opening Balance Equity is open, a non-zero balance shows as an open item on the close checklist until an Admin turns the account off (needs a zero balance); see Area 21 §5.
+- **Amendment 2026-12-02 (owner 12:35, decisions v174):** the assistant's writer never inserts, updates or deletes a
+  `fiscal_period` or a `period_status_history` row (`*_never_by_agent_*`, replace writes included); periods are made at
+  setup and by the year upkeep, and closed or reopened by people.
+- **Amendment 2026-12-02 (owner, decisions v175):** the assistant's writer never inserts, updates or deletes a
+  `fiscal_year` (`fiscal_year_never_by_agent_*`, replace writes included); people keep the year upkeep, year close and
+  reopen.

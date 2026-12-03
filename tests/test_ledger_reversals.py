@@ -173,6 +173,16 @@ def test_an_automatic_reversal_date_in_a_closed_period_refuses_the_whole_post(re
             r"change the date\.$")
 
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it writes
+# Capture inbox drafts). These tests check what happens to an agent-origin document, so they give the code back
+# for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
+@pytest.mark.usefixtures("agent_may_create")
 def test_submitting_an_accrual_checks_the_reversal_date_too(team):
     entry_id = ledger.create_entry(as_(team, "poster", "Agent"), entry_date="2026-03-31",
                                    lines=lines(team), auto_reverse_date="2031-01-01")
@@ -180,6 +190,7 @@ def test_submitting_an_accrual_checks_the_reversal_date_too(team):
         ledger.submit_entry_for_approval(as_(team, "poster", "Agent"), entry_id)
 
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_an_agent_accrual_needs_approval_and_then_posts_both(team):
     entry_id = ledger.create_entry(as_(team, "poster", "Agent"), entry_date="2026-03-31", lines=lines(team),
                                    auto_reverse_date="2026-04-01")
@@ -195,6 +206,7 @@ def test_an_agent_accrual_needs_approval_and_then_posts_both(team):
     assert verify(team)["ok"]
 
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_changing_the_reversal_date_after_approval_cancels_it(team):
     entry_id = ledger.create_entry(as_(team, "poster", "Agent"), entry_date="2026-03-31", lines=lines(team),
                                    auto_reverse_date="2026-04-01")
@@ -750,7 +762,7 @@ def test_every_journal_line_column_is_mirrored_or_named():
     finally:
         conn.close()
         os.remove(path)
-    not_copied = {"line_id", "entry_id", "debit_cents", "credit_cents", "recon_id"}   # keys, swapped sides, B10
+    not_copied = {"line_id", "entry_id", "debit_cents", "credit_cents"}   # keys and swapped sides
     assert columns == set(ledger.MIRRORED_LINE_FIELDS) | not_copied
 
 

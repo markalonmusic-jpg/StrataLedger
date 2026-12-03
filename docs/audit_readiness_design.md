@@ -76,11 +76,11 @@ Only state that legitimately changes after posting, plus the seal itself:
 |---|---|---|
 | `journal_entry.is_void` | The baseline trigger sets it when a Void reversal posts. | The cross-check (2.6): `is_void = 1` exactly when a posted, chained Void reversal of the entry exists. The void itself is evidenced by the reversal entry's own place in the chain. |
 | `journal_entry.is_posted` | Always 1 on a sealed entry. | A sealed entry with `is_posted = 0` fails the baseline CHECK and verification. |
-| `journal_line.recon_id` | Bank reconciliation sets it and B10 can undo it. | Reconciliation has its own audit rows. |
+| `bank_line_clearing` (a separate table; it replaces `journal_line.recon_id`) | Bank reconciliation sets the cleared state and B10 can undo it. No `journal_line` column is excluded any more. | `bank_line_clearing` and `bank_reconciliation` have their own audit rows. |
 | `chain_hash`, `chain_prev_hash` | They are the seal. | Recomputed during verification. |
 
 **Column classification test.** `ledger_chain.py` declares `HASHED_ENTRY`, `EXCLUDED_ENTRY`, `HASHED_LINE`
-and `EXCLUDED_LINE`. A static test compares them with the columns of `journal_entry`, `journal_line` and
+and `EXCLUDED_LINE` (empty since `bank_line_clearing` replaced `journal_line.recon_id`). A static test compares them with the columns of `journal_entry`, `journal_line` and
 `journal_line_dimension`, so a new column (for example B13's `source_doc_type` / `source_doc_id`) fails the
 build until someone decides which list it belongs in. From the first release a newly hashed field bumps `chain_version` (before it, RP8). The
 verifier keeps every old version, and old entries keep their version.
@@ -633,7 +633,7 @@ be designed with that work.
 2. Every hashed field, changed by direct SQL in the file (triggers dropped first), breaks verification at
    that entry. The test is parametrized over the full `HASHED_ENTRY` and `HASHED_LINE` lists, dimensions
    included, so a line edit always breaks the chain.
-3. Excluded fields (`recon_id`, and `is_void` alone) do not change the hash. An `is_void` flip without a
+3. `is_void` alone, and a `bank_line_clearing` row (it replaces `recon_id`), do not change the hash. An `is_void` flip without a
    Void reversal is caught by the cross-check.
 4. **Delete a row:** delete entry N (or one of its lines) with triggers dropped; verification names N
    (or N+1 for a deleted entry).

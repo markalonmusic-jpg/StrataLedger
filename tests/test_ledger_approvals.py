@@ -116,6 +116,16 @@ def test_manual_entry_over_threshold_needs_approval(team, threshold, amount, nee
     assert entry_row(team, entry_id)["is_posted"] == 1
 
 
+# Owner 2026-12-01 20:40: the assistant no longer creates journal entries (je.create is off AGENT_ALLOWED; it writes
+# Capture inbox drafts). These tests check what happens to an agent-origin document, so they give the code back
+# for their setup only.
+@pytest.fixture
+def agent_may_create(monkeypatch):
+    from modules.services import permissions as _permissions
+    monkeypatch.setattr(_permissions, "AGENT_ALLOWED", _permissions.AGENT_ALLOWED | {"je.create"})
+
+
+@pytest.mark.usefixtures("agent_may_create")
 def test_agent_entries_always_need_human_approval(team):
     """R20 (was a pending xfail): with every control off."""
     _origin_needs_a_human_approval(team, "Agent")
@@ -142,6 +152,7 @@ def _origin_needs_a_human_approval(team, origin):
     assert (row["is_posted"], row["origin"], row["approved_by"]) == (1, origin, team.people["appr1"])
 
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_an_agent_cannot_post_even_an_approved_entry(team):
     entry_id = make(team, origin="Agent")
     approvals.approve(as_(team, "appr1"), submit(team, entry_id, origin="Agent"))
@@ -173,6 +184,7 @@ def test_a_pending_request_blocks_direct_posting_even_when_approval_is_not_requi
 
 # --- R3 and R17: separation of duties --------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_separation_off_the_run_as_human_approves_an_agent_entry_and_is_flagged(team):
     settings(team, require_separate_approver=0)
     team.grant_permission("PARENT", "APPROVER", "je.create")
@@ -183,6 +195,7 @@ def test_separation_off_the_run_as_human_approves_an_agent_entry_and_is_flagged(
     assert actions_of(team, request_id)[0]["self_approved"] == 1
 
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_separation_on_a_different_human_must_approve_and_post(team):
     settings(team, require_separate_approver=1)
     entry_id = make(team, who="poster", origin="Agent")
@@ -531,6 +544,7 @@ def test_entry_digest_ignores_the_posting_fields():
 
 # --- Step 4 review fixes ---------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_a_self_approval_made_before_separation_was_turned_on_must_be_redone(team):
     """No dead end: separation turned on after the run-as human approved their own agent entry."""
     settings(team, require_separate_approver=0)
@@ -707,6 +721,7 @@ def test_with_separation_off_a_self_approved_entry_is_already_approved(team):
         submit(team, entry_id)
 
 
+@pytest.mark.usefixtures("agent_may_create")
 def test_with_no_settings_row_a_self_approval_does_not_count(team):
     """The safe default: no company_settings row counts as separation on."""
     settings(team, require_separate_approver=0)

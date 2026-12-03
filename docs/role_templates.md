@@ -7,7 +7,7 @@ gets the parent's roles instead (S7). The code is `modules/services/role_templat
 
 Sensitive codes (marked `*` in the registry) are never part of None / View / Standard / Full. They are listed
 separately in section 3. Approval limits (`approval_limit`) are not set by any template: the Controls page asks
-for them when a company turns approvals on. Admin is fixed and holds all 78 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only.
+for them when a company turns approvals on. Admin is fixed and holds all 83 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one.
 
 ## 1. What each level means, by module
 
@@ -52,7 +52,8 @@ for them when a company turns approvals on. Admin is fixed and holds all 78 code
 Exact extra codes (on top of the levels above)
 - AP Clerk: `vendor.manage`, `bill.create`, `ap.view`, `po.create`, `po.view`. Cannot approve or pay.
 - Foreman: `receiving.jobsite`.
-- Project Manager: `project.manage` (its assigned projects only, by scope).
+- Project Manager: `project.manage`, `project.create` (its assigned projects only, by scope; a job a PM creates is
+  to be assigned to that PM, a planning reading for the project service; `project.create` added by the owner 2026-12-01 15:20).
 - Warehouse: `receiving.stock`.
 - Sales: `customer.manage`, `invoice.create` (draft invoices only: no `invoice.send` or `invoice.void`).
 
@@ -65,6 +66,7 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `period.reopen` | Yes | | | | | | | | | | |
 | `year.reopen` | Yes | | | | | | | | | | |
+| `bank.unreconcile` | Yes | | | | | | | | | | |
 | `company.restore` | | | | | | | | | | | |
 | `addon.manage` | | | | | | | | | | | |
 | `fields.manage` | | | | | | | | | | | |
@@ -99,3 +101,9 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 5. No approval limits in the templates; the Controls page asks for limits when a company turns approvals on.
 6. Added on 2026-11-11 after review: Warehouse gets `receiving.stock` and Project Manager gets
    `project.manage`, as exact extra codes (section 2).
+7. Added on 2026-12-01 15:20: Project Manager gets `project.create`, so a PM can create jobs (section 2). Project
+   scope stays Assigned. `project.create` is not sensitive, so section 3 does not change.
+
+- **Amendment 2026-12-02 (owner 07:15):** every starter role holds `capture.draft` (the assistant's Capture inbox
+  draft code), Viewer included; posting rights are unchanged. Roles an Admin creates later get it from the role
+  service (a planning reading for when that service is built).

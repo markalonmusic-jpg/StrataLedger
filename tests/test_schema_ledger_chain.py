@@ -117,7 +117,7 @@ def test_a_seal_cannot_repeat(conn):
     second = draft(conn)
     number = next_number(conn)
     seal = {**lh.seal_columns(conn, second, number, 1, TS), "chain_hash": entry(conn, first)["chain_hash"]}
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+    with pytest.raises(sqlite3.IntegrityError, match="A journal entry cannot replace another entry"):
         conn.execute(*post_sql(conn, second, number, seal))
 
 

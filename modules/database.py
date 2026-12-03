@@ -60,6 +60,69 @@ def _readonly_connection(db_path):
     return _configure(sqlite3.connect(uri, uri=True))
 
 
+# --- The assistant's connection (owner 2026-12-02 14:16 and 14:40, owner_decisions v177) ---------------------------
+# Read-only: opened with mode=ro, PRAGMA query_only = ON, and a SQLite authorizer. The assistant's writes never go
+# through it; they go through services under as_agent, on tx.py's normal write connections stamped 'Agent'. The
+# authorizer refuses every write, schema change (temp too), ATTACH and DETACH, load_extension, any PRAGMA outside the
+# read-only lists (query_only included), and reads of the tables and columns tx.open_assistant_connection names.
+
+ASSISTANT_READ_PRAGMAS = frozenset({
+    "foreign_keys", "busy_timeout", "journal_mode", "user_version", "schema_version", "data_version", "page_count",
+    "page_size", "freelist_count", "encoding", "application_id", "database_list", "compile_options",
+    "collation_list", "function_list", "module_list", "pragma_list", "integrity_check", "quick_check",
+    "foreign_key_check", "query_only",
+})
+# Read-only PRAGMAs whose argument names a table or index (or a row limit), not a new value.
+ASSISTANT_ARGUMENT_PRAGMAS = frozenset({
+    "table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check",
+    "integrity_check", "quick_check",
+})
+ASSISTANT_DENIED_ACTIONS = frozenset({
+    sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+    sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_CREATE_TRIGGER, sqlite3.SQLITE_CREATE_VIEW,
+    sqlite3.SQLITE_CREATE_TEMP_INDEX, sqlite3.SQLITE_CREATE_TEMP_TABLE, sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
+    sqlite3.SQLITE_CREATE_TEMP_VIEW, sqlite3.SQLITE_CREATE_VTABLE,
+    sqlite3.SQLITE_DROP_INDEX, sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_DROP_TRIGGER, sqlite3.SQLITE_DROP_VIEW,
+    sqlite3.SQLITE_DROP_TEMP_INDEX, sqlite3.SQLITE_DROP_TEMP_TABLE, sqlite3.SQLITE_DROP_TEMP_TRIGGER,
+    sqlite3.SQLITE_DROP_TEMP_VIEW, sqlite3.SQLITE_DROP_VTABLE,
+    sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX,
+    sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH,
+})
+ASSISTANT_DENIED_FUNCTIONS = frozenset({"load_extension"})
+
+
+def _assistant_authorizer(denied_tables, denied_columns, denied_prefixes):
+    def authorize(action, arg1, arg2, db_name, source):
+        if action in ASSISTANT_DENIED_ACTIONS:
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in ASSISTANT_DENIED_FUNCTIONS:
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_PRAGMA:
+            name = (arg1 or "").lower()
+            if arg2 is None and name in ASSISTANT_READ_PRAGMAS:
+                return sqlite3.SQLITE_OK
+            if arg2 is not None and name in ASSISTANT_ARGUMENT_PRAGMAS:
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_READ:   # every table a statement touches is read, COUNT(*) and joins included
+            table, column = (arg1 or "").lower(), (arg2 or "").lower()
+            if table in denied_tables or table.startswith(denied_prefixes) or (table, column) in denied_columns:
+                return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    return authorize
+
+
+def get_assistant_connection(db_path, *, denied_tables, denied_columns, denied_prefixes):
+    """The assistant's read-only connection; tx.open_assistant_connection names what it may not read. Caller
+    closes it."""
+    conn = _readonly_connection(db_path)
+    conn.execute("PRAGMA query_only = ON")
+    conn.set_authorizer(_assistant_authorizer(frozenset(t.lower() for t in denied_tables),
+                                              frozenset((t.lower(), c.lower()) for t, c in denied_columns),
+                                              tuple(p.lower() for p in denied_prefixes)))
+    return conn
+
+
 def _table_exists(conn, table_name):
     return conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
@@ -133,6 +196,23 @@ def _check_baseline(db_path, migrations):
                 db_path, "This database was built from a different schema baseline. " + _REBUILD_HINT)
     finally:
         conn.close()
+
+
+# G1 (owner 2026-12-02 17:58): the runner makes schema_version and schema_baseline itself, so they are not in the
+# baseline file and its deny-by-default guards miss them. The runner guards them in every company file: the
+# assistant's writer never writes the schema version or the baseline hash. agent_writer is the baseline's view of who
+# is writing (G4).
+RUNNER_TABLES = ("schema_version", "schema_baseline")
+_RUNNER_GUARD = ("CREATE TRIGGER IF NOT EXISTS {table}_agent_denied_{op} BEFORE {verb} ON {table} "
+                 "WHEN (SELECT active FROM agent_writer) "
+                 "BEGIN SELECT RAISE(ABORT, 'The assistant can''t change this; it may prepare a draft for a person to "
+                 "accept'); END")
+
+
+def _guard_runner_tables(conn):
+    for table in RUNNER_TABLES:
+        for op in ("insert", "update", "delete"):
+            conn.execute(_RUNNER_GUARD.format(table=table, op=op, verb=op.upper()))
 
 
 def _record_baseline_hash(conn, migrations):
@@ -430,6 +510,8 @@ def _apply_migrations(db_path, migrations, migration_kind):
                 conn.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
             if current_version == 0:
                 _record_baseline_hash(conn, migrations)
+            if migration_kind == "company":
+                _guard_runner_tables(conn)
 
             version = None
             problems = _verify_schema(conn)
