@@ -1,7 +1,7 @@
 """The figure check on every chat answer (build prompt 22, Part B; roadmap section 10: the model never types a figure
 the books don't hold).
 
-    unsourced(answer, sources, *, today, date_order="MDY") -> the answer's figures that have no source, in order
+    unsourced(answer, sources, *, today, date_order="MDY", counts=(), nouns=()) -> the figures with no source
 
 Before an answer is shown, every money amount, percent, count, number and date in it must appear in that question's
 look-up results (the app's totals and counts included), in the person's question, or be today's date. Formatting
@@ -10,10 +10,12 @@ does not matter: "7,295.00", "$7,295" and "7295.00" are the same figure, "68%" m
 ("2026-12-20", "12/20/2026", "Dec 20, 2026", "December 20", "20 December 2026"); a date written without a year
 matches a source date on that month and day. A list marker at the start of a line ("1." or "2)") is not a figure.
 
-Number words (build prompt 23): "zero" to "twenty", "a dozen" and "both" are checked like digits when they count
-something the results count ("three bills", "both open invoices", "two POs"): up to two words may stand between the
-number and the noun. "One" as a pronoun ("this one", "one of them") is not a count and is not checked. A miss fails
-safe: the answer goes back once like any other.
+Number words (build prompts 23 and 24): "zero" to "twenty", "a dozen" and "both" are checked when they count a thing
+the menu's rows are called (`nouns`, menu.COUNTED_NOUNS: "three bills", "both open invoices", "two POs"), with up to
+two words between the number and the noun, on one line. They are checked against the app's counts only (`counts`,
+menu.counts_in), never against an amount or another figure: "three bills" beside an amount of 3.00 and a count of 4
+is sent back. "One" as a pronoun ("this one", "one of them") is not a count and is not checked. A miss fails safe:
+the answer goes back once like any other.
 """
 import re
 from datetime import date
@@ -34,10 +36,26 @@ _WORD_VALUES = {**{word: n for n, word in enumerate((
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
     "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"))},
     "a dozen": 12, "both": 2}
-_COUNTED = r"(?:bills?|invoices?|pos?|purchase[ \t]+orders?|rows?|jobs?|lines?|vendors?|customers?)"
-# On one line ([ \t], not a line break); "one of the bills" is a pronoun, not a count.
-_NUMBER_WORD = re.compile(r"(?i)(?<![\w-])(" + "|".join(sorted(_WORD_VALUES, key=len, reverse=True))
-                          .replace(" ", r"[ \t]+") + r")(?:[ \t]+(?!of\b)[a-z'-]+){0,2}?[ \t]+" + _COUNTED + r"\b")
+
+
+def _on_one_line(words):
+    return "|".join(re.escape(word).replace(r"\ ", r"[ \t]+") for word in sorted(words, key=len, reverse=True))
+
+
+_PATTERNS = {}
+
+
+def _number_word(nouns):
+    """The pattern for a number word counting one of `nouns`: on one line ([ \t], not a line break); "one of the
+    bills" is a pronoun, not a count."""
+    if nouns not in _PATTERNS:
+        _PATTERNS[nouns] = _compile(nouns)
+    return _PATTERNS[nouns]
+
+
+def _compile(nouns):
+    return re.compile(r"(?i)(?<![\w-])(" + _on_one_line(_WORD_VALUES) + r")(?:[ \t]+(?!of\b)[a-z'-]+){0,2}?[ \t]+(?:"
+                      + _on_one_line(nouns) + r")\b")
 
 
 def _day(year, month, day):
@@ -93,16 +111,19 @@ def numbers_in(text):
     return found
 
 
-def number_words_in(text):
-    """[(the words as written, the value as a plain decimal string), ...] for each number word that counts a thing the
-    results count ("three bills" -> ("three bills", "3"))."""
+def number_words_in(text, nouns):
+    """[(the words as written, the value as a plain decimal string), ...] for each number word that counts one of
+    `nouns` ("three bills" -> ("three bills", "3")); none when there are no nouns."""
+    if not nouns:
+        return []
     return [(" ".join(match.group(0).split()), str(_WORD_VALUES[" ".join(match.group(1).casefold().split())]))
-            for match in _NUMBER_WORD.finditer(text)]
+            for match in _number_word(tuple(nouns)).finditer(text)]
 
 
-def unsourced(answer, sources, *, today, date_order="MDY"):
-    """The answer's figures with no source in `sources` (the look-up results as JSON text and the question), or
-    today's date; [] when every figure has one."""
+def unsourced(answer, sources, *, today, date_order="MDY", counts=(), nouns=()):
+    """The answer's figures with no source in `sources` (the look-up results as JSON text and the questions), or
+    today's date, and its number words counting one of `nouns` that are not one of the app's `counts` (decimal
+    strings); [] when every figure has one."""
     source_dates, rest = dates_in(sources, date_order)
     today_day = date.fromisoformat(today)
     source_dates.append((today_day.year, today_day.month, today_day.day))
@@ -116,5 +137,6 @@ def unsourced(answer, sources, *, today, date_order="MDY"):
         if not any((m, d) == (month, day) and (year is None or y == year) for y, m, d in source_dates):
             missing.append(f"{year or ''}-{month:02d}-{day:02d}".lstrip("-"))
     missing += [written for written, value in numbers_in(answer_rest) if value not in source_numbers]
-    missing += [written for written, value in number_words_in(answer_rest) if value not in source_numbers]
+    counts = {str(count) for count in counts}
+    missing += [written for written, value in number_words_in(answer_rest, nouns) if value not in counts]
     return missing

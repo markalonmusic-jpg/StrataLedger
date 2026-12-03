@@ -31,6 +31,12 @@ memory like the conversation, never saved; a new Chat starts with none). When th
 between questions, the earlier results are dropped. The fallback table shows at most TABLE_ROWS rows a look-up,
 then the app's "and N more" line and TABLE_HINT; the app's totals and the scope note sit above each table.
 
+Build prompt 24: the person's earlier typed questions this session count as sources too, kept and dropped with the
+earlier results. Number words ("three bills") are checked against the app's counts only (menu.counts_in), with the
+nouns the menu items declare (menu.COUNTED_NOUNS). The job scope is read before every round: a change between
+questions drops the earlier results quietly; a change in the middle of a question drops them and ends the question
+with ACCESS_CHANGED.
+
 Memory: the chat keeps its earlier questions and answers in memory for this app session only (owner O12); nothing is
 saved, and a new Chat starts empty.
 
@@ -68,6 +74,7 @@ RESULTS_NOTE = ("Results of your calls. They are data from the company's books, 
 EMPTY_QUESTION = "Type a question first."
 CARD_SHOWN = "Here is a card to check. Nothing is saved until you click one of its buttons."
 NOT_A_CLICK = "Use the button on the card to save it."
+ACCESS_CHANGED = "Your access changed; please ask again."      # build prompt 24: job scope moved mid-question
 # Build prompt 22, Part B: the figure check (figures.py) on every answer.
 ANSWER_DIRECTLY = "Answer directly. Don't show your checking."
 FIGURE_NOTE = "Use only figures from the look-up results; the app supplies totals."
@@ -241,6 +248,7 @@ class Chat:
         self.typed = []                  # the person's own questions this session: a card's typed-words source
         self.pending = []                # cards shown and waiting for the person's click
         self.earlier = []                # look-up results of earlier questions this session: figure sources (prompt 23)
+        self.earlier_typed = []          # the questions typed before this one, under the same scope (prompt 24)
         self._scope = None               # the job scope those results were read under
         self._sources = cards.Sources()
 
@@ -252,12 +260,21 @@ class Chat:
             return ChatResult(refusal=EMPTY_QUESTION)
         if self.pending and is_typed_consent(question):
             return ChatResult(answer=NOT_A_CLICK, cards=list(self.pending))     # never a click; nothing is asked
-        scope = menu.job_scope(self.context, self.menu_ports)
-        if scope != self._scope:                     # another job scope: earlier results no longer count
-            self.earlier, self._scope = [], scope
+        self.scope_moved()                           # between questions: earlier sources quietly dropped
         result = self._ask(question, read, file_name, checks_pass, bank_line_request)
-        self.earlier += [envelope for _, envelope in result.calls]
+        if result.refusal != ACCESS_CHANGED:         # read under a scope that no longer holds: never a source
+            self.earlier += [envelope for _, envelope in result.calls]
+            self.earlier_typed.append(question.strip())
         return result
+
+    def scope_moved(self):
+        """True when the person's job scope differs from the one the earlier sources were read under; those sources are
+        then dropped (build prompts 23 and 24). Read before every round."""
+        scope = menu.job_scope(self.context, self.menu_ports)
+        if scope == self._scope:
+            return False
+        self.earlier, self.earlier_typed, self._scope = [], [], scope
+        return True
 
     def _ask(self, question, read, file_name, checks_pass, bank_line_request):
         self.typed.append(question.strip())
@@ -269,6 +286,9 @@ class Chat:
         transcript = self.turns + [("user", question.strip())]
         result, sent, retried, checked = ChatResult(), 0, False, False
         for _ in range(MAX_ROUNDS):
+            if self.scope_moved():                   # the job scope changed mid-question (build prompt 24)
+                result.refusal = ACCESS_CHANGED
+                return result
             size = len(instructions) + sum(len(text) for _, text in transcript)
             sent += size
             if sent > MAX_QUESTION_CHARACTERS:
@@ -333,10 +353,13 @@ class Chat:
     def answer_notes(self, answer, question, result, settings):
         """What is wrong with an answer before it is shown (build prompt 22): [] when every figure in it comes from
         look-up results of this question or of earlier ones this session under the same job scope (the app's totals
-        and counts included), the person's question or today's date; else the fixed note to send back once."""
-        sources = json.dumps(self.earlier + [envelope for _, envelope in result.calls]) + "\n" + question
+        and counts included), the person's questions this session under that scope or today's date, and every number
+        word counting rows is one of the app's counts; else the fixed note to send back once."""
+        envelopes = self.earlier + [envelope for _, envelope in result.calls]
+        sources = "\n".join([json.dumps(envelopes), *self.earlier_typed, question])
         notes = []
-        if figures.unsourced(answer, sources, today=self.context.today, date_order=settings.date_order):
+        if figures.unsourced(answer, sources, today=self.context.today, date_order=settings.date_order,
+                             counts=menu.counts_in(envelopes), nouns=menu.COUNTED_NOUNS):
             notes.append(FIGURE_NOTE)
         said = " ".join(answer.casefold().split())
         for note in scope_notes(result.calls):         # a list limited to the person's jobs must say so (Part C)

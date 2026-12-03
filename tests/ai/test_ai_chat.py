@@ -388,10 +388,94 @@ def test_both_bills_against_a_count_of_two_passes(room):
 def test_the_number_words_read():
     from modules.ai import figures as FIG
     assert FIG.number_words_in("this one, one of the bills, Three open bills, a dozen POs, both vendors, "
-                               "twenty  rows, eleven people, line one\nline two") == [
-        ("Three open bills", "3"), ("a dozen POs", "12"), ("both vendors", "2"), ("twenty rows", "20")]
-    assert FIG.unsourced("three bills", '{"count": 4}', today="2026-12-01") == ["three bills"]
-    assert FIG.unsourced("four bills", '{"count": 4}', today="2026-12-01") == []
+                               "twenty  bank lines, eleven people, line one\nline two", MENU.COUNTED_NOUNS) == [
+        ("Three open bills", "3"), ("a dozen POs", "12"), ("both vendors", "2"), ("twenty bank lines", "20")]
+    assert FIG.number_words_in("three bills", ()) == []
+    nouns = MENU.COUNTED_NOUNS
+    assert FIG.unsourced("three bills", "", today="2026-12-01", counts={"4"}, nouns=nouns) == ["three bills"]
+    assert FIG.unsourced("four bills", "", today="2026-12-01", counts={"4"}, nouns=nouns) == []
+
+
+# --- Counts only, nouns from the menu, earlier typed figures, scope every round (build prompt 24) ---------------------
+
+def test_a_number_word_is_checked_against_counts_never_amounts():
+    from modules.ai import figures as FIG
+    sources = '{"rows": [{"amount": "3.00"}], "count": {"shown": 4, "all": 4}}'
+    assert FIG.unsourced("three bills", sources, today="2026-12-01", counts={"4"},
+                         nouns=MENU.COUNTED_NOUNS) == ["three bills"]
+    assert FIG.unsourced("3.00 on four bills", sources, today="2026-12-01", counts={"4"},
+                         nouns=MENU.COUNTED_NOUNS) == []
+
+
+def test_the_counts_are_row_counts_count_fields_and_list_lengths_never_amounts():
+    envelopes = [
+        {"ok": True, "result": {"item": "list_open_bills", "rows": [{"amount": "3.00"}],
+                                "count": {"shown": 1, "not_shown": 0, "all": 1}}},
+        {"ok": True, "result": {"item": "period_status", "rows": [{"checks_passed": 7, "checks_total": 9}],
+                                "count": {"shown": 1, "not_shown": 0, "all": 1}}},
+        {"ok": True, "result": {"item": "get_document", "rows": [{"total": "5.00", "lines": [{}, {}, {}]}],
+                                "count": {"shown": 1, "not_shown": 0, "all": 1}}},
+        {"ok": False, "error": {"kind": "permission", "message": "No."}}]
+    assert MENU.counts_in(envelopes) == {"0", "1", "7", "9", "3"}
+
+
+@pytest.mark.parametrize("name", sorted(MENU.MENU))
+def test_every_menu_item_declares_its_nouns_singular_and_plural(name):
+    nouns = MENU.MENU[name].nouns
+    assert nouns and all(noun + "s" in nouns for noun in nouns if not noun.endswith("s"))
+
+
+def test_the_counted_nouns_come_from_the_menu():
+    assert set(MENU.COUNTED_NOUNS) == {noun for item in MENU.MENU.values() for noun in item.nouns}
+    assert {"bill", "invoice", "purchase order", "PO", "payment", "bank line", "job", "cost code", "vendor",
+            "customer", "period", "page", "line"} <= set(MENU.COUNTED_NOUNS)
+
+
+def test_three_payments_against_a_count_of_four_is_sent_back(room):
+    r = room(call("list_uncleared_payments"), answer("Three payments are not cleared."),
+             answer("Here are the payments."))
+    result = r.ask("Which payments have not cleared?")
+    assert result.calls[0][1]["result"]["count"]["all"] != 3
+    assert result.answer == "Here are the payments." and r.provider.chats[2][-1] == ("user", C.FIGURE_NOTE)
+
+
+def test_a_figure_typed_in_an_earlier_question_counts(room):
+    r = room(BILLS, answer("Four open bills."), answer("None of them is over 777.00."))
+    r.ask("Show me all open bills; I care about anything over $777")
+    assert r.ask("Any over that?").answer == "None of them is over 777.00."
+
+
+def test_an_earlier_typed_figure_is_dropped_with_a_scope_change(room):
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."),
+                     answer("None of them is over 777.00."), answer("Let me look again."))
+    r.ask("Show me open bills over $777")
+    r.books.world.assign("PARENT", r.books.user, r.books.jobs[1])
+    assert r.ask("Any over that?").answer == "Let me look again." and r.chat.earlier_typed == ["Any over that?"]
+
+
+class ScopeChangesAfterFirstRound(FakeProvider):
+    def __init__(self, replies, change):
+        super().__init__(replies)
+        self.change = change
+
+    def chat_round(self, instructions, turns):
+        reply = super().chat_round(instructions, turns)
+        if len(self.chats) == 1:
+            self.change()
+        return reply
+
+
+def test_a_scope_change_mid_question_ends_it(room):
+    r = limited_room(room, BILLS, answer("Your jobs only: J-1001. Both bills are open."))
+    r.ask("Show me open bills")
+    assert r.chat.earlier and r.chat.earlier_typed
+    used = len(r.usage)
+    r.chat.provider = ScopeChangesAfterFirstRound(
+        [BILLS, answer("Done.")], lambda: r.books.world.assign("PARENT", r.books.user, r.books.jobs[1]))
+    result = r.ask("And again?")
+    assert result.refusal == C.ACCESS_CHANGED == "Your access changed; please ask again." and not result.ok
+    assert len(r.usage) == used + 1                     # the second round never ran
+    assert r.chat.earlier == [] and r.chat.earlier_typed == []
 
 
 def test_the_table_stops_at_twenty_rows_with_how_many_more(room):

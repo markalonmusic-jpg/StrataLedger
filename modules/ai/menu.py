@@ -83,6 +83,9 @@ class MenuItem:
     job_input: str = ""             # the argument naming a job: checked with its project (job scope)
     leaves_computer: bool = True    # the result is sent to the provider (every item today; pick_report sends no
     #                                 figures, only the report and its settings)
+    nouns: tuple = ()               # what its rows are called, singular and plural: the number-word check's nouns
+    #                                 (build prompt 24); every item declares them (a test enforces it)
+    counts: tuple = ()              # row fields that are counts of things ("checks_passed"), for the same check
 
     @property
     def needs_records(self):
@@ -97,66 +100,91 @@ JOB = Input("job", NUMBER_TEXT)
 MENU = _items(
     # --- 5.2: needs no company records ---------------------------------------------------------------------------
     MenuItem("explain_screen", "5.2", (Input("screen", TEXT, required=True, max_length=80),), ("screen", "text"),
-             ("bundled help",), "ai.use", "help_text"),
+             ("bundled help",), "ai.use", "help_text", nouns=("page", "pages")),
     MenuItem("pick_report", "5.2",
              (Input("report", TEXT, required=True, max_length=120), Input("from", DATE), Input("to", DATE),
               Input("basis", ENUM, choices=("accrual", "cash")),
               Input("compare", ENUM, choices=("none", "prior_year", "prior_period"))),
              ("report", "kind", "from", "to", "basis", "compare"), ("report list",), "ai.use", "reports",
-             dates=("from", "to")),
+             dates=("from", "to"), nouns=("report", "reports")),
     # --- 5.3: needs the records switch ----------------------------------------------------------------------------
     MenuItem("run_report", "5.3",
              (Input("report", TEXT, required=True, max_length=120), Input("from", DATE), Input("to", DATE),
               Input("basis", ENUM, choices=("accrual", "cash")),
               Input("compare", ENUM, choices=("none", "prior_year", "prior_period")), JOB),
              ("line", "job", "amount", "compare_amount"), ("journal_line", "account", "project"), "report.financial",
-             "reports", money=("amount", "compare_amount"), job_input="job"),
+             "reports", money=("amount", "compare_amount"), job_input="job", nouns=("line", "lines")),
     MenuItem("find_vendor", "5.3", (Input("text", TEXT, required=True, max_length=100),),
              ("code", "name", "kind", "active", "terms", "is_1099", "open_balance"), ("contact", "bill"), "ap.view",
-             "vendors", money=("open_balance",)),
+             "vendors", money=("open_balance",), nouns=("vendor", "vendors")),
     MenuItem("find_customer", "5.3", (Input("text", TEXT, required=True, max_length=100),),
              ("code", "name", "open_balance", "overdue_amount"), ("contact", "invoice"), "ar.view", "customers",
-             money=("open_balance", "overdue_amount")),
+             money=("open_balance", "overdue_amount"), nouns=("customer", "customers")),
     MenuItem("find_job", "5.3", (Input("text", TEXT, required=True, max_length=100),),
              ("job_number", "name", "customer", "stage", "contract_value", "billed_to_date", "cost_to_date"),
              ("project", "invoice", "journal_line"), "project.view", "jobs",
-             money=("contract_value", "billed_to_date", "cost_to_date")),
+             money=("contract_value", "billed_to_date", "cost_to_date"), nouns=("job", "jobs")),
     MenuItem("job_cost_summary", "5.3", (Input("job", NUMBER_TEXT, required=True),),
              ("job", "cost_code", "budget", "committed", "actual", "variance", "percent_complete"),
              ("project", "cost_code", "journal_line", "purchase_order"), "report.job_cost", "job_costs",
-             money=("budget", "committed", "actual", "variance"), job_input="job"),
+             money=("budget", "committed", "actual", "variance"), job_input="job", nouns=("cost code", "cost codes")),
     MenuItem("list_open_bills", "5.3",
              (Input("vendor", TEXT, max_length=100), JOB, Input("due_before", DATE)),
              ("voucher_number", "vendor", "bill_number", "job", "bill_date", "due_date", "amount", "open_amount",
               "status", "holds"), ("bill", "contact", "project"), "ap.view", "open_bills",
-             money=("amount", "open_amount"), dates=("bill_date", "due_date")),
+             money=("amount", "open_amount"), dates=("bill_date", "due_date"), nouns=("bill", "bills")),
     MenuItem("list_open_invoices", "5.3",
              (Input("customer", TEXT, max_length=100), JOB, Input("overdue_only", YES_NO)),
              ("invoice_number", "customer", "job", "invoice_date", "due_date", "amount", "open_amount",
               "days_overdue"), ("invoice", "contact", "project"), "ar.view", "open_invoices",
-             money=("amount", "open_amount"), dates=("invoice_date", "due_date")),
+             money=("amount", "open_amount"), dates=("invoice_date", "due_date"), nouns=("invoice", "invoices")),
     MenuItem("list_purchase_orders", "5.3",
              (Input("vendor", TEXT, max_length=100), JOB, Input("open_only", YES_NO)),
              ("po_number", "vendor", "job", "ordered", "received", "not_billed"), ("purchase_order", "goods_receipt"),
-             "po.view", "purchase_orders", money=("ordered", "received", "not_billed")),
+             "po.view", "purchase_orders", money=("ordered", "received", "not_billed"),
+             nouns=("purchase order", "purchase orders", "PO", "POs")),
     MenuItem("get_document", "5.3", (Input("number", NUMBER_TEXT, required=True),),
              ("number", "kind", "party", "job", "date", "due_date", "total", "open_amount", "status", "lines"),
              ("bill", "invoice", "purchase_order"), "ap.view", "documents",
              money=("total", "open_amount", "amount"), dates=("date", "due_date"),
-             line_outputs=("description", "quantity", "unit", "amount")),
+             line_outputs=("description", "quantity", "unit", "amount"),
+             nouns=("bill", "bills", "invoice", "invoices", "purchase order", "purchase orders", "PO", "POs", "line",
+                    "lines")),
     MenuItem("list_uncleared_payments", "5.3", (Input("account", TEXT, max_length=100),),
              ("date", "party", "amount", "date_paid", "account"), ("payment", "bank_account"), "ledger.view",
-             "uncleared_payments", money=("amount",), dates=("date", "date_paid")),
+             "uncleared_payments", money=("amount",), dates=("date", "date_paid"), nouns=("payment", "payments")),
     MenuItem("list_unmatched_bank_lines", "5.3", (Input("account", TEXT, max_length=100),),
              ("date", "description", "amount", "account"), ("bank_statement_line",), "ledger.view",
-             "unmatched_bank_lines", money=("amount",), dates=("date",)),
+             "unmatched_bank_lines", money=("amount",), dates=("date",),
+             nouns=("bank line", "bank lines", "line", "lines")),
     MenuItem("period_status", "5.3", (), ("period", "year", "start_date", "end_date", "status", "checks_passed",
                                           "checks_total"), ("fiscal_period", "fiscal_year", "period_close_check"),
-             "period.view", "periods", dates=("start_date", "end_date")),
+             "period.view", "periods", dates=("start_date", "end_date"), nouns=("period", "periods"),
+             counts=("checks_passed", "checks_total")),
     MenuItem("read_playbook_page", "5.3", (Input("title", TEXT, required=True, max_length=120),),
-             ("title", "area", "text"), ("playbook_page",), "ai.use", "playbook"),
+             ("title", "area", "text"), ("playbook_page",), "ai.use", "playbook", nouns=("page", "pages")),
 )
 assert len(MENU) == 15
+# The number-word check's nouns (build prompt 24): what the menu's rows are called, from the items themselves.
+COUNTED_NOUNS = tuple(sorted({noun for item in MENU.values() for noun in item.nouns}))
+
+
+def counts_in(envelopes):
+    """The app's counts in these results, as plain decimal strings (build prompt 24): each result's row counts, any
+    count field its item declares, and the number of entries in a row's list (a document's lines). Never an amount."""
+    found = set()
+    for envelope in envelopes:
+        if not envelope.get("ok"):
+            continue
+        result = envelope["result"]
+        found.update(str(value) for value in (result.get("count") or {}).values() if isinstance(value, int))
+        item = MENU.get(result.get("item"))
+        for row in result.get("rows") or []:
+            for name in item.counts if item else ():
+                if isinstance(row.get(name), int) and not isinstance(row[name], bool):
+                    found.add(str(row[name]))
+            found.update(str(len(value)) for value in row.values() if isinstance(value, list))
+    return found
 DOCUMENT_PERMISSIONS = (("VCH-", "ap.view"), ("BILL-", "ap.view"), ("INV-", "ar.view"), ("PO-", "po.view"))
 REPORT_PERMISSIONS = {"financial": "report.financial", "job_cost": "report.job_cost"}
 # Items whose envelope carries the app's totals of its money fields (build prompt 22, Part A). run_report brings its
