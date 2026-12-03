@@ -7,7 +7,8 @@ For Claude Code on this computer (build prompt 11) the key check is replaced by 
 local_agents port): not found or not signed in is refused with a fixed sentence; no key is looked at. Codex on this
 computer (build prompt 13) is also refused until the Admin's tick on its warning is recorded, and (build prompt 15)
 when the tools still on differ from the list the Admin saw: the tick is then cleared, so it stays refused until an
-Admin ticks again.
+Admin ticks again. Last of all for Codex (build prompt 18), `codex --version` is run before every read and a new
+version or install path re-reads the tool list (_codex_version_check).
 
 The context must already have origin Agent (the person it acts for, limited to AGENT_ALLOWED). This module does not
 switch a context's origin: the repo allows that only through ServiceContext's own methods (static rule, section 13),
@@ -90,7 +91,31 @@ def check_before_read(context, ports, estimated_cost):
         person_used = ports.usage.month_to_date(context.company_id, month, user_id=context.user_id)
         if person_used + estimated_cost > settings.person_cap_cents * MILLICENTS_PER_CENT:
             return GateResult(False, PERSON_CAP)
+    if settings.provider == "codex_local":            # last, just before the read's process starts (prompt 18)
+        refusal = _codex_version_check(context, ports, settings)
+        if refusal:
+            return GateResult(False, refusal)
     return GateResult(True)
+
+
+def _codex_version_check(context, ports, settings):
+    """Before every Codex read (build prompt 18, owner via planning 12/02 20:50): run `codex --version`. Not found or
+    no version: refused as not found. The version and path the Admin approved: the read goes ahead. Either one
+    different: the tool list is read again with every lock applied; the same list keeps the tick and stores the new
+    version and path, so the next read does not re-read it; a different, empty or unknown list clears the tick and
+    refuses, as prompt 15 does. The read then runs the path checked here (ThisComputer.checked_path). No model call,
+    so no usage row."""
+    agents = ports.local_agents
+    install = agents.check_install(settings.provider)
+    if install is None:
+        return CODEX_NOT_FOUND
+    if (install.version, install.path) == (settings.codex_risk_version, settings.codex_risk_path):
+        return ""
+    if codex_changed(settings.codex_risk_still_on, agents.read_still_on(settings.provider, install.path)):
+        ports.settings.clear_codex_tick(context.company_id)
+        return CODEX_CHANGED
+    ports.settings.update_codex_install(context.company_id, install.version, install.path)
+    return ""
 
 
 def record_usage(context, ports, *, provider, model, form_code, input_tokens, output_tokens, cost_millicents,

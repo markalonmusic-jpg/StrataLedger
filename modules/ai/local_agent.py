@@ -109,10 +109,12 @@ LISTS_TOOLS = ("codex_local",)        # agents whose answer is good only with a 
 class Detection:
     """What this computer has: one of ports.FOUND_SIGNED_IN, FOUND_NOT_SIGNED_IN, NOT_FOUND, and the version found.
     Nothing else of the tool's answers is kept (the status command also names the account). `still_on` (Codex only,
-    build prompt 13): the feature flags still on with every lock applied, for the warning's details."""
+    build prompt 13): the feature flags still on with every lock applied, for the warning's details. `path` (Codex
+    only, build prompt 18): the full path that was run, stored with the Admin's tick."""
     status: str
     version: str = ""
     still_on: tuple = ()
+    path: str = ""
 
 
 def detect(*, runner=local_run.run, folder=local_run.empty_folder, environment=local_run.child_environment,
@@ -161,20 +163,27 @@ class ThisComputer:
     connects the AI to the app (after the services-only boundary) builds the port with it (build prompt 17, Q2)."""
 
     @classmethod
-    def at_app_start(cls, detector=None, *, detectors=None):
-        computer = cls(detector, detectors=detectors)
+    def at_app_start(cls, detector=None, *, detectors=None, installs=None, lists=None):
+        computer = cls(detector, detectors=detectors, installs=installs, lists=lists)
         computer.check_all()
         return computer
 
-    def __init__(self, detector=None, *, detectors=None):
+    def __init__(self, detector=None, *, detectors=None, installs=None, lists=None):
+        """`installs` and `lists` (build prompt 18): provider code -> the version check run before every read, and
+        -> the tool-list re-read for a path. By default Codex's (codex_agent.check_install, read_still_on) when the
+        detectors are the default ones; none otherwise, so an agent without a check is not found at read time."""
         if detectors is None:
             if detector is not None:
                 detectors = {"claude_code_local": detector}
             else:
-                from modules.ai.codex_agent import detect as detect_codex
-                detectors = {"claude_code_local": detect, "codex_local": detect_codex}
+                from modules.ai import codex_agent
+                detectors = {"claude_code_local": detect, "codex_local": codex_agent.detect}
+                installs = {"codex_local": codex_agent.check_install} if installs is None else installs
+                lists = {"codex_local": codex_agent.read_still_on} if lists is None else lists
         self._detectors = dict(detectors)
+        self._installs, self._lists = dict(installs or {}), dict(lists or {})
         self._signed_in = {}
+        self._checked = {}
 
     def status(self, provider):
         return self.detection(provider).status
@@ -192,6 +201,23 @@ class ThisComputer:
         if found.status == FOUND_SIGNED_IN and not (provider in LISTS_TOOLS and tools_unread(found.still_on)):
             self._signed_in[provider] = found
         return found
+
+    def check_install(self, provider):
+        """`--version` now, before a read (build prompt 18): CodexInstall or None. Never kept for the session: the
+        path it ran is remembered for the read that follows, and a failed check forgets any earlier one."""
+        self._checked.pop(provider, None)
+        install = self._installs[provider]() if provider in self._installs else None
+        if install is not None:
+            self._checked[provider] = install.path
+        return install
+
+    def read_still_on(self, provider, path):
+        """The tools still on for the agent at `path`, read now (build prompt 18); ("unknown",) with no way to read."""
+        return self._lists[provider](path) if provider in self._lists else ("unknown",)
+
+    def checked_path(self, provider):
+        """The path the last check_install ran, for the read (never a path found earlier); None when it failed."""
+        return self._checked.get(provider)
 
     def check_all(self):
         """Every agent's answer now, provider code -> Detection (a kept signed-in answer is not asked again)."""

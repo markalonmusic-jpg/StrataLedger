@@ -55,6 +55,11 @@ class AiSettings:
     # The tools still on that the Admin saw in the warning when ticking (build prompt 15, Part B). When this
     # computer's Codex reports a different list, the gate clears the tick and refuses until an Admin ticks again.
     codex_risk_still_on: Optional[tuple] = None
+    # The Codex version and full install path the Admin approved (build prompt 18). Before every Codex read the gate
+    # runs `codex --version`; a different version or path re-reads the tool list. Same list: these are updated to the
+    # new ones. Stand-in only, like the two above.
+    codex_risk_version: Optional[str] = None
+    codex_risk_path: Optional[str] = None
 
 
 # The read model and the fallback model per provider (build prompt 10, Part C; owner 12/02: "Haiku, Sonnet on failure").
@@ -79,7 +84,15 @@ class CodexToolsUnknown(CodexRiskNotAccepted):
 
 CODEX_TOOLS_UNKNOWN = ("Melara could not check which Codex tools are on, so Codex can't be approved. Check that Codex "
                        "is installed and signed in, then refresh.")
-NO_CODEX_TICK = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None, "codex_risk_still_on": None}
+NO_CODEX_TICK = {"codex_risk_accepted_by": None, "codex_risk_accepted_at": None, "codex_risk_still_on": None,
+                 "codex_risk_version": None, "codex_risk_path": None}
+
+
+@dataclass(frozen=True)
+class CodexInstall:
+    """What `codex --version` answered just now (build prompt 18): the full path that was run and the version."""
+    path: str
+    version: str
 
 
 def tools_unread(names):
@@ -89,12 +102,15 @@ def tools_unread(names):
     return not names or "unknown" in names
 
 
-def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, still_on_seen=None):
+def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, still_on_seen=None, version_seen=None,
+                    path_seen=None):
     """The settings with this provider and its two models. The key is not touched: each provider keeps its own
     credential entry (providers.key_store). An unknown provider is a ValueError. Codex on this computer is saved only
     with the Admin's tick on its warning, recorded with who (`accepted_by`), when (`accepted_at`) and the tools still
     on that the warning showed (`still_on_seen`, build prompt 15); without who and when, CodexRiskNotAccepted; with a
-    list that could not be read, CodexToolsUnknown with its fixed sentence (build prompt 16, Part A). Choosing any
+    list that could not be read, CodexToolsUnknown with its fixed sentence (build prompt 16, Part A). The version and
+    full install path the warning was read from (`version_seen`, `path_seen`: the Detection's) are stored with the
+    tick (build prompt 18); without them, the first read finds them different and re-reads the list. Choosing any
     other provider clears the tick, so changing back to Codex asks again."""
     if provider not in MODEL_CHOICES:
         raise ValueError("Unknown AI provider")
@@ -105,7 +121,8 @@ def choose_provider(settings, provider, *, accepted_by=None, accepted_at=None, s
         if tools_unread(still_on_seen):
             raise CodexToolsUnknown(CODEX_TOOLS_UNKNOWN)
         tick = {"codex_risk_accepted_by": accepted_by, "codex_risk_accepted_at": accepted_at,
-                "codex_risk_still_on": tuple(still_on_seen)}
+                "codex_risk_still_on": tuple(still_on_seen), "codex_risk_version": version_seen or None,
+                "codex_risk_path": path_seen or None}
     else:
         tick = NO_CODEX_TICK
     return replace(settings, provider=provider, model=read, fallback_model=fallback, **tick)
@@ -166,7 +183,10 @@ class AiPorts:
     prices: object            # .get(provider, model) -> Price or None
     key: object               # .has_key() -> bool (an AiKeyStore for the company)
     local_agents: object = None   # .status(provider) -> FOUND_SIGNED_IN / FOUND_NOT_SIGNED_IN / NOT_FOUND (prompt 11);
-    #                               .still_on(provider) -> the tools still on, or None when unread (prompt 15)
+    #                               .still_on(provider) -> the tools still on, or None when unread (prompt 15);
+    #                               .check_install(provider) -> CodexInstall or None, run before every Codex read,
+    #                               .read_still_on(provider, path) -> that path's tool list, and
+    #                               .checked_path(provider) -> the path last checked, for the read (prompt 18)
 
 
 class UnpricedCall(ValueError):
@@ -237,6 +257,12 @@ class InMemorySettings:
         Stand-in only: the real write goes through the AI settings service, audit-logged, with the schema lane."""
         self.by_company[company_id] = replace(self.get(company_id), **NO_CODEX_TICK)
 
+    def update_codex_install(self, company_id, version, path):
+        """Codex was updated or moved and its tool list is the one the Admin approved (build prompt 18): keep the tick
+        and store the new version and path, so the next read does not re-read the list. Stand-in only: the real write
+        goes through the AI settings service with the schema lane."""
+        self.by_company[company_id] = replace(self.get(company_id), codex_risk_version=version, codex_risk_path=path)
+
 
 @dataclass
 class InMemoryUsage:
@@ -288,15 +314,34 @@ SEED_PRICES = {
 @dataclass
 class InMemoryLocalAgents:
     """provider code -> status, as this computer would answer; a provider not listed is not found. `tools_on`:
-    provider code -> the tools still on (prompt 15); a provider not listed has a list that can't be read."""
+    provider code -> the tools still on (prompt 15); a provider not listed has a list that can't be read. `installs`:
+    provider code -> CodexInstall, what `codex --version` answers before a read (prompt 18); not listed: not found."""
     statuses: dict = field(default_factory=dict)
     tools_on: dict = field(default_factory=dict)
+    installs: dict = field(default_factory=dict)
+    checked: dict = field(default_factory=dict)
+    list_reads: list = field(default_factory=list)
 
     def status(self, provider):
         return self.statuses.get(provider, NOT_FOUND)
 
     def still_on(self, provider):
         return self.tools_on.get(provider)
+
+    def check_install(self, provider):
+        install = self.installs.get(provider)
+        if install is None:
+            self.checked.pop(provider, None)
+        else:
+            self.checked[provider] = install.path
+        return install
+
+    def read_still_on(self, provider, path):
+        self.list_reads.append((provider, path))
+        return self.tools_on.get(provider)
+
+    def checked_path(self, provider):
+        return self.checked.get(provider)
 
 
 @dataclass

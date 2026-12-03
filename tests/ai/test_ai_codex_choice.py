@@ -12,7 +12,7 @@ from modules.ai import local_run
 from modules.ai import read_file as RF
 from modules.ai.ports import (FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, LOCAL_PROVIDERS, MODEL_CHOICES, NOT_FOUND,
                               PROVIDER_CODES, SEED_PRICES, CODEX_TOOLS_UNKNOWN, AiSettings, CodexRiskNotAccepted,
-                              CodexToolsUnknown, InMemoryLocalAgents,
+                              CodexInstall, CodexToolsUnknown, InMemoryLocalAgents,
                               InMemoryPrices, InMemorySettings, api_provider, choose_provider, cost_millicents)
 from modules.ai.provider import FakeProvider
 from modules.ai.providers import (CODEX_WARNING, DISPLAY_NAMES, PLAN_BILLING_NOTE, PROVIDERS, choice_warnings,
@@ -24,6 +24,8 @@ PDF = b"%PDF-1.4 made up"
 CODEX = "codex_local"
 NOW = "2026-12-02T21:00:00+00:00"
 SEEN = ("unified_exec", "daemon_updates")      # the tools still on the warning showed
+PATH, VERSION = r"D:\made-up\codex.exe", "0.173.0"   # the install the Admin approved (prompt 18)
+INSTALL = CodexInstall(PATH, VERSION)
 FEATURES = """apps                                     stable             false
 shell_tool                               stable             false
 unified_exec                             stable             true
@@ -184,9 +186,10 @@ def test_the_plan_billing_note_is_the_owners_exact_wording_for_both_agents():
 @pytest.fixture
 def codex(setup):
     _, context, ports = setup
-    settings = choose_provider(ON, CODEX, accepted_by=context.user_id, accepted_at=NOW, still_on_seen=SEEN)
+    settings = choose_provider(ON, CODEX, accepted_by=context.user_id, accepted_at=NOW, still_on_seen=SEEN,
+                               version_seen=VERSION, path_seen=PATH)
     ports = replace(ports, settings=InMemorySettings({context.company_id: settings}), prices=InMemoryPrices.seeded(),
-                    local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}, {CODEX: SEEN}))
+                    local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}, {CODEX: SEEN}, {CODEX: INSTALL}))
     return context, ports
 
 
@@ -210,14 +213,14 @@ def test_without_the_tick_the_gate_refuses_and_nothing_is_sent(codex):
                                               (FOUND_NOT_SIGNED_IN, X.CODEX_NOT_SIGNED_IN)])
 def test_not_found_or_not_signed_in_is_refused(codex, status, sentence):
     context, ports = codex
-    ports = replace(ports, local_agents=InMemoryLocalAgents({CODEX: status}, {CODEX: SEEN}))
+    ports = replace(ports, local_agents=InMemoryLocalAgents({CODEX: status}, {CODEX: SEEN}, {CODEX: INSTALL}))
     assert gate.check_before_read(context, ports, 1).refusal == sentence
 
 
 # --- A new tool asks again (build prompt 15, Part B) ----------------------------------------------------------------------
 
 def with_tools_on(ports, tools_on):
-    return replace(ports, local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}, {CODEX: tools_on}))
+    return replace(ports, local_agents=InMemoryLocalAgents({CODEX: FOUND_SIGNED_IN}, {CODEX: tools_on}, {CODEX: INSTALL}))
 
 
 def test_codex_changed_sentence_is_fixed():
@@ -323,7 +326,8 @@ def test_refresh_detects_both_agents_again_and_returns_their_answers():
 def test_a_changed_tool_list_after_refresh_clears_the_tick(codex):
     context, ports = codex
     agents = Agents()
-    ports = replace(ports, local_agents=L.ThisComputer.at_app_start(detectors=agents.detectors()))
+    ports = replace(ports, local_agents=L.ThisComputer.at_app_start(detectors=agents.detectors(),
+                                                                    installs={CODEX: lambda: INSTALL}))
     assert gate.check_before_read(context, ports, 1).ok
     agents.codex_tools = SEEN + ("apps",)                                # an update mid-session
     assert gate.check_before_read(context, ports, 1).ok                  # the kept answer until a refresh

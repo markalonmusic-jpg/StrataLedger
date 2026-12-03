@@ -69,10 +69,11 @@ from modules.ai.instructions import (LOOKUP_INSTRUCTIONS, READER_INSTRUCTIONS, S
                                      statement_text)
 from modules.ai.local_agent import Detection
 from modules.ai.pdf_text import page_texts, part_text
-from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND
+from modules.ai.ports import FOUND_NOT_SIGNED_IN, FOUND_SIGNED_IN, NOT_FOUND, CodexInstall
 from modules.ai.provider import CutOffError, ProviderError, ProviderReply, ReaderProvider
 from modules.ai.schema_forms import accepted_form, contract_text, form_reply_schema
 
+PROVIDER = "codex_local"
 TIME_LIMIT_SECONDS = 120              # planning figure (prompt 13, Part A item 2)
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 FEATURES_OFF = (
@@ -122,11 +123,17 @@ class CodexReader(ReaderProvider):
 
     def __init__(self, model, key_source=None, *, command=None, runner=local_run.run, folder=local_run.empty_folder,
                  private=local_run.private_file, environment=local_run.child_environment, find=local_run.find_codex,
-                 texts=page_texts, time_limit=TIME_LIMIT_SECONDS):
+                 texts=page_texts, time_limit=TIME_LIMIT_SECONDS, local_agents=None):
+        """`local_agents` (build prompt 18): the port the gate checked Codex's version through. When given, every
+        call runs the path that check just ran (`checked_path`), never one found earlier or found again; with no
+        checked path the call is refused as not found. The app passes it; `command` and `find` are for the tests
+        and the smoke tool."""
         if model_id(model) is None:
             raise ValueError("A model id is letters, digits, dot, dash and underscore")
         self._model = model_id(model)
         self._command, self._find = command, find
+        if local_agents is not None:
+            self._command, self._find = None, lambda: local_agents.checked_path(PROVIDER)
         self._runner, self._folder, self._private, self._environment = runner, folder, private, environment
         self._texts, self._time_limit = texts, time_limit
 
@@ -225,7 +232,31 @@ def detect(*, runner=local_run.run, folder=local_run.empty_folder, environment=l
         except (local_run.LocalTimeout, OSError):
             signed_in = False
         still_on = _still_on(runner, command, where, env)
-    return Detection(FOUND_SIGNED_IN if signed_in else FOUND_NOT_SIGNED_IN, found.group(1), still_on)
+    return Detection(FOUND_SIGNED_IN if signed_in else FOUND_NOT_SIGNED_IN, found.group(1), still_on, command)
+
+
+def check_install(*, runner=local_run.run, folder=local_run.empty_folder, environment=local_run.child_environment,
+                  find=local_run.find_codex):
+    """Before every Codex read (build prompt 18): find Codex as detect() does and run `codex --version` (no model
+    call; the status time limit; an empty folder and the allow-listed environment). CodexInstall(path, version), or
+    None when it is not found or no version is read."""
+    command = find()
+    if not command:
+        return None
+    with folder(None, None) as (where, _):
+        try:
+            code, out = runner([command, "--version"], where, environment({}), b"", STATUS_TIME_LIMIT_SECONDS)
+        except (local_run.LocalTimeout, OSError):
+            return None
+    found = _VERSION.search((out or b"").decode("utf-8", "replace")) if code == 0 else None
+    return CodexInstall(command, found.group(1)) if found else None
+
+
+def read_still_on(path, *, runner=local_run.run, folder=local_run.empty_folder,
+                  environment=local_run.child_environment):
+    """The tools still on for the Codex at `path`, read with every lock applied, as detect() reads them (prompt 18)."""
+    with folder(None, None) as (where, _):
+        return _still_on(runner, path, where, environment({}))
 
 
 def _still_on(runner, command, where, env):
