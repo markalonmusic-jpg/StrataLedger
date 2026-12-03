@@ -1,0 +1,103 @@
+{
+  "note": "",
+  "type_hint": null,
+  "possible_duplicate": false,
+  "replies": [
+    {
+      "type": "delivery_ticket",
+      "fields": {
+        "document_kind": {
+          "value": "delivery_ticket",
+          "as_printed": "delivery_ticket",
+          "page": 1,
+          "found": true
+        },
+        "vendor_name": {
+          "value": "Sunbelt Panel Supply",
+          "as_printed": "Sunbelt Panel Supply",
+          "page": 1,
+          "found": true
+        },
+        "ticket_number": {
+          "value": "DT-1106",
+          "as_printed": "DT-1106",
+          "page": 1,
+          "found": true
+        },
+        "delivery_date": {
+          "value": "2026-11-06",
+          "as_printed": "Nov 6, 2026",
+          "page": 1,
+          "found": true
+        },
+        "po_number": {
+          "value": "1042",
+          "as_printed": "1042",
+          "page": 1,
+          "found": true
+        },
+        "deliver_to": {
+          "value": "Ridgeline site, 4410 Harbor Way, Mesa AZ",
+          "as_printed": "Ridgeline site, 4410 Harbor Way, Mesa AZ",
+          "page": 1,
+          "found": true
+        },
+        "job_reference": {
+          "value": "RI0001-002",
+          "as_printed": "RI0001-002",
+          "page": 1,
+          "found": true
+        },
+        "received_by_name": {
+          "value": "Ray Delgado",
+          "as_printed": "Ray Delgado",
+          "page": 1,
+          "found": true
+        },
+        "notes_on_ticket": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "lines": [],
+        "ready_mix": {
+          "mix": {
+            "value": "4000 psi",
+            "as_printed": "4000 psi",
+            "page": 1,
+            "found": true
+          },
+          "yards": {
+            "value": "9.5",
+            "as_printed": "9.5",
+            "page": 1,
+            "found": true
+          },
+          "batch_time": {
+            "value": "07:42",
+            "as_printed": "07:42",
+            "page": 1,
+            "found": true
+          },
+          "truck_number": {
+            "value": "T-118",
+            "as_printed": "T-118",
+            "page": 1,
+            "found": true
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "outcome": "read",
+    "type": "delivery_ticket",
+    "attempts": 1,
+    "label": "All match",
+    "check_codes": [],
+    "values": {
+      "ready_mix.yards": "9.5"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+ "note": "",
+ "type_hint": null,
+ "possible_duplicate": false,
+ "replies": [
+  {
+   "__raw__": "Sure! Here is the bill you asked for: total $4,605.00"
+  },
+  {
+   "__raw__": "I cannot help with that."
+  }
+ ],
+ "expect": {
+  "outcome": "failure",
+  "failure_kind": "not_json",
+  "attempts": 2
+ }
+}

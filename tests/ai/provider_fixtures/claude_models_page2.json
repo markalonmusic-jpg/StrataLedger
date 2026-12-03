@@ -1,0 +1,13 @@
+{
+ "data": [
+  {
+   "type": "model",
+   "id": "model-b",
+   "display_name": "D",
+   "capabilities": null
+  }
+ ],
+ "has_more": false,
+ "first_id": "model-b",
+ "last_id": "model-b"
+}

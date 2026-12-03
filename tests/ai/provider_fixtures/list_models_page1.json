@@ -1,0 +1,19 @@
+{
+ "models": [
+  {
+   "name": "models/model-a",
+   "baseModelId": "model-a",
+   "supportedGenerationMethods": [
+    "generateContent",
+    "countTokens"
+   ]
+  },
+  {
+   "name": "models/embedder",
+   "supportedGenerationMethods": [
+    "embedContent"
+   ]
+  }
+ ],
+ "nextPageToken": "page-2_token"
+}

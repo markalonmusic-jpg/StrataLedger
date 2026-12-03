@@ -1,0 +1,118 @@
+{
+  "note": "",
+  "type_hint": null,
+  "possible_duplicate": false,
+  "replies": [
+    {
+      "type": "vendor_bill",
+      "fields": {
+        "document_kind": {
+          "value": "credit",
+          "as_printed": "credit",
+          "page": 1,
+          "found": true
+        },
+        "vendor_name": {
+          "value": "Sunbelt Panel Supply",
+          "as_printed": "Sunbelt Panel Supply",
+          "page": 1,
+          "found": true
+        },
+        "vendor_address": {
+          "value": "1200 Industrial Way, Phoenix, AZ 85043",
+          "as_printed": "1200 Industrial Way, Phoenix, AZ 85043",
+          "page": 1,
+          "found": true
+        },
+        "bill_number": {
+          "value": "SPS-88231",
+          "as_printed": "SPS-88231",
+          "page": 1,
+          "found": true
+        },
+        "bill_date": {
+          "value": "2026-11-12",
+          "as_printed": "Nov 12, 2026",
+          "page": 1,
+          "found": true
+        },
+        "due_date": {
+          "value": "2026-12-12",
+          "as_printed": "12/12/2026",
+          "page": 1,
+          "found": true
+        },
+        "terms_text": {
+          "value": "Net 30",
+          "as_printed": "Net 30",
+          "page": 1,
+          "found": true
+        },
+        "po_number": {
+          "value": "1042",
+          "as_printed": "1042",
+          "page": 1,
+          "found": true
+        },
+        "job_reference": {
+          "value": "RI0001-002",
+          "as_printed": "RI0001-002",
+          "page": 1,
+          "found": true
+        },
+        "currency": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "subtotal": {
+          "value": "(120.00)",
+          "as_printed": "(120.00)",
+          "page": 1,
+          "found": true
+        },
+        "tax_amount": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "freight_amount": {
+          "value": null,
+          "as_printed": null,
+          "page": null,
+          "found": false
+        },
+        "total": {
+          "value": "(120.00)",
+          "as_printed": "(120.00)",
+          "page": 1,
+          "found": true
+        },
+        "lines": [
+          {
+            "description": "Returned breaker",
+            "item_code": "BR-20",
+            "quantity": "-1",
+            "unit": "ea",
+            "unit_price": "120.00",
+            "amount": "(120.00)",
+            "page": 1
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "outcome": "read",
+    "type": "vendor_bill",
+    "attempts": 1,
+    "label": "All match",
+    "check_codes": [],
+    "values": {
+      "total": -12000,
+      "lines[0].amount": -12000
+    }
+  }
+}

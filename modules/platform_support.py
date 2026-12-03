@@ -401,3 +401,112 @@ def read_folder_acl(path):
         return SimpleNamespace(owner=owner_sid, entries=entries)
     finally:
         kernel32.LocalFree(descriptor)
+
+
+# --- Windows Credential Manager: the AI assistant's API key (owner A20-Q1; AI lane step 2) ----------------------------
+#
+# The AI key lives in Credential Manager for this Windows user on this computer (persist LOCAL_MACHINE: kept across
+# sign-ins, never roamed to other computers), never in the company file, a backup, a log or the audit log. Generic
+# credentials, one target per company, chosen by the caller (modules/ai/ai_key.py). Every failure, off Windows
+# included, is CredentialStoreError with the fixed text CREDENTIAL_STORE_UNAVAILABLE and no chained cause; only the
+# error type or the Windows error number is logged, never the secret or the target. Callers never import this module
+# from services (H1): the app hands these functions over at start-up.
+
+CREDENTIAL_STORE_UNAVAILABLE = "This computer's credential store could not be used."
+_CRED_TYPE_GENERIC = 1
+_CRED_PERSIST_LOCAL_MACHINE = 2
+_ERROR_NOT_FOUND = 1168
+_CRED_MAX_BLOB = 2560
+
+
+class CredentialStoreError(Exception):
+    """Credential Manager could not read, write or delete. The message is always CREDENTIAL_STORE_UNAVAILABLE."""
+
+
+def credential_read(target):
+    """The secret text stored under `target`, or None when there is none. Raises CredentialStoreError."""
+    return _credential("read", target)
+
+
+def credential_write(target, secret):
+    """Store `secret` (text) under `target`, replacing any earlier one. Raises CredentialStoreError."""
+    if not isinstance(secret, str) or not secret:
+        raise ValueError("The secret must be non-empty text")
+    if len(secret.encode("utf-8")) > _CRED_MAX_BLOB:
+        raise ValueError("The secret is too long for the credential store")
+    _credential("write", target, secret)
+
+
+def credential_delete(target):
+    """Remove the secret under `target`. Returns False when there was none. Raises CredentialStoreError."""
+    return _credential("delete", target)
+
+
+def _credential(action, target, secret=None):
+    if not isinstance(target, str) or not target or len(target) > 256:
+        raise ValueError("The credential target must be text of 1 to 256 characters")
+    if not IS_WINDOWS:
+        raise CredentialStoreError(CREDENTIAL_STORE_UNAVAILABLE)
+    try:
+        return _call_credential(action, target, secret)
+    except Exception as error:  # noqa: BLE001  (one fixed error; the detail could name the secret)
+        _logger.warning("credential %s failed: %s", action, type(error).__name__)
+        raise CredentialStoreError(CREDENTIAL_STORE_UNAVAILABLE) from None
+
+
+def _call_credential(action, target, secret):
+    """CredReadW, CredWriteW or CredDeleteW. Raises OSError with the Windows error number only."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Credential(ctypes.Structure):
+        _fields_ = [("Flags", wintypes.DWORD), ("Type", wintypes.DWORD), ("TargetName", wintypes.LPWSTR),
+                    ("Comment", wintypes.LPWSTR), ("LastWritten", wintypes.FILETIME),
+                    ("CredentialBlobSize", wintypes.DWORD), ("CredentialBlob", ctypes.POINTER(ctypes.c_char)),
+                    ("Persist", wintypes.DWORD), ("AttributeCount", wintypes.DWORD), ("Attributes", ctypes.c_void_p),
+                    ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR)]
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    if action == "read":
+        advapi32.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                       ctypes.POINTER(ctypes.POINTER(Credential))]
+        advapi32.CredReadW.restype = wintypes.BOOL
+        advapi32.CredFree.argtypes = [ctypes.c_void_p]
+        advapi32.CredFree.restype = None
+        found = ctypes.POINTER(Credential)()
+        if not advapi32.CredReadW(target, _CRED_TYPE_GENERIC, 0, ctypes.byref(found)):
+            number = ctypes.get_last_error()
+            if number == _ERROR_NOT_FOUND:
+                return None
+            raise OSError(f"Windows error {number}")
+        try:
+            blob = found.contents
+            return ctypes.string_at(blob.CredentialBlob, blob.CredentialBlobSize).decode("utf-8")
+        finally:
+            advapi32.CredFree(found)
+    if action == "write":
+        advapi32.CredWriteW.argtypes = [ctypes.POINTER(Credential), wintypes.DWORD]
+        advapi32.CredWriteW.restype = wintypes.BOOL
+        data = secret.encode("utf-8")
+        buffer = ctypes.create_string_buffer(data, len(data))
+        credential = Credential(Type=_CRED_TYPE_GENERIC, TargetName=target, CredentialBlobSize=len(data),
+                                CredentialBlob=ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)),
+                                Persist=_CRED_PERSIST_LOCAL_MACHINE)
+        try:
+            if not advapi32.CredWriteW(ctypes.byref(credential), 0):
+                raise OSError(f"Windows error {ctypes.get_last_error()}")
+        finally:
+            ctypes.memset(buffer, 0, len(data))
+        return None
+    advapi32.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    advapi32.CredDeleteW.restype = wintypes.BOOL
+    if not advapi32.CredDeleteW(target, _CRED_TYPE_GENERIC, 0):
+        number = ctypes.get_last_error()
+        if number == _ERROR_NOT_FOUND:
+            return False
+        raise OSError(f"Windows error {number}")
+    return True
+
+
+# The credential calls the app hands to the AI key store at start-up (modules/ai/ai_key.py never imports this module).
+CREDENTIALS = SimpleNamespace(read=credential_read, write=credential_write, delete=credential_delete)

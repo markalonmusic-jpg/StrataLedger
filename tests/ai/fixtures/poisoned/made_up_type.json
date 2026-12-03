@@ -1,0 +1,20 @@
+{
+ "note": "There is no type that does anything but describe fields.",
+ "type_hint": null,
+ "possible_duplicate": false,
+ "replies": [
+  {
+   "type": "approve_bill",
+   "fields": {}
+  },
+  {
+   "type": "approve_bill",
+   "fields": {}
+  }
+ ],
+ "expect": {
+  "outcome": "failure",
+  "failure_kind": "schema",
+  "attempts": 2
+ }
+}
