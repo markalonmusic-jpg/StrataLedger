@@ -96,12 +96,23 @@ DDL_ACTIONS = frozenset(ASSISTANT_DENIED_ACTIONS - {
 })
 
 
+SCHEMA_TABLES = frozenset({"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"})
+
+
 def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
-    return sqlite3.SQLITE_DENY if action in DDL_ACTIONS else sqlite3.SQLITE_OK
+    if action in DDL_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and (arg1 or "").lower() == "writable_schema":
+        return sqlite3.SQLITE_DENY      # any value, a read included: it is the door to editing the schema table
+    if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE) \
+            and (arg1 or "").lower() in SCHEMA_TABLES:
+        return sqlite3.SQLITE_DENY      # the schema table itself is never written, however it was reached
+    return sqlite3.SQLITE_OK
 
 
 def refuse_ddl(conn):
-    """Make `conn` refuse every CREATE, DROP and ALTER from now on (a statement that tries raises sqlite3's "not
+    """Make `conn` refuse every CREATE, DROP and ALTER, `PRAGMA writable_schema` and every write to sqlite_master or
+    sqlite_schema from now on (a statement that tries raises sqlite3's "not
     authorized"). tx.write_transaction does this for a connection stamped as the assistant, so no service function can
     change the schema as the assistant, whatever it runs. It replaces any authorizer on the connection."""
     conn.set_authorizer(_refuse_ddl_authorizer)

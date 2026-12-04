@@ -116,11 +116,10 @@ The General chart template omits Project Manager, General Manager, Warehouse and
   codes, none sensitive. `money.view` (Reports) is the Money row above: View for the finance roles (Controller,
   Accountant, AP Clerk, AR Clerk, Payroll) and for General Manager and Project Manager (planning reading, they approve
   and manage job costs), and None for Sales, Foreman, Warehouse and Viewer. `bank.import_edit` replaces the `import.run`
-  stand-in for the bank-line card and the Capture inbox click, so it sits beside `import.run` (Controller, Accountant,
-  Payroll). `playbook.view` replaces the `ai.use` stand-in, so it sits beside `ai.use` (Controller, Accountant, General
-  Manager). `waiver.save` and `vendor_document.save` replace the `bill.create` and `vendor.manage` stand-ins for waivers,
-  sub draws and vendor documents, so they sit beside them (Controller, Accountant, AP Clerk). `bank.rule_create` follows
-  `bank.feed` and is held by Admin and the Master only until Area 12's template pass. `money.view` and `playbook.view`
+  stand-in for the bank-line card and the Capture inbox click, `playbook.view` replaces the `ai.use` stand-in, and
+  `bank.rule_create` follows `bank.feed`; who holds those three is set in the 20:00 amendment below. `waiver.save` and
+  `vendor_document.save` replace the `bill.create` and `vendor.manage` stand-ins for waivers, sub draws and vendor
+  documents, so they sit beside them (Controller, Accountant, AP Clerk). `money.view` and `playbook.view`
   are on `AGENT_ALLOWED` (the assistant reads only what the person it runs as may see); the other four are a person's
   click and never the assistant's own write.
 

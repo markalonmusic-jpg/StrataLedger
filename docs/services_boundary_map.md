@@ -14,7 +14,7 @@ promise that every public function is covered). `write` = opens `tx.write_transa
 |---|---|---|---|
 | `accounts.py` | chart of accounts: create, edit, deactivate | yes (10) | pass: test_accounts_service |
 | `addons.py` | add-on registry: turn on and off, versions | yes (3) | pass: test_addons, test_addon_* |
-| `approvals.py` | approval policies, steps, requests, actions, cancel on edit | yes (9) | pass: test_approvals |
+| `approvals.py` | approval policies, steps, requests, actions, cancel on edit | yes (11) | pass: test_approvals |
 | `auth.py` | first Master, login, throttling, password change, Master recovery | no: pre-sign-in by design (`require_master` for the Master-only calls); rule 13 | pass: test_auth |
 | `authz.py` | nothing (the permission check; writes only `access_event` on a denial) | is the check | pass: test_authz, test_authz_multi_role |
 | `backup_codes.py` | personal backup codes (master file) | no `authorize`; checks the session as Admin or Master itself (`issue_set_for`), recovery is pre-sign-in | pass (test_auth, test_users_access) |
@@ -23,13 +23,13 @@ promise that every public function is covered). `write` = opens `tx.write_transa
 | `clock.py`, `csv_table.py`, `money.py`, `paths.py`, `storage.py`, `logging_setup.py`, `errors.py` | nothing (helpers; `errors.DeferredDenialError.log_denial` writes one `access_event`) | n/a | pass |
 | `companies.py` | create, archive, restore, export a company; opens a company (the only way to get a context) | yes (1, `company.create`); the others use `auth.require_master` / session | pass: test_companies via first-run and new-company tests |
 | `company_settings.py` | company settings and the Controls page | yes (6) | pass: test_company_settings |
-| `contacts.py` | customers, vendors, employees and their codes | yes (10) | pass: test_contacts* |
+| `contacts.py` | customers, vendors, employees and their codes | yes (9) | pass: test_contacts* |
 | `context.py` | nothing (`ServiceContext`, `as_agent`) | n/a | pass |
 | `custom_fields.py` | custom field definitions and values | yes (7) | pass: test_custom_fields |
 | `hooks.py` | nothing (hook events for add-ons) | n/a | pass |
 | `installation_keys.py` | replacing the lost installation key (master and every company) | no `authorize`: `auth.require_master` on the session | pass |
 | `key_store.py`, `key_wrap.py`, `keys.py` | local key store, wrapping, key provider (files and the master, no company table) | n/a | pass: test_key_store |
-| `ledger.py` | journal entries: draft, edit, delete draft, post, reverse, void, document entries | yes (8) | pass: test_ledger_* (11 files) |
+| `ledger.py` | journal entries: draft, edit, delete draft, post, reverse, void, document entries | yes (10) | pass: test_ledger_* (11 files) |
 | `ledger_chain.py` | nothing (canonical form, seal, verify math) | n/a | pass |
 | `ledger_keys.py` | rotate the chain key, new key epoch (master and company) | no `authorize`: `auth.require_master` | pass |
 | `ledger_verify.py` | verification checkpoints, key-lost checkpoints | yes (2); `verify_ledger` needs `ledger.verify` | pass: test_ledger_verify |
@@ -39,7 +39,7 @@ promise that every public function is covered). `write` = opens `tx.write_transa
 | `permissions.py` | nothing (the registry) | n/a | pass: test_permissions_registry |
 | `role_templates.py` | starter roles seeded at company creation | n/a (called from `create_company`) | pass: test_role_templates |
 | `sequences.py` | voucher, invoice and credit memo numbers (inside the caller's transaction) | n/a (the caller authorized) | pass: test_sequences |
-| `time_entries.py` | time entries with wages | yes (2) | pass |
+| `time_entries.py` | time entries with wages | yes (3) | pass |
 | `tx.py` | nothing of its own (`write_transaction`, `read_connection`, `open_assistant_connection`, the audit stamp) | n/a | pass: test_assistant_connection and others |
 | `users.py` | users, access rows, roles per company, project scope | yes (7) | pass: test_users_access |
 

@@ -228,8 +228,17 @@ def job_scope(context):
     Limited when every active role the person holds is 'Assigned'; one active 'All' role, an Admin role or the Master
     is not limited (the same union rule as authorize, MR3). Fails closed: a person with no access, an inactive user,
     an archived company or a file that is not the registered one is limited to no jobs. The assistant's context gets
-    the person's own answer. A plain read: nothing is logged and nothing is raised for a denial.
+    the person's own answer. A plain read: a denial logs and raises nothing; any unexpected error is logged (its type
+    only) and also answers limited-and-empty.
     """
+    try:
+        return _job_scope(context)
+    except Exception as error:      # fail closed on anything (owner 2026-12-03 22:02); the type only: no data in the log
+        _logger.error("job_scope failed, limited to no jobs: %s", type(error).__name__)
+        return JobScope(True, ())
+
+
+def _job_scope(context):
     try:
         allowed, is_master, _ = _decide(context, None, None)
     except _WrongCompanyFile:

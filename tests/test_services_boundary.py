@@ -253,6 +253,71 @@ def test_a_persons_write_connection_keeps_its_ddl_free_of_the_refusal(world):
         conn.execute("CREATE TEMP TABLE zz_temp (x)")
 
 
+GUARD = "contact_agent_denied_insert"
+
+
+def _guard_present(world):
+    return GUARD in {r["name"] for r in world.rows(CO, "SELECT name FROM sqlite_master WHERE type = 'trigger'")}
+
+
+@pytest.mark.parametrize("table", ["sqlite_master", "sqlite_schema"])
+def test_the_assistant_cannot_remove_a_guard_through_the_schema_table(world, table):
+    ctx = world.ctx(scope_user(world, scope="All"), CO, origin="Agent")
+    assert _guard_present(world)
+    for statements in (("PRAGMA writable_schema = ON", f"DELETE FROM {table} WHERE name = '{GUARD}'"),
+                       (f"DELETE FROM {table} WHERE name = '{GUARD}'",),
+                       (f"UPDATE {table} SET sql = 'x' WHERE name = '{GUARD}'",),
+                       (f"INSERT INTO {table} (type, name, tbl_name, rootpage, sql) VALUES ('table','zz','zz',0,'')",)):
+        with pytest.raises(SaveFailedError):
+            with tx.write_transaction(world.path(CO), ctx) as conn:
+                for statement in statements:
+                    conn.execute(statement)
+    assert _guard_present(world)
+
+
+@pytest.mark.parametrize("pragma", ["PRAGMA writable_schema", "PRAGMA writable_schema = ON",
+                                    "PRAGMA writable_schema = OFF", "PRAGMA writable_schema = RESET"])
+def test_the_assistant_cannot_touch_writable_schema_at_all(world, pragma):
+    ctx = world.ctx(scope_user(world, scope="All"), CO, origin="Agent")
+    with pytest.raises(SaveFailedError):
+        with tx.write_transaction(world.path(CO), ctx) as conn:
+            conn.execute(pragma)
+
+
+@pytest.mark.parametrize("table", ["sqlite_master", "SQLITE_SCHEMA", "sqlite_temp_master", "sqlite_temp_schema"])
+@pytest.mark.parametrize("action", [sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE])
+def test_the_ddl_authorizer_denies_every_write_to_the_schema_tables_by_itself(action, table):
+    """SQLite alone refuses these while writable_schema is off; the authorizer must not depend on that."""
+    deny = database._refuse_ddl_authorizer
+    assert deny(action, table, None, "main", None) == sqlite3.SQLITE_DENY
+    assert deny(action, "contact", None, "main", None) == sqlite3.SQLITE_OK
+    assert deny(sqlite3.SQLITE_READ, table, "sql", "main", None) == sqlite3.SQLITE_OK
+
+
+def test_a_persons_connection_still_runs_the_pragmas_the_app_uses(world):
+    user = scope_user(world, scope="All")
+    with tx.write_transaction(world.path(CO), world.ctx(user, CO)) as conn:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        conn.execute("PRAGMA user_version")
+        conn.execute("PRAGMA table_info(contact)").fetchall()
+        assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+
+
+def test_job_scope_fails_closed_on_any_unexpected_error_and_logs_the_type_only(world, monkeypatch, caplog):
+    user = scope_user(world, scope="All")
+    mine = world.project(CO)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("secret-company-name.db is corrupt")
+    monkeypatch.setattr(authz, "_decide", boom)
+    with caplog.at_level("ERROR", logger="strataledger"):
+        assert authz.job_scope(world.ctx(user, CO)) == authz.JobScope(True, ())
+    lines = [r for r in caplog.records if "job_scope" in r.getMessage()]
+    assert len(lines) == 1
+    assert "RuntimeError" in lines[0].getMessage() and "secret" not in lines[0].getMessage()
+    assert mine
+
+
 # --- the add-on guard generator -------------------------------------------------------------------------------------
 
 ADDON = {"demo_001.sql": "CREATE TABLE demo_a (a_id INTEGER PRIMARY KEY, label TEXT);\n"
