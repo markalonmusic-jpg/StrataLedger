@@ -47,6 +47,8 @@ def write_transaction(db_path, context):
         conn.isolation_level = None  # explicit transaction control
         conn.execute("BEGIN IMMEDIATE")
         try:
+            if getattr(context, "origin", None) == "Agent":
+                database.refuse_ddl(conn)      # no schema change under the assistant's stamp, whatever a service runs
             stamp.begin(conn)
             yield conn
             stamp.end(conn)
