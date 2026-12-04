@@ -120,8 +120,9 @@ class InMemoryPlaybook(InMemoryRead):
 
 @dataclass
 class InMemoryMoneyAccess:
-    """Whether a person's role may see money fields (the report contract's proposed `money.view`, which is not in the
-    permission registry yet). Stand-in: the users listed in `hidden_for` can't see them."""
+    """Whether a person's role may see money fields (`money.view`, in the permission registry since the B1 merge; the
+    report contract's money gate). Nothing reads the real code yet: this stand-in is its only user, and the users
+    listed in `hidden_for` can't see money fields. Verify P2-2: wire it to the real code before the connection step."""
     hidden_for: set = field(default_factory=set)
 
     def can_see_money(self, context):

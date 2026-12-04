@@ -8,8 +8,10 @@ to the real services. Nothing here is decided beyond what the cited source says.
 - **Job scope on the waiver and sub draw clicks.** `cards.click` passes no project for "Save waiver to the draw"
   and "Save draft sub draw"; the click must check `waiver.save` against the draw's or subcontract's job
   (project scope), as "Confirm receipt" does for `receiving.jobsite`.
-- **`money.view`.** Still the in-memory stand-in (`menu_ports.InMemoryMoneyAccess`); the code is not in the
-  permission registry. Verify P2-2: it must land before wiring.
+- **`money.view`.** The code is in the permission registry since the B1 merge (`modules/services/permissions.py`,
+  "See money amounts in reports and lists"), but nothing checks it yet: the in-memory stand-in
+  (`menu_ports.InMemoryMoneyAccess`) is still its only user. Verify P2-2: the menu's money check must read the real
+  code before wiring.
 
 ## Company group (verify aiv9 notes)
 

@@ -192,11 +192,22 @@ def _validate(raw, type_hint, opts):
 
 # --- No bank account, routing or card number on a wave 1 read (build prompt 25, contract section 1 item 6) ----------
 
+# Separators between digits (verify aiv10 P2): the ASCII hyphen and space, every Unicode dash (hyphen, non-breaking
+# hyphen U+2011, figure dash, en and em dash, horizontal bar, minus sign U+2212, small and full-width hyphen-minus) and
+# the non-breaking spaces. Every digit shape below uses these, for masking and for the bank-number refusal alike.
+_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"
+_SPACES = "\u00a0\u2007\u202f"
+_DASH = f"[\\-{_DASHES}]"                             # one dash of any kind
+_GAP = f"[ {_SPACES}]"                                 # one space of any kind
+_SEP = f"(?:{_GAP}*{_DASH}{_GAP}*|{_GAP}+)"           # a dash with or without spaces, or spaces alone
+_SEP1 = f"[ \\-{_DASHES}{_SPACES}]"                    # exactly one separator character
+
 # A run of 9 to 19 digits, spaces or dashes allowed between them: a routing number (9), an account or a card number.
 # A phone number (555-201-4400) or a ZIP+4 code (98402-1234) is not one. Money, quantities and rates are numbers, not
 # looked at.
-_BANK_SHAPE = re.compile(r"(?<![0-9])(?:[0-9][ -]?){8,18}[0-9](?![0-9])")
-_PHONE_SHAPE = re.compile(r"(?<![0-9])(?:\(?[0-9]{3}\)?[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{5}-[0-9]{4})(?![0-9])")
+_BANK_SHAPE = re.compile(f"(?<![0-9])(?:[0-9]{_SEP1}?){{8,18}}[0-9](?![0-9])")
+_PHONE_SHAPE = re.compile(f"(?<![0-9])(?:\\(?[0-9]{{3}}\\)?(?:{_SEP1}|\\.)?[0-9]{{3}}(?:{_SEP1}|\\.)[0-9]{{4}}"
+                          f"|[0-9]{{5}}{_DASH}[0-9]{{4}})(?![0-9])")
 _NUMERIC_KINDS = (F.MONEY, F.NUMBER, F.RATE)
 # Printed identifiers on these forms (build prompt 26 item 4): a long policy, licence, application or check number is
 # not refused for its digits alone, only when its printed text also carries a routing-style label.
@@ -233,12 +244,21 @@ def _no_bank_numbers(values, entries, path):
 
 
 # A tax ID in a printed identifier (verify aiv9 P2; owner 12/04 06:48: mask only, never refuse). In a check, licence,
-# policy or application number: a number next to a tax label, an EIN-shaped number and a bare 9-digit number keep
-# their last four digits, every other digit becomes "*" and the separators stay (12-3456789 -> **-***6789).
-_TAX_LABEL = re.compile(r"\b(?:F?EIN|SSN|TIN|TAX[ ]?ID)\b[ ]*(?:(?:#|NO\.?|NUMBER)[ ]*)?:?[ ]*#?[ ]*"
-                        r"([0-9](?:[ -]?[0-9])*)(?![0-9])", re.IGNORECASE)
-_EIN_VALUE = re.compile(r"(?<![0-9])[0-9]{2}[ ]*-[ ]*[0-9]{7}(?![0-9])")
-_BARE_NINE_VALUE = re.compile(r"(?<![0-9A-Za-z])[0-9]{9}(?![0-9A-Za-z])")
+# policy or application number: a number after a tax label, and a 9-digit number on its own (grouped 9, 2-7, 3-2-4 or
+# 3-3-3), keep their last four digits; every other digit becomes "*" and the separators stay (12-3456789 ->
+# **-***6789). Labels may be dotted, hyphenated or spaced (E.I.N., S.S.N., Tax-ID, Tax ID No., Federal Tax ID
+# Number; verify aiv10). A number joined to letters, directly or by a dash (POL123456789, POL-123456789), is an
+# identifier of its own and is kept, unless a tax label comes before it.
+_TAX_LABEL = re.compile(
+    f"(?<![A-Za-z])(?:FEDERAL{_GAP}+)?(?:F\\.?{_GAP}?)?"
+    f"(?:E\\.?I\\.?N|S\\.?S\\.?N|T\\.?I\\.?N|TAX{_SEP1}?ID)\\.?(?![A-Za-z])"
+    f"(?:{_GAP}*(?:#|NO\\.?|NUMBER))?{_GAP}*(?:[:#.]|{_DASH})?{_GAP}*#?{_GAP}*"
+    f"([0-9](?:{_SEP1}?[0-9])*)(?![0-9])", re.IGNORECASE)
+_NINE_GROUPINGS = (f"[0-9]{{9}}", f"[0-9]{{2}}{_SEP}[0-9]{{7}}", f"[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{4}}",
+                   f"[0-9]{{3}}{_SEP}[0-9]{{3}}{_SEP}[0-9]{{3}}")
+_ON_ITS_OWN_BEFORE = f"(?<![0-9A-Za-z])(?<![A-Za-z]{_DASH})"
+_ON_ITS_OWN_AFTER = f"(?![0-9A-Za-z])(?!{_DASH}[A-Za-z])"
+_NINE_VALUE = re.compile(_ON_ITS_OWN_BEFORE + "(?:" + "|".join(_NINE_GROUPINGS) + ")" + _ON_ITS_OWN_AFTER)
 
 
 def _keep_last_four(text):
@@ -258,8 +278,26 @@ def _mask_identifier(text):
     if not isinstance(text, str):
         return text
     text = _TAX_LABEL.sub(lambda m: m.group(0)[:m.start(1) - m.start(0)] + _keep_last_four(m.group(1)), text)
-    text = _EIN_VALUE.sub(lambda m: _keep_last_four(m.group(0)), text)
-    return _BARE_NINE_VALUE.sub(lambda m: _keep_last_four(m.group(0)), text)
+    return _NINE_VALUE.sub(lambda m: _keep_last_four(m.group(0)), text)
+
+
+def _identifier_text(text, max_length, issues):
+    """An identifier's text masked first and cut after (verify aiv10 P3-a), so a cut never leaves middle digits and
+    the last four always show: when the masked text is too long, whole words come off the front. Text that is a bank
+    number under a bank label is left for the refusal (_no_bank_numbers), which must still see it."""
+    text = _clean_text(text, F.AS_PRINTED_MAX, issues)
+    if text is None or (looks_like_a_bank_number(text) and _BANK_LABEL.search(text)):
+        return _clean_text(text, max_length, issues)
+    masked = _mask_identifier(text)
+    if len(masked) <= max_length:
+        return masked
+    issues.append(CUT)
+    if masked == text:
+        return masked[:max_length].rstrip()
+    words = masked.split(" ")
+    while len(words) > 1 and len(" ".join(words)) > max_length:
+        words.pop(0)
+    return " ".join(words)[-max_length:].strip()
 
 
 def _identifiers_masked(values, entries):
@@ -292,10 +330,10 @@ def _as_hinted_type(fields, type_hint, opts, notes):
 
 # --- A tax ID outside the tin field (live W-9 re-run, 2026-12-01) ---------------------------------------------
 
-_SSN_SHAPE = re.compile(r"(?<![0-9])[0-9]{3}[ ]*[- ][ ]*[0-9]{2}[ ]*[- ][ ]*([0-9]{4})(?![0-9])")
-_EIN_SHAPE = re.compile(r"(?<![0-9])[0-9]{2}[ ]*[- ][ ]*[0-9]{3}([0-9]{4})(?![0-9])")
+_SSN_SHAPE = re.compile(f"(?<![0-9])[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}([0-9]{{4}})(?![0-9])")
+_EIN_SHAPE = re.compile(f"(?<![0-9])[0-9]{{2}}{_SEP}[0-9]{{3}}([0-9]{{4}})(?![0-9])")
 _BARE_NINE = re.compile(r"(?<![0-9])[0-9]{5}([0-9]{4})(?![0-9])")
-_TIN_SEPARATORS = r"[\s\-./]*"
+_TIN_SEPARATORS = f"[\\s\\-./{_DASHES}]*"
 MIN_TIN_DIGITS_TO_MASK = 6
 
 
@@ -428,6 +466,8 @@ def _check_value(obj, field, path, opts):
     issues = []
     page = page_of(page, opts, issues)
     printed = _clean_text(printed, F.AS_PRINTED_MAX, issues, field.multiline)
+    if field.name in IDENTIFIER_FIELDS:
+        printed = _identifier_text(printed, F.AS_PRINTED_MAX, issues)
     if value is None:
         return CheckedValue(None, _printed_for(field, printed), page, True, (),
                             tuple(dict.fromkeys(issues + [UNREADABLE])))
@@ -519,6 +559,8 @@ def _convert(value, field, printed, alternatives, opts, issues):
         return choice_of(value, field.choices), ()
     if kind == F.YES_NO:
         return value, ()
+    if kind == F.TEXT and field.name in IDENTIFIER_FIELDS:
+        return _identifier_text(value, field.max_length, issues), ()
     if kind == F.TEXT:
         return _clean_text(value, field.max_length, issues, field.multiline), ()
     if kind == F.MONEY:
