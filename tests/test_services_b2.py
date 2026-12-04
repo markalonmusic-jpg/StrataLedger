@@ -213,10 +213,40 @@ def company(env, **values):
         raw(env, f"UPDATE company_settings SET {name} = ? WHERE id = 1", (value,))
 
 
-def agent_draft(env, amount=24000, **kwargs):
+def agent_draft(env, amount=24000, *, bill=True, **kwargs):
+    """The assistant's draft. bill=True (default): a vendor bill it read, the only kind that may auto-post (owner
+    12/04 01:15 answer 2). No service drafts an Agent bill yet (that comes with the read-to-bill service), so the
+    test saves the draft through create_entry and marks it as the Bill entry that service will save."""
     kwargs.setdefault("entry_date", "2026-03-15")
     entry_lines = kwargs.pop("entry_lines", None) or lines(env, amount)
-    return ledger.create_entry(agent(env), lines=entry_lines, **kwargs)
+    entry_id = ledger.create_entry(agent(env), lines=entry_lines, **kwargs)
+    if bill:
+        raw(env, "UPDATE journal_entry SET source = 'Bill', lock_area_code = 'bills_vendor_credits' "
+                 "WHERE entry_id = ?", (entry_id,))
+    return entry_id
+
+
+def bill_approval(env, on=1):
+    raw(env, "UPDATE document_approval_setting SET requires_approval = ? WHERE document_type = 'Bill'", (on,))
+
+
+def postable(env, entry_id):
+    conn = database.get_readonly_connection(env.path(CO))
+    try:
+        return ledger._postable(conn, entry_id)
+    finally:
+        conn.close()
+
+
+def refusal(env, entry_id, *, overrides=None, **changes):
+    """auto_post_refusal on the stored draft, with `changes` to its row (for checks no stored draft can reach)."""
+    conn = database.get_readonly_connection(env.path(CO))
+    try:
+        entry, _, rows, debits, stored = ledger._postable(conn, entry_id)
+        return ledger.auto_post_refusal(conn, dict(entry, **changes), entry["period_id"], rows, debits,
+                                        stored if overrides is None else overrides, today=TODAY)
+    finally:
+        conn.close()
 
 
 def auto(env, entry_id, user=None, read_checks_passed=True):
@@ -275,9 +305,13 @@ def test_check_2_a_date_warning_refuses(env):
 
 @pytestmark_agent
 def test_check_2_a_line_to_a_controlled_account_refuses(env):
+    """A5's override is a manual line's, and only a bill reaches this check, so it is pinned on the function."""
     ai(env)
     entry_lines = lines(env, 24000, debit="ar", debit_extra={"contact_id": env.customer})
-    refused(env, agent_draft(env, entry_lines=entry_lines), ledger.AUTO_CONTROLLED)
+    manual = agent_draft(env, entry_lines=entry_lines, bill=False)
+    overrides = postable(env, manual)[4]
+    assert overrides
+    assert refusal(env, manual, source="Bill", overrides=overrides) == ledger.AUTO_CONTROLLED
 
 
 @pytestmark_agent
@@ -307,38 +341,39 @@ def test_check_3_a_locked_area_or_account_refuses(env, kind):
     period_id = entry_row(env, entry_id)["period_id"]
     raw(env, "INSERT INTO period_lock (period_id, kind, area_code, account_id, locked_by, locked_at, lock_reason) "
              "VALUES (?, ?, ?, ?, 1, ?, 'Locked for the audit')",
-        (period_id, kind, "journal_entries" if kind == "Area" else None, A(env, "cash") if kind == "Account" else None,
-         NOW))
+        (period_id, kind, "bills_vendor_credits" if kind == "Area" else None,
+         A(env, "cash") if kind == "Account" else None, NOW))
     refused(env, entry_id, ledger.AUTO_LOCKED)
 
 
 @pytestmark_agent
 def test_check_4_the_matrix_requiring_approval_refuses(env):
     ai(env)
-    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=10000)
-    refused(env, agent_draft(env, 24000), ledger.AUTO_NEEDS_APPROVAL)            # $240 over a $100 threshold
+    bill_approval(env)
+    refused(env, agent_draft(env, 24000), ledger.AUTO_NEEDS_APPROVAL)            # bill approval on: $240 waits
 
 
 @pytestmark_agent
-def test_check_4_approvals_on_over_the_limit_refuses(env):
-    """Approvals on (threshold $1,000.00, so the matrix itself would not ask): the $500.00 per-entry limit applies."""
+@pytest.mark.parametrize("amount, expected", [(61000, ledger.AUTO_OVER_LIMIT), (50000, None)])
+def test_check_4_approvals_on_the_limit_applies(env, monkeypatch, amount, expected):
+    """Approvals on for bills: the $500.00 per-entry limit applies. A bill's approval has no threshold today, so the
+    matrix itself holds every bill first; the limit is pinned with the matrix out of the way."""
     ai(env, limit=50000)
-    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=100000)
-    refused(env, agent_draft(env, 61000), ledger.AUTO_OVER_LIMIT)
-
-
-@pytestmark_agent
-def test_check_4_approvals_on_at_or_under_the_limit_posts(env):
-    ai(env, limit=50000)
-    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=100000)
-    assert auto(env, agent_draft(env, 50000))["entry_number"] == 1
+    bill_approval(env)
+    entry_id = agent_draft(env, amount)
+    monkeypatch.setattr(ledger, "approval_document_type", lambda *args: None)
+    assert refusal(env, entry_id) == expected
 
 
 @pytestmark_agent
 def test_check_4_with_approvals_off_the_service_sets_no_dollar_limit(env):
     """Owner 12/03 03:05 item 7: with approvals off, no dollar limit. The service's own checks pass a $610.00 entry
     with the limit at $500.00. OWNER? item 1: the baseline trigger journal_entry_post_agent_over_limit still applies
-    the limit whatever the approvals, so the save itself is refused until the schema lane changes the trigger."""
+    the limit whatever the approvals, so the save itself is refused until the schema lane changes the trigger.
+
+    PINS THE OLD TRIGGER. Owner 12/04 01:15 answer 1: the per-entry limit applies only when approvals are on
+    (approvals off, limit $500, a $610 bill the assistant read auto-posts). The trigger changes in the company group
+    schema rebuild; this test then flips to assert that the $610 bill posts."""
     ai(env, limit=50000)
     entry_id = agent_draft(env, 61000)
     conn = database.get_readonly_connection(env.path(CO))
@@ -379,6 +414,41 @@ def test_check_5_the_assistant_never_approves(env):
     request_id = ledger.submit_entry_for_approval(agent(env), entry_id)
     with pytest.raises(PermissionDeniedError):
         approvals.approve(agent(env), request_id)
+
+
+@pytestmark_agent
+def test_an_agent_manual_entry_never_auto_posts(env):
+    """Owner 12/04 01:15 answer 2: an assistant-drafted $200 manual adjustment always waits for a person."""
+    ai(env)
+    entry_id = agent_draft(env, 20000, bill=False, source="Adjustment")
+    refused(env, entry_id, ledger.AUTO_NOT_A_READ_BILL)
+    waiting = ledger.assistant_review_list(person(env))["waiting"]
+    assert [(e["entry_id"], e["reason"]) for e in waiting] == [(entry_id, ledger.AUTO_NOT_A_READ_BILL)]
+    refused(env, agent_draft(env, 20000, bill=False), ledger.AUTO_NOT_A_READ_BILL)          # no source
+
+
+@pytestmark_agent
+@pytest.mark.parametrize("source", [None, "Manual", "Adjustment", "Invoice", "Deferral", "Completion", "Conversion",
+                                    "Deposit", "Transfer", "Reconciliation adjustment"])
+def test_only_a_bill_passes_the_kind_check(env, source):
+    ai(env)
+    entry_id = agent_draft(env)
+    assert refusal(env, entry_id) is None
+    assert refusal(env, entry_id, source=source) == ledger.AUTO_NOT_A_READ_BILL
+
+
+@pytestmark_agent
+def test_a_bill_the_caller_does_not_vouch_for_as_read_waits(env):
+    ai(env)
+    refused(env, agent_draft(env), ledger.AUTO_READ_CHECKS, read_checks_passed=None)
+
+
+def test_the_ai_lane_refuses_the_same_kinds():
+    """The posting service and the AI lane's may_assistant_post agree: only a vendor bill read posts by itself."""
+    from modules.ai import assistant_post as AP
+    from tests.ai.test_ai_assistant_post import CLEAR, ON, bill
+    assert AP.may_assistant_post(bill(), ON, books=CLEAR) == (True, "")
+    assert AP.may_assistant_post(object(), ON, books=CLEAR) == (False, AP.NOT_A_DOCUMENT)
 
 
 @pytestmark_agent

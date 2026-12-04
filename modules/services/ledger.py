@@ -961,6 +961,12 @@ def post_journal_entry(context, entry_id, *, confirm=False, acknowledge_date_war
 #   5. never a payment, pay run or approval (Payment and Payroll sources; imports wait for a person's review too);
 #   6. never a bank or card line: an entry touching a bank or card account's GL account (those post only by exact
 #      match or the company's own rule, origin 'Rule', never as 'Agent').
+# Owner 12/04 01:15 answer 2: for now only a vendor bill the assistant read auto-posts (the AI lane's
+# may_assistant_post refuses anything else the same way). The baseline stores no link from an entry to the read, so
+# a read bill is the assistant's entry (origin Agent) with source 'Bill': no service lets the assistant draft a Bill
+# entry by hand (create_entry takes manual sources only, create_document_entry origin System or Import only). Its
+# read is vouched for by the caller's read_checks_passed until the schema rebuild stores the read on the draft.
+# Checked after 5 and 6 so their own sentences still show; an Agent manual entry (an adjustment) always waits.
 AUTO_CONTROL_OFF = "The assistant may not post in this company: the auto-post control is off."
 AUTO_READ_CHECKS = "The read has something to check, so a person reviews it before it posts."
 AUTO_DATE_CHECK = "The entry date needs a person to check it before it posts."
@@ -972,6 +978,7 @@ AUTO_OVER_LIMIT = "The amount is over the assistant's posting limit."
 AUTO_PAYMENT = "The assistant never posts a payment, a pay run or an import; a person posts it."
 AUTO_BANK = "A bank or card line is never posted by the assistant; its coding waits for a person."
 AUTO_NOT_AGENT = "Only the assistant's own entry can be auto-posted; a person posts this entry from Journal entries."
+AUTO_NOT_A_READ_BILL = "Only bills the assistant read can post automatically."
 AUTO_ADDON = "An add-on is turned on in this company, so a person posts this entry (add-ons don't run for the assistant)."
 
 
@@ -1009,6 +1016,8 @@ def auto_post_refusal(conn, entry, period_id, rows, debits, overrides, *, today)
     if conn.execute("SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id "
                     "WHERE l.entry_id = ? LIMIT 1", (entry["entry_id"],)).fetchone():       # 6
         return AUTO_BANK
+    if entry["source"] != "Bill":                     # owner 12/04 01:15 answer 2: only a vendor bill it read
+        return AUTO_NOT_A_READ_BILL
     if overrides:            # a manual line to a controlled account (A5): a person's override, never the assistant's
         return AUTO_CONTROLLED                                                               # 2 (books)
     if [w for w in periods.entry_date_warnings(conn, entry["entry_date"], today) if w["code"] in ("future", "past")]:
@@ -1047,6 +1056,8 @@ def auto_post_entry(context, entry_id, *, read_checks_passed=False):
         entry, period, rows, debits, overrides = _postable(conn, entry_id)
         period_id = periods.resolve_entry_period(conn, entry["entry_date"], entry["period_id"])
         reason = auto_post_refusal(conn, entry, period_id, rows, debits, overrides, today=context.today)
+        # Owner 12/04 01:15 answer 4: the read's check result moves onto the draft in the company group schema
+        # rebuild, and this service then checks it itself; until then it comes from the caller.
         if reason is None and read_checks_passed is not True:
             reason = AUTO_READ_CHECKS
         if reason is not None:
