@@ -1,0 +1,232 @@
+[
+ {
+  "no": "1010",
+  "name": "Operating checking",
+  "type": "Asset",
+  "ctl": null
+ },
+ {
+  "no": "1020",
+  "name": "Payroll checking",
+  "type": "Asset",
+  "ctl": null
+ },
+ {
+  "no": "1100",
+  "name": "Undeposited funds",
+  "type": "Asset",
+  "ctl": "Undeposited funds"
+ },
+ {
+  "no": "1110",
+  "name": "Accounts receivable",
+  "type": "Asset",
+  "ctl": "AR"
+ },
+ {
+  "no": "1120",
+  "name": "Retainage receivable",
+  "type": "Asset",
+  "ctl": "Retainage receivable"
+ },
+ {
+  "no": "1200",
+  "name": "Costs in excess of billings",
+  "type": "Asset",
+  "ctl": "Over/under billing"
+ },
+ {
+  "no": "1300",
+  "name": "Inventory",
+  "type": "Asset",
+  "ctl": null,
+  "header": true
+ },
+ {
+  "no": "1310",
+  "name": "Construction Materials Inventory",
+  "type": "Asset",
+  "ctl": "Inventory"
+ },
+ {
+  "no": "1450",
+  "name": "Prepaid insurance",
+  "type": "Asset",
+  "ctl": null
+ },
+ {
+  "no": "1500",
+  "name": "Fixed assets",
+  "type": "Asset",
+  "ctl": "Fixed assets"
+ },
+ {
+  "no": "1550",
+  "name": "Accumulated depreciation",
+  "type": "Asset",
+  "ctl": "Fixed assets"
+ },
+ {
+  "no": "2010",
+  "name": "Accounts payable",
+  "type": "Liability",
+  "ctl": "AP"
+ },
+ {
+  "no": "2060",
+  "name": "Accrued expenses",
+  "type": "Liability",
+  "ctl": null
+ },
+ {
+  "no": "2120",
+  "name": "Payroll taxes payable",
+  "type": "Liability",
+  "ctl": null
+ },
+ {
+  "no": "2300",
+  "name": "Sales tax payable",
+  "type": "Liability",
+  "ctl": "Sales tax payable"
+ },
+ {
+  "no": "2360",
+  "name": "Unapplied customer payments",
+  "type": "Liability",
+  "ctl": null,
+  "ifUsed": true
+ },
+ {
+  "no": "2400",
+  "name": "Billings in excess of costs",
+  "type": "Liability",
+  "ctl": "Over/under billing"
+ },
+ {
+  "no": "2410",
+  "name": "Accrued contract losses",
+  "type": "Liability",
+  "ctl": null
+ },
+ {
+  "no": "2450",
+  "name": "Retainage payable",
+  "type": "Liability",
+  "ctl": "Retainage payable"
+ },
+ {
+  "no": "2500",
+  "name": "Loans payable",
+  "type": "Liability",
+  "ctl": "Loans"
+ },
+ {
+  "no": "2510",
+  "name": "Line of credit",
+  "type": "Liability",
+  "ctl": "Loans"
+ },
+ {
+  "no": "3000",
+  "name": "Common stock",
+  "type": "Equity",
+  "ctl": null
+ },
+ {
+  "no": "3900",
+  "name": "Retained earnings",
+  "type": "Equity",
+  "ctl": null
+ },
+ {
+  "no": "4100",
+  "name": "Contract revenue",
+  "type": "Revenue",
+  "ctl": null
+ },
+ {
+  "no": "4200",
+  "name": "Materials revenue",
+  "type": "Revenue",
+  "ctl": null
+ },
+ {
+  "no": "4300",
+  "name": "Service revenue",
+  "type": "Revenue",
+  "ctl": null
+ },
+ {
+  "no": "5100",
+  "name": "Direct labor",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "5150",
+  "name": "Labor burden",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "5200",
+  "name": "Materials",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "5300",
+  "name": "Equipment rental",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "5400",
+  "name": "Subcontractors",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "6100",
+  "name": "Office salaries",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "6150",
+  "name": "Payroll taxes, office",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "6400",
+  "name": "Insurance expense",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "6500",
+  "name": "Equipment lease",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "5900",
+  "name": "Provision for contract losses",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "6800",
+  "name": "Depreciation expense",
+  "type": "Expense",
+  "ctl": null
+ },
+ {
+  "no": "7100",
+  "name": "Interest expense",
+  "type": "Expense",
+  "ctl": null
+ }
+]

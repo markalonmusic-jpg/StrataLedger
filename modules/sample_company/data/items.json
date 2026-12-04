@@ -1,0 +1,122 @@
+[
+ {
+  "code": "MAT-101",
+  "description": "Solar panel 440 W",
+  "vendor": "Sunbelt Panel Supply",
+  "vendor_sku": "SPS-440-BLK",
+  "unit": "ea",
+  "cost_code": "03-100",
+  "unit_cost_cents": 16850,
+  "item_alias": "PNL-440"
+ },
+ {
+  "code": "MAT-102",
+  "description": "Roof mount rail 14 ft",
+  "vendor": "Sunbelt Panel Supply",
+  "vendor_sku": "SPS-RL14",
+  "unit": "ea",
+  "cost_code": "03-100",
+  "unit_cost_cents": 2140,
+  "item_alias": "RAIL-14"
+ },
+ {
+  "code": "MAT-103",
+  "description": "Racking hardware kit (20 mounts)",
+  "vendor": "Sunbelt Panel Supply",
+  "vendor_sku": "SPS-HWK-20",
+  "unit": "box",
+  "cost_code": "03-100",
+  "unit_cost_cents": 8600,
+  "item_alias": ""
+ },
+ {
+  "code": "MAT-104",
+  "description": "Panels and racking, per kW installed",
+  "vendor": "Sunbelt Panel Supply",
+  "vendor_sku": "SPS-ARRAY-KW",
+  "unit": "kW",
+  "cost_code": "03-100",
+  "unit_cost_cents": 42000,
+  "item_alias": ""
+ },
+ {
+  "code": "MAT-201",
+  "description": "String inverter 12 kW",
+  "vendor": "Cascade Electrical Wholesale",
+  "vendor_sku": "CEW-INV12K",
+  "unit": "ea",
+  "cost_code": "03-200",
+  "unit_cost_cents": 215000,
+  "item_alias": "INV-12K"
+ },
+ {
+  "code": "MAT-202",
+  "description": "Battery 13.5 kWh",
+  "vendor": "Cascade Electrical Wholesale",
+  "vendor_sku": "CEW-BAT135",
+  "unit": "ea",
+  "cost_code": "03-200",
+  "unit_cost_cents": 890000,
+  "item_alias": ""
+ },
+ {
+  "code": "MAT-204",
+  "description": "MC4 connector pair",
+  "vendor": "Cascade Electrical Wholesale",
+  "vendor_sku": "CEW-MC4-PR",
+  "unit": "cnt",
+  "cost_code": "03-200",
+  "unit_cost_cents": 310,
+  "item_alias": ""
+ },
+ {
+  "code": "MAT-301",
+  "description": "10 AWG PV wire",
+  "vendor": "Cascade Electrical Wholesale",
+  "vendor_sku": "CEW-PV10",
+  "unit": "ft",
+  "cost_code": "16-100",
+  "unit_cost_cents": 43,
+  "item_alias": "WIRE-10-500"
+ },
+ {
+  "code": "MAT-302",
+  "description": "Conduit 1 in. EMT, 10 ft",
+  "vendor": "Cascade Electrical Wholesale",
+  "vendor_sku": "CEW-EMT1-10",
+  "unit": "ea",
+  "cost_code": "16-100",
+  "unit_cost_cents": 980,
+  "item_alias": "EMT-1-10"
+ },
+ {
+  "code": "MAT-308",
+  "description": "200A main panel and breaker",
+  "vendor": "Cascade Electrical Wholesale",
+  "vendor_sku": "CEW-MP200",
+  "unit": "ea",
+  "cost_code": "16-100",
+  "unit_cost_cents": 185000,
+  "item_alias": ""
+ },
+ {
+  "code": "MAT-401",
+  "description": "Lumber 2x6, 10 ft",
+  "vendor": "Desert Lumber Co.",
+  "vendor_sku": "DL-2610",
+  "unit": "ea",
+  "cost_code": "06-100",
+  "unit_cost_cents": 925,
+  "item_alias": ""
+ },
+ {
+  "code": "MAT-501",
+  "description": "Architectural shingles, bundle",
+  "vendor": "Desert Lumber Co.",
+  "vendor_sku": "DL-SHG-AR",
+  "unit": "box",
+  "cost_code": "07-300",
+  "unit_cost_cents": 4200,
+  "item_alias": ""
+ }
+]

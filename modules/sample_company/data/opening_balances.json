@@ -1,0 +1,146 @@
+[
+ {
+  "account": "1010",
+  "cents": 29549444
+ },
+ {
+  "account": "1020",
+  "cents": 4655000
+ },
+ {
+  "account": "1100",
+  "cents": 0
+ },
+ {
+  "account": "1110",
+  "cents": 35161000
+ },
+ {
+  "account": "1120",
+  "cents": 7664000
+ },
+ {
+  "account": "1200",
+  "cents": 1037500
+ },
+ {
+  "account": "1310",
+  "cents": 21485000
+ },
+ {
+  "account": "1450",
+  "cents": 2835000
+ },
+ {
+  "account": "1500",
+  "cents": 16490000
+ },
+ {
+  "account": "1550",
+  "cents": -5594834
+ },
+ {
+  "account": "2010",
+  "cents": -20797960
+ },
+ {
+  "account": "2060",
+  "cents": -1840000
+ },
+ {
+  "account": "2120",
+  "cents": -2438000
+ },
+ {
+  "account": "2300",
+  "cents": -421530
+ },
+ {
+  "account": "2400",
+  "cents": -11241000
+ },
+ {
+  "account": "2410",
+  "cents": 0
+ },
+ {
+  "account": "2450",
+  "cents": -4120000
+ },
+ {
+  "account": "2500",
+  "cents": -8618095
+ },
+ {
+  "account": "2510",
+  "cents": -6500000
+ },
+ {
+  "account": "3000",
+  "cents": -5000000
+ },
+ {
+  "account": "3900",
+  "cents": -35501045
+ },
+ {
+  "account": "4100",
+  "cents": -297665000
+ },
+ {
+  "account": "4200",
+  "cents": -28640000
+ },
+ {
+  "account": "4300",
+  "cents": -4895000
+ },
+ {
+  "account": "5100",
+  "cents": 102396000
+ },
+ {
+  "account": "5150",
+  "cents": 18456000
+ },
+ {
+  "account": "5200",
+  "cents": 114619960
+ },
+ {
+  "account": "5300",
+  "cents": 8584000
+ },
+ {
+  "account": "5400",
+  "cents": 38420000
+ },
+ {
+  "account": "6100",
+  "cents": 19588000
+ },
+ {
+  "account": "6150",
+  "cents": 3430000
+ },
+ {
+  "account": "6400",
+  "cents": 3150000
+ },
+ {
+  "account": "6500",
+  "cents": 2145000
+ },
+ {
+  "account": "5900",
+  "cents": 0
+ },
+ {
+  "account": "6800",
+  "cents": 2473497
+ },
+ {
+  "account": "7100",
+  "cents": 1133063
+ }
+]

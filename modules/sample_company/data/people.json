@@ -1,0 +1,213 @@
+[
+ {
+  "key": "ana",
+  "name": "Ana Ruiz",
+  "username": "aruiz",
+  "source": "ui/co-data.js",
+  "aliases": [
+   "one"
+  ],
+  "master_in_mockup": true,
+  "grants": {},
+  "role": "Accountant · Standard",
+  "title": null
+ },
+ {
+  "key": "ben",
+  "name": "Ben Okoye",
+  "username": "bokoye",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Admin",
+   "WSBAZ": "Admin",
+   "WEQ": "Accountant · Standard",
+   "CR": "Accountant · Standard",
+   "ME": "Accountant · View only"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "cara",
+  "name": "Cara Singh",
+  "username": "csingh",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Admin",
+   "WSBAZ": "Admin",
+   "WEQ": "Admin"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "dana",
+  "name": "Dana Ortiz",
+  "username": "dortiz",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Accountant · Manager",
+   "WSBAZ": "Accountant · Manager",
+   "WEQ": "Accountant · Manager"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "glen",
+  "name": "Glen Marsh",
+  "username": "gmarsh",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Operations · Manager + Sales rep · Manager + Accountant · View only",
+   "WSBAZ": "Operations · Manager + Sales rep · Manager + Accountant · View only",
+   "WEQ": "Operations · Manager + Sales rep · Manager + Accountant · View only"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "noaccess",
+  "name": "Noor Haddad",
+  "username": "nhaddad",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {},
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "val",
+  "name": "Val Nunez",
+  "username": "vnunez",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Accountant, Sales rep, Operations · View only",
+   "WSBAZ": "Accountant, Sales rep, Operations · View only",
+   "WEQ": "Accountant, Sales rep, Operations · View only"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "dana",
+  "name": "Dana Reyes",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Controller"
+ },
+ {
+  "key": "elena",
+  "name": "Elena Brooks",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Sales manager"
+ },
+ {
+  "key": "jasmine",
+  "name": "Jasmine Cole",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Sales rep"
+ },
+ {
+  "key": "lena",
+  "name": "Lena Park",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Accounts payable"
+ },
+ {
+  "key": "luis",
+  "name": "Luis Ortega",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Sales rep"
+ },
+ {
+  "key": "marcus",
+  "name": "Marcus Bell",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Sales rep"
+ },
+ {
+  "key": "priya",
+  "name": "Priya Shah",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Project manager"
+ },
+ {
+  "key": "ray",
+  "name": "Ray Delgado",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Superintendent"
+ },
+ {
+  "key": "sam",
+  "name": "Sam Ortiz",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Accounts receivable"
+ },
+ {
+  "key": "tomas",
+  "name": "Tomas Okafor",
+  "username": null,
+  "source": "ui/users.js",
+  "master_in_mockup": false,
+  "aliases": [],
+  "grants": {},
+  "role": null,
+  "title": "Project manager"
+ }
+]

@@ -1,0 +1,282 @@
+[
+ {
+  "name": "General requirements",
+  "code": "01",
+  "kids": [
+   {
+    "name": "General conditions",
+    "code": "01-500",
+    "kids": [],
+    "act": true,
+    "n": 14,
+    "ct": "Other",
+    "acct": "",
+    "prog": true
+   },
+   {
+    "name": "Trip charge",
+    "code": "01-800",
+    "kids": [],
+    "act": true,
+    "n": 0,
+    "ct": "Other",
+    "acct": "",
+    "prog": false
+   },
+   {
+    "name": "Warranty and callbacks",
+    "code": "01-900",
+    "kids": [],
+    "act": true,
+    "n": 3,
+    "ct": "Other",
+    "acct": "",
+    "prog": false
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Solar equipment",
+  "code": "03",
+  "kids": [
+   {
+    "name": "Panels and racking",
+    "code": "03-100",
+    "kids": [],
+    "act": true,
+    "n": 10,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   },
+   {
+    "name": "Inverters and batteries",
+    "code": "03-200",
+    "kids": [],
+    "act": true,
+    "n": 8,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Labor",
+  "code": "05",
+  "kids": [
+   {
+    "name": "Supervision",
+    "code": "05-100",
+    "kids": [],
+    "act": true,
+    "n": 18,
+    "ct": "Labor",
+    "acct": "5100 Direct labor",
+    "prog": true
+   },
+   {
+    "name": "Field labor",
+    "code": "05-200",
+    "kids": [
+     {
+      "name": "Installers",
+      "code": "05-200.10",
+      "kids": [],
+      "act": true,
+      "n": 11,
+      "ct": "Labor",
+      "acct": "5100 Direct labor",
+      "prog": true
+     },
+     {
+      "name": "Electricians",
+      "code": "05-200.20",
+      "kids": [],
+      "act": true,
+      "n": 9,
+      "ct": "Labor",
+      "acct": "5100 Direct labor",
+      "prog": true
+     }
+    ],
+    "act": true,
+    "n": 18,
+    "ct": "Labor",
+    "acct": "5100 Direct labor",
+    "prog": true
+   },
+   {
+    "name": "Service labor",
+    "code": "05-300",
+    "kids": [],
+    "act": true,
+    "n": 0,
+    "ct": "Labor",
+    "acct": "5100 Direct labor",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Carpentry",
+  "code": "06",
+  "kids": [
+   {
+    "name": "Lumber",
+    "code": "06-100",
+    "kids": [],
+    "act": true,
+    "n": 5,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Roofing",
+  "code": "07",
+  "kids": [
+   {
+    "name": "Roofing materials",
+    "code": "07-300",
+    "kids": [],
+    "act": true,
+    "n": 4,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Equipment",
+  "code": "10",
+  "kids": [
+   {
+    "name": "Equipment rental",
+    "code": "10-500",
+    "kids": [],
+    "act": true,
+    "n": 9,
+    "ct": "Equipment",
+    "acct": "5300 Equipment rental",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Electrical",
+  "code": "16",
+  "kids": [
+   {
+    "name": "Electrical materials",
+    "code": "16-100",
+    "kids": [
+     {
+      "name": "Wire and conduit",
+      "code": "16-100.10",
+      "kids": [],
+      "act": true,
+      "n": 6,
+      "ct": "Materials",
+      "acct": "5030 Job Materials",
+      "prog": true
+     },
+     {
+      "name": "Breakers and panels",
+      "code": "16-100.20",
+      "kids": [],
+      "act": true,
+      "n": 4,
+      "ct": "Materials",
+      "acct": "5030 Job Materials",
+      "prog": true
+     }
+    ],
+    "act": true,
+    "n": 12,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   },
+   {
+    "name": "Electrical subcontract",
+    "code": "16-500",
+    "kids": [],
+    "act": true,
+    "n": 7,
+    "ct": "Subcontract",
+    "acct": "5400 Subcontractors",
+    "prog": true
+   },
+   {
+    "name": "Service parts",
+    "code": "16-900",
+    "kids": [],
+    "act": true,
+    "n": 0,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ },
+ {
+  "name": "Old list",
+  "code": "26",
+  "kids": [
+   {
+    "name": "Modules (old code, use 03-100)",
+    "code": "26-100",
+    "kids": [],
+    "act": false,
+    "n": 0,
+    "ct": "Materials",
+    "acct": "5030 Job Materials",
+    "prog": true
+   }
+  ],
+  "act": true,
+  "n": 0,
+  "ct": "",
+  "acct": "",
+  "prog": true
+ }
+]
