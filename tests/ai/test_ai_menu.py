@@ -14,7 +14,7 @@ from tests.ai.test_ai_gate import NOW, ON
 from tests.ai.test_ai_key import FakeKeyStore
 from tests.authz_world import world  # noqa: F401  (fixture)
 
-BOOKS = ("ai.use", "ap.view", "ar.view", "po.view", "ledger.view", "period.view", "project.view", "report.financial",
+BOOKS = ("ai.use", "playbook.view", "ap.view", "ar.view", "po.view", "ledger.view", "period.view", "project.view", "report.financial",
          "report.job_cost")
 ARGS = {   # one good call per item
     "explain_screen": {"screen": "Bills"},

@@ -8,6 +8,7 @@ Scanned: every .py and .pyw file in the project, except .venv, caches, git,
 Outdated/ (the old prototype, not imported), Backups/ and Companies/.
 """
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -621,3 +622,74 @@ def test_the_old_name_checker_finds_strings_and_skips_docstrings_comments_and_by
 def test_the_product_name_is_melara():
     import config
     assert config.APP_NAME == "Melara"
+
+
+# --- No DDL in a service (services-only boundary, build prompt B1; owner 2026-12-02 14:40) ---------------------------
+#
+# The assistant's writes run services under as_agent on write_transaction's connection, so no service function may
+# run CREATE, DROP or ALTER on a connection a service holds: a service that did would run it as the assistant too.
+# The schema belongs to the baseline runner and the add-on runner in modules/database.py, which are not services.
+# The runtime half is database.refuse_ddl on the Agent's write connection (tests/test_services_boundary.py). This list
+# only shrinks; today it is empty.
+SERVICE_DDL_ALLOW_LIST = set()
+_DDL_WORDS = re.compile(r"^\s*(CREATE|DROP|ALTER)\s+(TEMP\s+|TEMPORARY\s+|UNIQUE\s+|VIRTUAL\s+)?"
+                        r"(TABLE|INDEX|TRIGGER|VIEW)\b", re.IGNORECASE)
+_SCRIPT_CALLS = {"executescript"}
+
+
+def ddl_lines(source):
+    """Line numbers of a SQL string that starts with CREATE, DROP or ALTER (docstrings excluded), of an f-string that
+    starts with one, and of an executescript call."""
+    tree = ast.parse(source)
+    docstrings = {id(n.body[0].value) for n in ast.walk(tree)
+                  if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body
+                  and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            if _DDL_WORDS.match(node.value):
+                found.add(node.lineno)
+        elif isinstance(node, ast.JoinedStr) and node.values and isinstance(node.values[0], ast.Constant):
+            if _DDL_WORDS.match(str(node.values[0].value)):
+                found.add(node.lineno)
+        elif isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            if name in _SCRIPT_CALLS:
+                found.add(node.lineno)
+    return sorted(found)
+
+
+def service_ddl_offenders():
+    found = {}
+    for path in sorted((ROOT / "modules" / "services").glob("*.py")):
+        lines = ddl_lines(path.read_text(encoding="utf-8"))
+        if lines:
+            found[f"modules/services/{path.name}"] = lines
+    return found
+
+
+def test_no_service_runs_ddl():
+    new = {f: lines for f, lines in service_ddl_offenders().items() if f not in SERVICE_DDL_ALLOW_LIST}
+    assert not new, f"a service runs CREATE, DROP or ALTER (it would run as the assistant too): {new}"
+
+
+def test_service_ddl_allow_list_has_no_stale_entries():
+    stale = SERVICE_DDL_ALLOW_LIST - set(service_ddl_offenders())
+    assert not stale, f"remove from SERVICE_DDL_ALLOW_LIST (no longer offending): {sorted(stale)}"
+
+
+@pytest.mark.parametrize("source", [
+    'conn.execute("CREATE TABLE t (x)")', 'conn.execute("  drop trigger t")', 'conn.execute("ALTER TABLE t ADD c")',
+    'conn.execute("CREATE TEMP TABLE t (x)")', 'conn.execute("CREATE UNIQUE INDEX i ON t (x)")',
+    'conn.execute(f"DROP TABLE {name}")', 'conn.executescript(sql)',
+])
+def test_the_ddl_checker_finds_each_kind(source):
+    assert ddl_lines(source) == [1]
+
+
+def test_the_ddl_checker_skips_docstrings_and_plain_words():
+    source = ('"""Create table of contents."""\n'
+              'def f():\n'
+              '    """Drop the table when done."""\n'
+              '    return "Create a draft" + "ALTERNATE" + "CREATE TABLEAU"\n')
+    assert ddl_lines(source) == []

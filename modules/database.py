@@ -88,6 +88,34 @@ ASSISTANT_DENIED_ACTIONS = frozenset({
     sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX,
     sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH,
 })
+# Services-only boundary B1: the Agent's normal write connection refuses schema changes (CREATE, DROP, ALTER, temp
+# objects included) and nothing else; its data writes are held by the Agent guards in the baseline.
+DDL_ACTIONS = frozenset(ASSISTANT_DENIED_ACTIONS - {
+    sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE, sqlite3.SQLITE_ANALYZE,
+    sqlite3.SQLITE_REINDEX, sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH,
+})
+
+
+SCHEMA_TABLES = frozenset({"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"})
+
+
+def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
+    if action in DDL_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and (arg1 or "").lower() == "writable_schema":
+        return sqlite3.SQLITE_DENY      # any value, a read included: it is the door to editing the schema table
+    if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE) \
+            and (arg1 or "").lower() in SCHEMA_TABLES:
+        return sqlite3.SQLITE_DENY      # the schema table itself is never written, however it was reached
+    return sqlite3.SQLITE_OK
+
+
+def refuse_ddl(conn):
+    """Make `conn` refuse every CREATE, DROP and ALTER, `PRAGMA writable_schema` and every write to sqlite_master or
+    sqlite_schema from now on (a statement that tries raises sqlite3's "not
+    authorized"). tx.write_transaction does this for a connection stamped as the assistant, so no service function can
+    change the schema as the assistant, whatever it runs. It replaces any authorizer on the connection."""
+    conn.set_authorizer(_refuse_ddl_authorizer)
 ASSISTANT_DENIED_FUNCTIONS = frozenset({"load_extension"})
 
 
@@ -818,6 +846,10 @@ def _check_schema_change(conn, addon_key, before, after):
         tbl_name, sql = after.get(key) or before.get(key)
         audit = kind == "trigger" and _AUDIT_TRIGGER_RE.fullmatch(name)
         generated = bool(audit) and audit.group(1) == tbl_name          # made by _sync_audit_triggers (HA9)
+        guard = kind == "trigger" and _AGENT_GUARD_RE.fullmatch(name)    # an Agent guard, exactly as generated
+        if guard and _PLAIN_NAME_RE.fullmatch(tbl_name):
+            # exactly the generated text for the table it is on now (a renamed table's guards move with it)
+            generated = generated or _squash(sql) == _squash(_agent_guard_sql(name, guard.group(2).upper(), tbl_name))
         named = _owned(name, prefix, core) or (kind == "index" and name.startswith("sqlite_autoindex_" + prefix)) \
             or generated
         if not (named and _owned(tbl_name, prefix, core)):
@@ -837,6 +869,11 @@ def _check_schema_change(conn, addon_key, before, after):
 
 _AUDIT_TEMPLATE = "addon_audit_triggers.sql"
 _AUDIT_TRIGGER_RE = re.compile(r"audit_(\w+)_(insert|update|delete)")
+# Services-only boundary B1: every add-on table gets the same deny-by-default Agent guards a core table has (the
+# assistant writes no add-on table; an add-on is never on the Agent's allowed list). The runner makes them after every
+# statement with the audit triggers, so an add-on cannot drop or swap one.
+_AGENT_GUARD_RE = re.compile(r"(\w+)_agent_denied_(insert|update|delete)")
+AGENT_DENIED_TEXT = "The assistant can't change this; it may prepare a draft for a person to accept"
 _PLAIN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _WITHOUT_ROWID_RE = re.compile(r"\bWITHOUT\s+ROWID\b", re.IGNORECASE)
 _JSON_PAIRS = 60          # json_object / json_insert stay under SQLite's 127-argument limit
@@ -961,8 +998,77 @@ def _sync_audit_triggers(conn, addon_key, synced):
             conn.execute(statement.replace("ON __TABLE__", f'ON "{table}"').replace("__TABLE__", table)
                          .replace("__NEW__", new).replace("__OLD__", old))
         synced[table] = sql
+    _sync_agent_guards(conn, addon_key)
     for table in set(synced) - set(tables):
         del synced[table]
+
+
+def _squash(sql):
+    return " ".join((sql or "").replace('"', "").split())      # SQLite quotes a renamed table in a trigger
+
+
+def _agent_guard_sql(name, action, table):
+    text = AGENT_DENIED_TEXT.replace("'", "''")
+    return (f"CREATE TRIGGER {name}\n"
+            f"BEFORE {action} ON {table} WHEN (SELECT active FROM agent_writer)\n"
+            f"BEGIN SELECT RAISE(ABORT, '{text}'); END")
+
+
+def agent_guards(table):
+    """The three Agent guard triggers of a plain-named table: {trigger name: its CREATE TRIGGER text}. The text is
+    the baseline's, so the coverage test (tests/test_assistant_connection.py) reads an add-on table like a core one."""
+    return {f"{table}_agent_denied_{action.lower()}": _agent_guard_sql(f"{table}_agent_denied_{action.lower()}",
+                                                                       action, table)
+            for action in ("INSERT", "UPDATE", "DELETE")}
+
+
+def _agent_guard_statements(conn, addon_key):
+    """The statements that put every `<key>_` table's Agent guards right: nothing when all three are present and as
+    generated; a DROP and a CREATE for one that is missing or differs. Refuses a table name that is not plain."""
+    prefix, core = addon_key + "_", core_table_names()
+    present = {r["name"]: r["sql"] for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")}
+    statements = []
+    for table in sorted(r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                        if _owned(r["name"], prefix, core)):
+        if not _PLAIN_NAME_RE.fullmatch(table):
+            raise AddonMigrationError(addon_key, f"the table name {table!r} is not plain letters, digits and "
+                                                 "underscores; nothing was changed.")
+        for name, sql in agent_guards(table).items():
+            if name in present and _squash(present[name]) == _squash(sql):
+                continue
+            if name in present:
+                statements.append(f'DROP TRIGGER "{name}"')
+            statements.append(sql)
+    return statements
+
+
+def _sync_agent_guards(conn, addon_key):
+    for statement in _agent_guard_statements(conn, addon_key):
+        conn.execute(statement)
+
+
+def _restore_agent_guards(db_path, addon_key):
+    """An add-on installed before the guards existed (or one whose guard was dropped by hand) gets them on the next
+    apply even when no migration is pending. Triggers only: no table or row changes, so no backup is made."""
+    conn = _readonly_connection(db_path)
+    try:
+        if not _agent_guard_statements(conn, addon_key):
+            return
+    finally:
+        conn.close()
+    conn = get_connection(db_path)
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _sync_agent_guards(conn, addon_key)
+            conn.execute("COMMIT")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
 
 
 def _core_counters(conn, addon_key):
@@ -1038,6 +1144,7 @@ def _apply_addon_migrations(db_path, addon_key, migrations_dir, audit):
     pending = [v for v in sorted(files) if v not in done]
     if not pending:
         _check_existing_columns(db_path, addon_key)
+        _restore_agent_guards(db_path, addon_key)
         return []
     if done and pending[0] != max(done) + 1:
         raise AddonMigrationError(addon_key, "the applied migrations have a gap; nothing was changed.")

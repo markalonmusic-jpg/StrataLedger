@@ -11,7 +11,7 @@ model made up, an unknown field, another company). The card shows every value in
 
 The click is the person's own action. It runs only with the PERSON's context (origin Human; the assistant's Agent
 context is refused), through the person's own permission for that document (create bill, receive, create vendor,
-create rules, bank-import edit), never the assistant's allowed list, and then through the stand-in service
+bank rule, bank-import edit), never the assistant's allowed list, and then through the stand-in service
 (CardServices; the real services come later). History says "Drafted by the assistant from <file>". A typed "yes" or
 "ok" in the chat is never a click (chat.py). There is never a card to post, approve, reject, pay, void, delete
 (except the bank-line change the person asked for), export, change a setting, manage users or keys, or act in
@@ -40,7 +40,6 @@ BANK_LINE_NOT_ASKED = "The assistant can change a bank line only when you ask it
 NO_SUCH_LINE = "That bank line was not found."
 CLICK_IS_THE_PERSONS = "A card click is the person's own action; the assistant's context cannot click."
 CONFIRM_NEEDS_CHECKS = "Confirm receipt is available only when every check on the ticket passes."
-RULES_NOT_ALLOWED = "Your role does not allow you to create rules; ask an Admin to add this to your role."
 DISCARDED = "Nothing was saved."
 FROM_CHAT = "the chat"
 
@@ -71,7 +70,6 @@ class CardType:
 
 
 DISCARD = Action()
-RULES = "rules"              # no create-rules code exists yet (service map): the stand-in service decides
 BANK_ACTIONS = ("edit", "delete")
 ACTION_WORDS = {"edit": ("edit", "change", "fix", "correct", "update"), "delete": ("delete", "remove")}
 FORMS = ("New bill", "New vendor", "Receive delivery", "New invoice", "New purchase order", "New journal entry")
@@ -87,7 +85,7 @@ CARDS = {card.name: card for card in (
                    "received_by_name"),
              {"Confirm receipt": Action("receiving.jobsite", "confirm_receipt"),
               "Open in Receive delivery": Action(opens="Receive delivery"),
-              "Send to Capture inbox": Action("import.run", "send_to_capture_inbox"), "Discard": DISCARD},
+              "Send to Capture inbox": Action("bank.import_edit", "send_to_capture_inbox"), "Discard": DISCARD},
              read_type="delivery_ticket"),
     CardType("propose_vendor", "New vendor",
              _pick(VENDOR_INTAKE, "name_line_1", "business_name", "tax_classification", "llc_tax_class", "address",
@@ -96,18 +94,18 @@ CARDS = {card.name: card for card in (
              {"Save vendor": Action("vendor.manage", "save_vendor"), "Open in New vendor": Action(opens="New vendor"),
               "Discard": DISCARD}, read_type="vendor_intake"),
     CardType("propose_send_to_capture_inbox", "Send to Capture inbox", (Field("note", TEXT, max_length=200),),
-             {"Send": Action("import.run", "send_to_capture_inbox"), "Cancel": DISCARD}),
+             {"Send": Action("bank.import_edit", "send_to_capture_inbox"), "Cancel": DISCARD}),
     CardType("propose_rule", "New rule",
              (Field("match_text", TEXT, max_length=100), Field("account", TEXT, max_length=100),
               Field("job", TEXT, max_length=40), Field("cost_code", TEXT, max_length=60)),
-             {"Save rule": Action(RULES, "save_rule"), "Edit": Action(opens="Rules"), "Discard": DISCARD},
+             {"Save rule": Action("bank.rule_create", "save_rule"), "Edit": Action(opens="Rules"), "Discard": DISCARD},
              required=("match_text", "account")),
     CardType("propose_open_form", "Open a form", (Field("form", ENUM, choices=FORMS),),
              {"Open": Action(opens="form")}, required=("form",)),
     CardType("propose_bank_line_change", "Change a bank line",
              (Field("line", TEXT, max_length=40), Field("action", ENUM, choices=BANK_ACTIONS),
               Field("date", DATE), Field("description", TEXT, max_length=200), Field("amount", MONEY)),
-             {"Apply change": Action("import.run", "change_bank_line"), "Discard": DISCARD},
+             {"Apply change": Action("bank.import_edit", "change_bank_line"), "Discard": DISCARD},
              required=("line", "action")),
 )}
 
@@ -310,13 +308,9 @@ def click(card, button, context, services):
         if not card.checks_pass:
             return ClickResult(False, CONFIRM_NEEDS_CHECKS)
         project = services.project_of(context, card.values.get("job_reference"))
-    if action.permission == RULES:
-        if not services.may_create_rules(context):
-            return ClickResult(False, RULES_NOT_ALLOWED)
-    else:
-        refusal = gate.refusal_for(context, action.permission, project, record_type="ai_card")
-        if refusal:
-            return ClickResult(False, refusal)
+    refusal = gate.refusal_for(context, action.permission, project, record_type="ai_card")
+    if refusal:
+        return ClickResult(False, refusal)
     if card.kind == "propose_bank_line_change":
         history = "Changed by you with the assistant"
     else:
@@ -328,9 +322,8 @@ def click(card, button, context, services):
 @dataclass
 class InMemoryCardServices:
     """The services a click runs, as stand-ins (bill draft, receipt, Capture inbox draft, vendor, rule, bank-import
-    edit). Each records who did what, in which context, with which history line. `rule_makers`: users who may create
-    rules (no create-rules code exists yet). `bank_lines`: display number -> values. `jobs`: job -> project id."""
-    rule_makers: set = field(default_factory=set)
+    edit). Each records who did what, in which context, with which history line. `bank_lines`: display number ->
+    values. `jobs`: job -> project id."""
     bank_lines: dict = field(default_factory=dict)
     jobs: dict = field(default_factory=dict)
     done: list = field(default_factory=list)
@@ -366,6 +359,3 @@ class InMemoryCardServices:
 
     def project_of(self, context, job):
         return self.jobs.get(job) if job else None
-
-    def may_create_rules(self, context):
-        return context.user_id in self.rule_makers

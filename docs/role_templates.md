@@ -7,7 +7,7 @@ gets the parent's roles instead (S7). The code is `modules/services/role_templat
 
 Sensitive codes (marked `*` in the registry) are never part of None / View / Standard / Full. They are listed
 separately in section 3. Approval limits (`approval_limit`) are not set by any template: the Controls page asks
-for them when a company turns approvals on. Admin is fixed and holds all 83 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one.
+for them when a company turns approvals on. Admin is fixed and holds all 89 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one. `bank.feed`, `bank.reconcile` and `bank.rule_create` are held by Controller and Accountant (Banking row, owner 2026-12-03 20:00).
 
 ## 1. What each level means, by module
 
@@ -17,7 +17,7 @@ for them when a company turns approvals on. Admin is fixed and holds all 83 code
 | Periods | `period.view` | `period.close` | (reopen is sensitive, section 3) |
 | Ledger | `ledger.view` | `je.create`, `je.post`, `je.reverse` | `account.manage` |
 | Customers / AR | `ar.view` | `customer.manage`, `invoice.create`, `invoice.send`, `payment.receive`, `credit_memo.create` | `invoice.void` |
-| Vendors / AP | `ap.view` | `vendor.manage`, `bill.create`, `payment.make` | `bill.void` |
+| Vendors / AP | `ap.view` | `vendor.manage`, `bill.create`, `payment.make`, `waiver.save`, `vendor_document.save` | `bill.void` |
 | Purchasing | `po.view` | `po.create`, `receiving.stock` | `receiving.jobsite` |
 | Inventory | `inventory.view` | `inventory.pull`, `inventory.count` | `inventory.adjust` |
 | Projects / CRM | `project.view` | `estimate.create`, `change_order.create` | `project.create`, `project.manage` |
@@ -28,6 +28,8 @@ for them when a company turns approvals on. Admin is fixed and holds all 83 code
 | Imports | none | `import.run` | same as Standard |
 | Reports | `report.financial` | `report.job_cost` | `report.export` |
 | AI | none | `ai.use` | `ai.settings` |
+| Banking | none | `bank.feed`, `bank.reconcile`, `bank.rule_create`, `bank.import_edit` | same as Standard |
+| Money | `money.view` | none | same as Standard |
 
 ## 2. The roles (None / View / Standard / Full)
 
@@ -48,9 +50,11 @@ for them when a company turns approvals on. Admin is fixed and holds all 83 code
 | Imports | Standard | Standard | None | None | None | None | None | None | Standard | None | None |
 | Reports | Full | Standard | None | None | Standard | Standard | None | None | View | None | Standard |
 | AI | Standard | Standard | None | None | Standard | None | None | None | None | None | None |
+| Banking | Standard | Standard | None | None | None | None | None | None | None | None | None |
+| Money | View | View | View | View | View | View | None | None | View | None | None |
 
 Exact extra codes (on top of the levels above)
-- AP Clerk: `vendor.manage`, `bill.create`, `ap.view`, `po.create`, `po.view`. Cannot approve or pay.
+- AP Clerk: `vendor.manage`, `bill.create`, `ap.view`, `po.create`, `po.view`, `waiver.save`, `vendor_document.save`. Cannot approve or pay.
 - Foreman: `receiving.jobsite`.
 - Project Manager: `project.manage`, `project.create` (its assigned projects only, by scope; a job a PM creates is
   to be assigned to that PM, a planning reading for the project service; `project.create` added by the owner 2026-12-01 15:20).
@@ -107,3 +111,16 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 - **Amendment 2026-12-02 (owner 07:15):** every starter role holds `capture.draft` (the assistant's Capture inbox
   draft code), Viewer included; posting rights are unchanged. Roles an Admin creates later get it from the role
   service (a planning reading for when that service is built).
+
+- **Amendment 2026-12-03 (services-only boundary B1; owner decisions 12/03 18:05, the 11/14 money rule):** six new
+  codes, none sensitive. `money.view` (Reports) is the Money row above: View for the finance roles (Controller,
+  Accountant, AP Clerk, AR Clerk, Payroll) and for General Manager and Project Manager (planning reading, they approve
+  and manage job costs), and None for Sales, Foreman, Warehouse and Viewer. `bank.import_edit` replaces the `import.run`
+  stand-in for the bank-line card and the Capture inbox click, `playbook.view` replaces the `ai.use` stand-in, and
+  `bank.rule_create` follows `bank.feed`; who holds those three is set in the 20:00 amendment below. `waiver.save` and
+  `vendor_document.save` replace the `bill.create` and `vendor.manage` stand-ins for waivers, sub draws and vendor
+  documents, so they sit beside them (Controller, Accountant, AP Clerk). `money.view` and `playbook.view`
+  are on `AGENT_ALLOWED` (the assistant reads only what the person it runs as may see); the other four are a person's
+  click and never the assistant's own write.
+
+- **Amendment 2026-12-03 20:00 (owner, B1 follow-up):** the Banking row gives Controller and Accountant `bank.feed`, `bank.reconcile`, `bank.rule_create` and `bank.import_edit` (Admin and the Master keep every code). Payroll loses `bank.import_edit` and keeps `import.run` for its own payroll imports. `playbook.view` is held by every role, like `capture.draft`; editing Playbook stays with the per-user `playbook.rules` switch. `money.view` is unchanged. This replaces the B1 amendment's lines on `bank.rule_create`, `bank.import_edit` (Payroll) and `playbook.view`.
