@@ -104,17 +104,18 @@ def _assess(change, line):
     return notice, abs(new.get("amount_cents", line["amount_cents"]))
 
 
-def _apply(change, seen_version):
-    def apply(conn, request):
-        line = _line(conn, request["record_id"])
-        if line["row_version"] != seen_version:          # changed since the notice and the limit were worked out
-            raise ValidationError(CHANGED_WHILE_APPROVING)
-        _assess(change, line)
-        new = _checked_new(change["new"])
-        assignments = ", ".join(f"{name} = ?" for name in new)
-        conn.execute(f"UPDATE bank_statement_line SET {assignments}, row_version = row_version + 1 "
-                     "WHERE statement_line_id = ?", (*new.values(), request["record_id"]))
-    return apply
+def apply_approved_change(conn, request, *, seen_version):
+    """Applies an approved request's change (from its fixed change_json) inside approvals.approve_and_apply's write
+    transaction. approve_and_apply accepts only this function itself (B2 follow-up 3, O1)."""
+    change = json.loads(request["change_json"])
+    line = _line(conn, request["record_id"])
+    if line["row_version"] != seen_version:          # changed since the notice and the limit were worked out
+        raise ValidationError(CHANGED_WHILE_APPROVING)
+    _assess(change, line)
+    new = _checked_new(change["new"])
+    assignments = ", ".join(f"{name} = ?" for name in new)
+    conn.execute(f"UPDATE bank_statement_line SET {assignments}, row_version = row_version + 1 "
+                 "WHERE statement_line_id = ?", (*new.values(), request["record_id"]))
 
 
 def _request_and_line(context, request_id):
@@ -154,6 +155,6 @@ def approve_line_change(context, request_id):
     check_approval_limit(context, DOCUMENT_TYPE, amount_now, request["project_id"],
                          record_type="approval_request", record_id=request_id,
                          not_counted=approvals._not_counted(context, dict(request)))
-    status = approvals.approve_and_apply(context, request_id, on_approved=_apply(change, line["row_version"]),
-                                         note=notice)
+    status = approvals.approve_and_apply(context, request_id, on_approved=apply_approved_change, note=notice,
+                                         apply_args={"seen_version": line["row_version"]})
     return {"status": status, "notice": notice}

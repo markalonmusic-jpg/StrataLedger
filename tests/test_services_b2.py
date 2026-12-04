@@ -10,6 +10,7 @@
 6. Editing a draft whose request is Approved cancels it, with a message (ledger.update_entry).
 7. The Codex approval clear goes through the AI settings service, audit-logged (ai_settings.py).
 8. The CLAUDE.md section 0 bullet.
+9 and 10. Follow-ups 2 and 3: verifier findings and owner answers (12/04 01:55 to 06:40).
 """
 import ast
 import dataclasses
@@ -514,7 +515,7 @@ def auto_post_users(text_by_file):
     for name, text in text_by_file.items():
         tree = ast.parse(text)
         if any(isinstance(node, ast.keyword) and node.arg == "agent_auto_post" for node in ast.walk(tree)) \
-                or "agent_auto_post" in source_strings(tree):
+                or "agent_auto_post" in source_strings(tree) or defaults_writers(tree):
             users.add(name)
     return sorted(users)
 
@@ -534,6 +535,10 @@ def test_only_the_posting_service_passes_agent_auto_post():
     'authorize(c, "je.post", **{"agent_" + "auto_post": True})',
     'authorize(c, "je.post", **{f"agent_{\'auto_post\'}": True})',
     'KEY = "agent_auto_post"\nauthorize(c, "je.post", **{KEY: True})',
+    'def post(c, auto=False):\n    pass\npost.__defaults__ = (True,)',                       # owner 12/04 06:40
+    'def post(c, *, auto=False):\n    pass\npost.__kwdefaults__ = {"auto": True}',
+    'def post(c, *, auto=False):\n    pass\npost.__kwdefaults__["auto"] = True',
+    'setattr(post, "__kwdefaults__", {"auto": True})',
 ])
 def test_the_auto_post_scan_finds_every_spelling(text):
     assert auto_post_users({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
@@ -893,13 +898,46 @@ def test_the_fail_safe_stamp_is_refused_for_system_and_import(env):
             ctx_of(env, env.user_id, origin).as_system_for_fail_safe()
 
 
+# The two static scans below (ai_setting writers, agent_auto_post users) and their limit (owner 12/04 06:40, planning
+# reading): they catch the spellings tested here, which include SQL comments anywhere in a statement, quoted and
+# bracketed names with a schema prefix, strings built by +, %, .format() or an f-string, and any write to a
+# function's __defaults__ or __kwdefaults__. Out of scope, by decision: reversed strings, "".join of fragments,
+# bytes .decode(), .replace, %(name)s dict formatting and names imported from other modules. The scans are a review
+# aid; the real control is the database guard (the Agent stamp's baseline triggers and the write connection's
+# authorizer), which no spelling gets past.
+
 AI_SETTING_WORDS = ("warning_acknowledged", "as_system_for_fail_safe")
+DEFAULTS_ATTRIBUTES = frozenset({"__defaults__", "__kwdefaults__"})
 
 
 _SLOT = "\x00"          # a part of a built string the scan cannot read (a parameter, a call)
 _WRITE = r"\b(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+"
-AI_SETTING_SQL = re.compile(_WRITE + r"(?:[\"`\[]?main[\"`\]]?\s*\.\s*)?[\"`\[]?ai_setting\b", re.I)
-SLOT_TABLE_SQL = re.compile(_WRITE + r"(?:\S*\.)?[\"`\[]?" + _SLOT, re.I)
+_OPEN, _CLOSE = r"[\"'`\[]", r"[\"'`\]]"     # double, single and back quotes, [brackets]
+_SCHEMA = rf"(?:{_OPEN}?\w+{_CLOSE}?\s*\.\s*)?"    # main., "main"., [temp]. or any schema name
+AI_SETTING_SQL = re.compile(_WRITE + _SCHEMA + _OPEN + r"?ai_setting\b", re.I)
+SLOT_TABLE_SQL = re.compile(_WRITE + r"(?:\S*\.)?" + _OPEN + "?" + _SLOT, re.I)
+SQL_COMMENT = re.compile(r"/\*.*?(?:\*/|$)|--[^\n]*", re.S)
+
+
+def without_comments(sql):
+    """The statement with every SQL comment (/* */ and --) made a space, as SQLite reads it."""
+    return SQL_COMMENT.sub(" ", sql)
+
+
+def defaults_writers(tree):
+    """True when the module writes a function's __defaults__ or __kwdefaults__ (assignment, augmented assignment,
+    del, a subscript store, or setattr with the name as a string): B2 follow-up 3, owner 12/04 06:40."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in DEFAULTS_ATTRIBUTES \
+                and isinstance(node.ctx, (ast.Store, ast.Del)):
+            return True
+        if isinstance(node, (ast.Subscript,)) and isinstance(node.ctx, (ast.Store, ast.Del)) \
+                and isinstance(node.value, ast.Attribute) and node.value.attr in DEFAULTS_ATTRIBUTES:
+            return True
+        if isinstance(node, ast.Call) and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) \
+                and node.args[1].value in DEFAULTS_ATTRIBUTES:
+            return True
+    return False
 
 
 def source_strings(tree):
@@ -942,7 +980,7 @@ def source_strings(tree):
     for node in ast.walk(tree):
         value = text(node)
         if value is not None:
-            found.add(re.sub(r"\s+", " ", value))
+            found.add(value)
     return found
 
 
@@ -955,7 +993,11 @@ def ai_setting_writers(text_by_file):
         if any(word in text.lower() for word in AI_SETTING_WORDS):
             writers.add(name)
             continue
-        strings = source_strings(ast.parse(text))
+        tree = ast.parse(text)
+        if defaults_writers(tree):
+            writers.add(name)
+            continue
+        strings = [without_comments(value) for value in source_strings(tree)]
         if any(AI_SETTING_SQL.search(value) for value in strings) or (
                 "ai_setting" in text.lower() and any(SLOT_TABLE_SQL.search(value) for value in strings)):
             writers.add(name)
@@ -989,6 +1031,19 @@ def test_only_the_ai_settings_service_writes_ai_setting_or_uses_the_fail_safe_st
     'conn.execute("INSERT OR REPLACE INTO ai_setting (id) VALUES (1)")',
     'conn.execute("insert into ai_setting (id) values (1)")',
     'conn.execute("DELETE FROM ai_setting")',
+    'conn.execute("UPDATE /* x */ ai_setting SET provider = NULL")',                  # owner 12/04 06:40
+    'conn.execute("""UPDATE -- x\nai_setting SET provider = NULL""")',
+    'conn.execute("UPDATE main./**/ai_setting SET provider = NULL")',
+    'conn.execute("DELETE/* x */FROM/* y */ai_setting")',
+    "conn.execute(\"UPDATE 'ai_setting' SET provider = NULL\")",
+    'conn.execute("UPDATE [ai_setting] SET provider = NULL")',
+    'conn.execute(\'UPDATE "ai_setting" SET provider = NULL\')',
+    'conn.execute("UPDATE [main].[ai_setting] SET provider = NULL")',
+    "conn.execute(\"DELETE FROM 'main'.'ai_setting'\")",
+    'conn.execute("DELETE FROM temp . ai_setting")',
+    'def clear(conn, table="contact"):\n    pass\nclear.__defaults__ = ("ai_setting",)',
+    'def clear(conn, *, table="contact"):\n    pass\nclear.__kwdefaults__ = {"table": "ai_setting"}',
+    'setattr(clear, "__defaults__", ("ai_setting",))',
 ])
 def test_the_writer_scan_finds_every_spelling(text):
     assert ai_setting_writers({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
@@ -996,6 +1051,8 @@ def test_the_writer_scan_finds_every_spelling(text):
 
 def test_the_writer_scan_lets_a_read_through():
     assert ai_setting_writers({"modules/ai/ports.py": 'conn.execute("SELECT provider FROM ai_setting")'}) == []
+    assert ai_setting_writers({"modules/ai/ports.py": 'conn.execute("SELECT 1 -- UPDATE ai_setting")'}) == []
+    assert ai_setting_writers({"modules/ai/ports.py": 'x = f.__defaults__'}) == []
 
 
 # --- 9. B2 follow-up 2 (verifier findings; owner 12/04 01:55, 02:55, 03:00) ----------------------------------------
@@ -1033,11 +1090,54 @@ def test_approve_and_apply_is_only_for_a_request_its_service_applies(env):
     assert request_status(env, request_id) == "Pending"
 
 
+def approve_and_apply_users(text_by_file):
+    """Files that reach approve_and_apply other than approvals.py, which defines it: as an attribute, an import by name
+    (any alias), a bare name, or the name as a string (getattr); B2 follow-up 3, O1."""
+    users = set()
+    for name, text in text_by_file.items():
+        for node in ast.walk(ast.parse(text)):
+            if (isinstance(node, ast.Attribute) and node.attr == "approve_and_apply") \
+                    or (isinstance(node, ast.ImportFrom) and any(a.name == "approve_and_apply" for a in node.names)) \
+                    or (isinstance(node, ast.Name) and node.id == "approve_and_apply") \
+                    or (isinstance(node, ast.Constant) and node.value == "approve_and_apply"):
+                users.add(name)
+    return sorted(users - {"modules/services/approvals.py"})
+
+
 def test_only_bank_lines_calls_approve_and_apply():
-    callers = sorted({p.relative_to(ROOT).as_posix() for p in (ROOT / "modules").rglob("*.py")
-                      for node in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
-                      if isinstance(node, ast.Attribute) and node.attr == "approve_and_apply"})
-    assert callers == ["modules/services/bank_lines.py"]
+    files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8")
+             for p in sorted((ROOT / "modules").rglob("*.py"))}
+    assert approve_and_apply_users(files) == ["modules/services/bank_lines.py"]
+
+
+@pytest.mark.parametrize("text", [
+    "from modules.services.approvals import approve_and_apply\napprove_and_apply(c, 1, on_approved=f)",
+    "from modules.services.approvals import approve_and_apply as go\ngo(c, 1, on_approved=f)",
+    "from modules.services import approvals as a\na.approve_and_apply(c, 1, on_approved=f)",
+    'from modules.services import approvals\ngetattr(approvals, "approve_and_apply")(c, 1, on_approved=f)',
+])
+def test_the_caller_scan_finds_every_spelling(text):
+    assert approve_and_apply_users({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
+
+
+def apply_approved_change(conn, request, *, seen_version):     # bank_lines' name, but not its function
+    """A do-nothing stand-in with the same name and signature."""
+
+
+@pytest.mark.parametrize("stand_in", [lambda conn, row, **kw: None, apply_approved_change],
+                         ids=["do-nothing", "same-name"])
+def test_approve_and_apply_takes_only_bank_lines_own_apply_function(bank, stand_in):
+    """B2 follow-up 3, O1: a module passing any other function (a do-nothing one, or one named like bank_lines') is
+    refused before anything is recorded; the request stays Pending and the line unchanged."""
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    actions = len(audit_rows(env, "approval_action"))
+    with pytest.raises(ValueError, match="its own function"):
+        approvals.approve_and_apply(ctx_of(env, env.approver), request_id, on_approved=stand_in,
+                                    apply_args={"seen_version": line(env)["row_version"]})
+    assert request_status(env, request_id) == "Pending" and line(env)["description"] == "FUEL 1234"
+    assert len(audit_rows(env, "approval_action")) == actions
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM approval_action WHERE request_id = ?", (request_id,))[0]["n"] == 0
 
 
 def test_another_field_changed_since_filing_is_applied_with_a_notice(bank):
@@ -1232,6 +1332,114 @@ def test_the_agents_write_connection_refuses_load_extension(env, name):
 
 def test_the_read_credit_wording():
     assert ledger.AUTO_NOT_A_READ_BILL == "Only bills and credits the assistant read can post automatically."
+
+
+# --- 10. B2 follow-up 3 (re-verify O2, O3; owner 12/04 06:40) -------------------------------------------------------
+
+def test_the_change_is_applied_only_after_the_third_approval_of_three(bank):
+    """Re-verify O2: a three-step chain; nothing changes after the 1st or 2nd approval, only after the 3rd."""
+    env = bank
+    env.grant_permission(CO, "POSTER", "company.roles.manage")
+    steps = [(1, "BANKAPPROVER", 1)]
+    users = [env.approver]
+    for number, code in ((2, "BANKSECOND"), (3, "BANKTHIRD")):
+        env.role(CO, code, ["import.approve", "bank.import_edit", "ledger.view"])
+        env.limit(CO, code, "Import batch", 10 ** 12)
+        users.append(env.user(code.lower()))
+        env.grant(users[-1], CO, code)
+        steps.append((number, code, 1))
+    approvals.create_policy(person(env), "Three-step bank changes", "Import batch", 0, None, steps)
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    for user in users[:2]:
+        assert bank_lines.approve_line_change(ctx_of(env, user), request_id)["status"] == "Pending"
+        assert line(env)["description"] == "FUEL 1234" and line(env)["row_version"] == 1
+        assert request_status(env, request_id) == "Pending"
+    assert bank_lines.approve_line_change(ctx_of(env, users[2]), request_id)["status"] == "Approved"
+    assert line(env)["description"] == "Fuel, truck 3" and line(env)["row_version"] == 2
+
+
+@pytest.fixture
+def mixed_po(po):
+    """Re-verify O3: one PO (no job on the header) with a line for job A (the foreman's) and a line for job B."""
+    env = po
+    env.job_b = env.project(CO)
+    env.mixed, env.line_a = other_job_po(env, header_job=None, line_job=env.job)
+    with env._company(CO) as c:
+        env.line_b = c.execute(
+            "INSERT INTO purchase_order_line (po_id, line_no, line_type, material_id, quantity, "
+            "unit_cost_hundredth_cents, amount_cents, project_id, cost_code_id, match_type) "
+            "SELECT po_id, 2, line_type, material_id, quantity, unit_cost_hundredth_cents, amount_cents, ?, "
+            "cost_code_id, match_type FROM purchase_order_line WHERE po_line_id = ? RETURNING po_line_id",
+            (env.job_b, env.line_a)).fetchone()[0]
+    return env
+
+
+def receive_mixed(env, *po_lines):
+    return receiving.confirm_delivery_ticket(ctx_of(env, env.foreman), env.mixed, project_id=env.job,
+                                             received_on="2026-03-18",
+                                             lines=[{"po_line_id": i, "quantity": 1} for i in po_lines])
+
+
+def test_a_mixed_job_po_receives_only_job_a_lines_under_job_a(mixed_po):
+    """Planning reading of 12/04 04:45: only the lines being received are checked, so job A's line is received under
+    job A although the PO also has a line for job B."""
+    env = mixed_po
+    receipt = receive_mixed(env, env.line_a)
+    assert [r["po_line_id"] for r in env.rows(CO, "SELECT po_line_id FROM goods_receipt_line WHERE receipt_id = ?",
+                                              (receipt,))] == [env.line_a]
+
+
+@pytest.mark.parametrize("which", ["b_only", "a_and_b"])
+def test_a_job_b_line_is_never_received_under_job_a(mixed_po, which):
+    env = mixed_po
+    with pytest.raises(ValidationError, match="for another job"):
+        receive_mixed(env, *([env.line_b] if which == "b_only" else [env.line_a, env.line_b]))
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM goods_receipt")[0]["n"] == 0
+
+
+def bens_statistics(env):
+    """Ben runs Optimize database (ANALYZE) as a person. One row is then set as if the data had grown since, so an
+    ANALYZE that ran again would rewrite it; the test can see whether the assistant's ANALYZE ran."""
+    analyzed(env)
+    raw(env, "UPDATE sqlite_stat1 SET stat = '987654 3' WHERE rowid = (SELECT MIN(rowid) FROM sqlite_stat1)")
+    return env.rows(CO, "SELECT * FROM sqlite_stat1 ORDER BY tbl, idx")
+
+
+@pytest.mark.parametrize("statement", ["ANALYZE", "analyze main", "ANALYZE contact", "Analyze main.contact"])
+def test_the_agents_analyze_is_refused_after_a_persons_and_keeps_his_statistics(env, statement):
+    """Owner 12/04 06:40: after Ben runs Optimize database, the assistant's ANALYZE is refused and sqlite_stat1 keeps
+    Ben's statistics."""
+    before = bens_statistics(env)
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(statement)
+    assert env.rows(CO, "SELECT * FROM sqlite_stat1 ORDER BY tbl, idx") == before
+
+
+def test_the_agents_analyze_is_refused_on_a_file_never_analyzed(env):
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute("ANALYZE")
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sqlite_stat%'")[0]["n"] == 0
+
+
+@pytest.mark.parametrize("statement", ["REINDEX", "reindex contact", "REINDEX main.contact"])
+def test_the_agents_reindex_is_refused(env, statement):
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(statement)
+
+
+def test_a_persons_analyze_and_reindex_still_work(env):
+    with tx.write_transaction(env.path(CO), person(env)) as conn:
+        conn.execute("ANALYZE")
+        conn.execute("REINDEX")
+        assert conn.execute("SELECT COUNT(*) FROM sqlite_stat1").fetchone()[0] > 0
+
+
+@pytest.mark.parametrize("action", [sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX])
+def test_the_authorizer_alone_denies_analyze_and_reindex(action):
+    assert database._refuse_ddl_authorizer(action, "contact", None, "main", None) == sqlite3.SQLITE_DENY
 
 
 # --- 8. CLAUDE.md --------------------------------------------------------------------------------------------------

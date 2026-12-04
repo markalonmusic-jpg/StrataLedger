@@ -207,16 +207,27 @@ def approve(context, request_id):
         return _record(conn, context, plan, "Approve", None)
 
 
-def approve_and_apply(context, request_id, *, on_approved, note=None):
+def _own_applier(record_type):
+    """The one function that applies an approved change of this record type, or None. Imported here because
+    bank_lines imports approvals."""
+    from modules.services import bank_lines
+    return {"bank_statement_line": bank_lines.apply_approved_change}.get(record_type)
+
+
+def approve_and_apply(context, request_id, *, on_approved, note=None, apply_args=None):
     """For a service whose approval applies a change (bank_lines.approve_line_change only; a static test fixes the
-    caller). Like approve, and on_approved(conn, request_row) runs inside the same write transaction, as the approving
-    person, only once the request's final status is Approved (after the last approver; never on a partial approval).
-    If it raises, the approval is rolled back with it. note: what the approver was told, kept on their approval action
-    (and so in its audit row)."""
+    caller). Like approve, and on_approved(conn, request_row, **apply_args) runs inside the same write transaction, as
+    the approving person, only once the request's final status is Approved (after the last approver; never on a
+    partial approval). If it raises, the approval is rolled back with it. note: what the approver was told, kept on
+    their approval action (and so in its audit row).
+    on_approved must be the record type's own apply function itself (B2 follow-up 3, O1: compared with `is`, not by
+    name), so no other module can approve a request with a do-nothing function and leave it Approved but never
+    applied; anything else is refused before anything is recorded."""
     _require_person(context, request_id)
     request = _load_request(context, request_id)
-    if request["record_type"] not in APPLIED_BY_ITS_SERVICE or on_approved is None:
-        raise ValueError("approve_and_apply is only for a request its own service applies")
+    if request["record_type"] not in APPLIED_BY_ITS_SERVICE or on_approved is None \
+            or on_approved is not _own_applier(request["record_type"]):
+        raise ValueError("approve_and_apply is only for a request its own service applies, with its own function")
     check_approval_limit(context, request["document_type"], request["amount_cents"], request["project_id"],
                          record_type="approval_request", record_id=request_id,
                          not_counted=_not_counted(context, request))
@@ -225,7 +236,7 @@ def approve_and_apply(context, request_id, *, on_approved, note=None):
         status = _record(conn, context, plan, "Approve", note)
         row = conn.execute("SELECT * FROM approval_request WHERE request_id = ?", (request_id,)).fetchone()
         if row["status"] == "Approved":                 # the final status, after the last approver (verifier M5)
-            on_approved(conn, row)
+            on_approved(conn, row, **(apply_args or {}))
         return status
 
 

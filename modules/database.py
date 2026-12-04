@@ -109,11 +109,17 @@ AGENT_WRITE_ARGUMENT_PRAGMAS = ASSISTANT_ARGUMENT_PRAGMAS
 AGENT_WRITE_DENIED_TABLES = frozenset(SCHEMA_TABLES | {"sqlite_sequence"})
 # B2 follow-up 2 (verifier P3): every sqlite_stat* table, which a person's ANALYZE makes.
 AGENT_WRITE_DENIED_PREFIX = "sqlite_stat"
+# B2 follow-up 3 (owner 12/04 06:40): ANALYZE and REINDEX are a person's maintenance (Optimize database). Refused for
+# the Agent always, also once a person's ANALYZE has made sqlite_stat1 (no CREATE is then needed, so the DDL refusal
+# alone would not stop it); a person's connection has no such authorizer.
+AGENT_WRITE_DENIED_MAINTENANCE = frozenset({sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX})
 
 
 def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
     if action in DDL_ACTIONS or action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
         return sqlite3.SQLITE_DENY      # ATTACH would reach another file (the master) past every guard in this one
+    if action in AGENT_WRITE_DENIED_MAINTENANCE:
+        return sqlite3.SQLITE_DENY      # ANALYZE and REINDEX: owner 12/04 06:40
     if action == sqlite3.SQLITE_PRAGMA:
         name = (arg1 or "").lower()     # SQLite passes the name as typed: PRAGMA WRITABLE_SCHEMA arrives upper case
         if arg2 is None and name in AGENT_WRITE_READ_PRAGMAS:
@@ -135,8 +141,8 @@ def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
 def refuse_ddl(conn):
     """Lock the Agent's write connection from now on (a statement that tries raises sqlite3's "not authorized"):
     every CREATE, DROP and ALTER; ATTACH and DETACH; every PRAGMA not on the allowed lists above (names compared
-    without case); load_extension; and every write naming sqlite_master, sqlite_schema, sqlite_sequence or a
-    sqlite_stat* table.
+    without case); load_extension; ANALYZE and REINDEX; and every write naming sqlite_master, sqlite_schema,
+    sqlite_sequence or a sqlite_stat* table.
     tx.write_transaction does this for a connection stamped as the assistant, so no service function can do any of it
     as the assistant, whatever it runs. It replaces any authorizer on the connection."""
     conn.set_authorizer(_refuse_ddl_authorizer)
