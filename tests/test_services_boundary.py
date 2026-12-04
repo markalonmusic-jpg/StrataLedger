@@ -38,17 +38,19 @@ NEW_CODES = {
 # role -> the new codes it holds by default (the owner's 11/14 rule: money codes on for finance roles, off for sales,
 # field, warehouse and viewer; the rest follow the closest existing code).
 DEFAULTS = {
-    "Controller": {"money.view", "bank.import_edit", "playbook.view", "waiver.save", "vendor_document.save"},
-    "Accountant": {"money.view", "bank.import_edit", "playbook.view", "waiver.save", "vendor_document.save"},
-    "AP Clerk": {"money.view", "waiver.save", "vendor_document.save"},
-    "AR Clerk": {"money.view"},
+    "Controller": {"money.view", "bank.rule_create", "bank.import_edit", "playbook.view", "waiver.save",
+                   "vendor_document.save"},
+    "Accountant": {"money.view", "bank.rule_create", "bank.import_edit", "playbook.view", "waiver.save",
+                   "vendor_document.save"},
+    "AP Clerk": {"money.view", "playbook.view", "waiver.save", "vendor_document.save"},
+    "AR Clerk": {"money.view", "playbook.view"},
     "General Manager": {"money.view", "playbook.view"},
-    "Project Manager": {"money.view"},
-    "Warehouse": set(),
-    "Foreman": set(),
-    "Payroll": {"money.view", "bank.import_edit"},
-    "Sales": set(),
-    "Viewer": set(),
+    "Project Manager": {"money.view", "playbook.view"},
+    "Warehouse": {"playbook.view"},
+    "Foreman": {"playbook.view"},
+    "Payroll": {"money.view", "playbook.view"},
+    "Sales": {"playbook.view"},
+    "Viewer": {"playbook.view"},
 }
 
 
@@ -71,10 +73,20 @@ def test_money_view_is_off_for_sales_field_warehouse_and_viewer(role):
     assert "money.view" not in rt.permissions_for(role)
 
 
-def test_no_starter_role_holds_the_bank_rule_code():
-    """bank.rule_create follows bank.feed, which no starter role holds: Admin and the Master only until Area 12's
-    template pass (planning reading; listed as an OWNER? item)."""
-    assert [r for r in rt.ROLES if "bank.rule_create" in rt.permissions_for(r)] == []
+def test_only_controller_and_accountant_hold_the_bank_codes():
+    """Owner 2026-12-03 20:00: bank.feed, bank.reconcile and bank.rule_create (and the line edit that came with the
+    old import stand-in) are Controller and Accountant only; Admin and the Master keep every code."""
+    for code in ("bank.feed", "bank.reconcile", "bank.rule_create", "bank.import_edit"):
+        assert {r for r in rt.ROLES if code in rt.permissions_for(r)} == {"Controller", "Accountant"}, code
+
+
+def test_payroll_keeps_import_run_but_not_the_bank_line_edit():
+    assert "import.run" in rt.permissions_for("Payroll") and "bank.import_edit" not in rt.permissions_for("Payroll")
+
+
+@pytest.mark.parametrize("role", sorted(DEFAULTS))
+def test_every_role_reads_playbook(role):
+    assert "playbook.view" in rt.permissions_for(role)
 
 
 def test_the_registry_listed_codes_are_agent_allowed_only_where_the_assistant_reads_as_the_person():

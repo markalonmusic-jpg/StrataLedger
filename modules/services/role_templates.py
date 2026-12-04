@@ -29,9 +29,11 @@ MODULE_LEVELS = {
     "Fixed assets": {"View": ["asset.view"], "Standard": ["asset.create", "depreciation.run"], "Full": ["asset.dispose"]},
     "Loans": {"View": ["loan.view"], "Standard": ["loan.manage"], "Full": []},
     "Time": {"View": [], "Standard": ["time.enter"], "Full": []},
-    "Imports": {"View": [], "Standard": ["import.run", "bank.import_edit"], "Full": []},
+    "Imports": {"View": [], "Standard": ["import.run"], "Full": []},
     "Reports": {"View": ["report.financial"], "Standard": ["report.job_cost"], "Full": ["report.export"]},
-    "AI": {"View": [], "Standard": ["ai.use", "playbook.view"], "Full": ["ai.settings"]},
+    "AI": {"View": [], "Standard": ["ai.use"], "Full": ["ai.settings"]},
+    # Owner 2026-12-03 20:00: bank feed, reconcile and rule creation for Controller and Accountant.
+    "Banking": {"View": [], "Standard": ["bank.feed", "bank.reconcile", "bank.rule_create", "bank.import_edit"], "Full": []},
     # Owner 2026-11-14: money permissions default on for finance roles and off for sales, field, warehouse and viewer.
     "Money": {"View": ["money.view"], "Standard": [], "Full": []},
 }
@@ -50,7 +52,7 @@ ROLES = {
         "levels": _row(company="Standard", periods="Standard", ledger="Full", customers_ar="Full", vendors_ap="Full",
                        purchasing="Standard", inventory="View", projects_crm="View", pay_applications="Standard",
                        fixed_assets="Full", loans="Full", imports="Standard", reports="Full", ai="Standard",
-                       money="View"),
+                       money="View", banking="Standard"),
         "extra": [],
         "sensitive": ["period.reopen", "year.reopen", "je.approve", "bill.approve", "bill.override_match",
                       "payment.approve", "payment.release_hold", "po.approve", "payapp.approve", "asset.approve",
@@ -61,7 +63,7 @@ ROLES = {
     "Accountant": {
         "levels": _row(periods="Standard", ledger="Full", customers_ar="Standard", vendors_ap="Standard",
                        purchasing="View", inventory="View", projects_crm="View", fixed_assets="Standard", loans="View",
-                       imports="Standard", reports="Standard", ai="Standard", money="View"),
+                       imports="Standard", reports="Standard", ai="Standard", money="View", banking="Standard"),
         "extra": [],
         "sensitive": [],
         "scope": "All",
@@ -145,7 +147,7 @@ def codes_for_level(module, level):
 
 
 # Owner 2026-12-02 07:15: every role that can sign in holds the assistant's Capture inbox draft code, Viewer included.
-EVERY_ROLE = ("capture.draft",)
+EVERY_ROLE = ("capture.draft", "playbook.view")     # playbook.view: owner 2026-12-03 20:00, every role reads Playbook
 
 
 def permissions_for(role_code):

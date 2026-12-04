@@ -7,7 +7,7 @@ gets the parent's roles instead (S7). The code is `modules/services/role_templat
 
 Sensitive codes (marked `*` in the registry) are never part of None / View / Standard / Full. They are listed
 separately in section 3. Approval limits (`approval_limit`) are not set by any template: the Controls page asks
-for them when a company turns approvals on. Admin is fixed and holds all 89 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one. `bank.rule_create` (services-only boundary B1, 2026-12-03) is in no template either: it follows `bank.feed`, which no starter role holds yet.
+for them when a company turns approvals on. Admin is fixed and holds all 89 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one. `bank.feed`, `bank.reconcile` and `bank.rule_create` are held by Controller and Accountant (Banking row, owner 2026-12-03 20:00).
 
 ## 1. What each level means, by module
 
@@ -25,9 +25,10 @@ for them when a company turns approvals on. Admin is fixed and holds all 89 code
 | Fixed assets | `asset.view` | `asset.create`, `depreciation.run` | `asset.dispose` |
 | Loans | `loan.view` | `loan.manage` | same as Standard |
 | Time | none | `time.enter` | same as Standard |
-| Imports | none | `import.run`, `bank.import_edit` | same as Standard |
+| Imports | none | `import.run` | same as Standard |
 | Reports | `report.financial` | `report.job_cost` | `report.export` |
-| AI | none | `ai.use`, `playbook.view` | `ai.settings` |
+| AI | none | `ai.use` | `ai.settings` |
+| Banking | none | `bank.feed`, `bank.reconcile`, `bank.rule_create`, `bank.import_edit` | same as Standard |
 | Money | `money.view` | none | same as Standard |
 
 ## 2. The roles (None / View / Standard / Full)
@@ -49,6 +50,7 @@ for them when a company turns approvals on. Admin is fixed and holds all 89 code
 | Imports | Standard | Standard | None | None | None | None | None | None | Standard | None | None |
 | Reports | Full | Standard | None | None | Standard | Standard | None | None | View | None | Standard |
 | AI | Standard | Standard | None | None | Standard | None | None | None | None | None | None |
+| Banking | Standard | Standard | None | None | None | None | None | None | None | None | None |
 | Money | View | View | View | View | View | View | None | None | View | None | None |
 
 Exact extra codes (on top of the levels above)
@@ -121,3 +123,5 @@ The General chart template omits Project Manager, General Manager, Warehouse and
   `bank.feed` and is held by Admin and the Master only until Area 12's template pass. `money.view` and `playbook.view`
   are on `AGENT_ALLOWED` (the assistant reads only what the person it runs as may see); the other four are a person's
   click and never the assistant's own write.
+
+- **Amendment 2026-12-03 20:00 (owner, B1 follow-up):** the Banking row gives Controller and Accountant `bank.feed`, `bank.reconcile`, `bank.rule_create` and `bank.import_edit` (Admin and the Master keep every code). Payroll loses `bank.import_edit` and keeps `import.run` for its own payroll imports. `playbook.view` is held by every role, like `capture.draft`; editing Playbook stays with the per-user `playbook.rules` switch. `money.view` is unchanged. This replaces the B1 amendment's lines on `bank.rule_create`, `bank.import_edit` (Payroll) and `playbook.view`.
