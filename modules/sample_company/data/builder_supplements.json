@@ -1,0 +1,15 @@
+{
+ "note": "Written by hand for the builder, not extracted from the mockups. Each item names why it is here.",
+ "added_accounts": [
+  {"no": "3950", "name": "Opening balance equity", "type": "Equity", "ctl": null,
+   "why": "The mockup chart has no Opening balance equity account; the service requires one of the six system roles before the first posting."}
+ ],
+ "parents": {"1310": "1300"},
+ "parents_why": "trial-balance.js marks 1300 Inventory as a header and lists 1310 right under it",
+ "system_roles": {"1010": "default_bank", "1100": "undeposited_funds", "1110": "ar", "1120": "retainage_receivable",
+                  "1200": "underbilled", "2010": "ap", "2300": "sales_tax_payable", "2400": "overbilled",
+                  "2450": "retainage_payable", "3900": "retained_earnings", "3950": "opening_balance_equity",
+                  "4100": "contract_revenue"},
+ "credit_normal_assets": ["1550"],
+ "credit_normal_why": "1550 Accumulated depreciation is a contra-asset"
+}

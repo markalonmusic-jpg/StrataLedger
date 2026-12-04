@@ -1,0 +1,862 @@
+[
+ {
+  "name": "Ridgeline Solar Partners LLC",
+  "type": "Business",
+  "status": "active",
+  "email": "ap@ridgelinesolar.example",
+  "phone": "(541) 555-0118",
+  "bill": "1800 Commerce Way, Redmond, WA 98052",
+  "ship": "4410 Harbor Way, Redmond, WA 98052",
+  "terms": "Net 30",
+  "limit": 25000000,
+  "exempt": null,
+  "contact": "Grace Lin, owner's rep",
+  "avg": 29,
+  "jobs": [
+   [
+    "RI0001-002",
+    "Warehouse rooftop array",
+    "",
+    "Installation",
+    41200000,
+    23146500,
+    62,
+    9000000
+   ],
+   [
+    "RI0001-003",
+    "Phase 2 roof array",
+    "",
+    "Design & engineering",
+    26000000,
+    0,
+    0,
+    0
+   ]
+  ],
+  "open": 8000000,
+  "overdue": 0,
+  "oldest": 0,
+  "ret": 2314650,
+  "credits": 0,
+  "billed": 20831850,
+  "pays": [
+   [
+    "10/29/2026",
+    "ACH 219940",
+    2700000,
+    "INV-0382",
+    "10/30/2026"
+   ],
+   [
+    "09/25/2026",
+    "ACH 218812",
+    2498850,
+    "INV-0369",
+    "09/26/2026"
+   ],
+   [
+    "08/26/2026",
+    "ACH 217705",
+    2808000,
+    "INV-0365",
+    "08/27/2026"
+   ],
+   [
+    "07/24/2026",
+    "ACH 216630",
+    2205000,
+    "INV-0363",
+    "07/25/2026"
+   ],
+   [
+    "06/26/2026",
+    "ACH 215502",
+    1620000,
+    "INV-0352",
+    "06/27/2026"
+   ]
+  ],
+  "est": [
+   [
+    "Lead",
+    "Phase 3 carport array",
+    "Carport over the staff lot",
+    "Proposal reviewed · Luis Ortega",
+    "lead-detail.html?lead=ri3"
+   ],
+   [
+    "Estimate",
+    "E-1038 Rev 2",
+    "Phase 2 roof array",
+    "Approved; contract out for signature",
+    "estimate-builder.html"
+   ]
+  ],
+  "stmts": [],
+  "notes": [
+   [
+    "11/10/2026",
+    "Email",
+    "Dana Reyes",
+    "Grace Lin approved the November extras by email."
+   ],
+   [
+    "11/06/2026",
+    "Site visit",
+    "Tomas Okafor",
+    "Walked the roof with Grace; inverters late, schedule at risk."
+   ]
+  ],
+  "files": [
+   [
+    "Contract RI0001-002 signed.pdf",
+    "Luis Ortega",
+    "05/02/2026"
+   ],
+   [
+    "W-9 not needed (customer)",
+    "",
+    ""
+   ]
+  ],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code RI0001 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Grace Lin",
+    "owner's rep",
+    "ap@ridgelinesolar.example",
+    "(541) 555-0118",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "ap@ridgelinesolar.example",
+    "(541) 555-0118",
+    ""
+   ]
+  ],
+  "code": "RI0001"
+ },
+ {
+  "name": "Cascade Custom Homes",
+  "type": "Business",
+  "status": "active",
+  "email": "billing@cascadecustom.example",
+  "phone": "(541) 555-0163",
+  "bill": "77 Hillcrest Dr, Bend, OR 97701",
+  "ship": "Same as billing",
+  "terms": "Net 45",
+  "limit": 15000000,
+  "exempt": null,
+  "contact": "Ben Ortiz, owner",
+  "avg": 41,
+  "jobs": [
+   [
+    "CA0002-001",
+    "Hillcrest custom home, phase 2",
+    "",
+    "In progress",
+    118500000,
+    12000000,
+    0,
+    10800000
+   ]
+  ],
+  "open": 10800000,
+  "overdue": 0,
+  "oldest": 0,
+  "ret": 1200000,
+  "credits": 300000,
+  "billed": 12000000,
+  "pays": [
+   [
+    "11/05/2026",
+    "Check 1893",
+    1500000,
+    "INV-0372 ($12,000.00) · unapplied $3,000.00",
+    ""
+   ]
+  ],
+  "est": [],
+  "stmts": [],
+  "notes": [],
+  "files": [],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code CA0002 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Ben Ortiz",
+    "owner",
+    "billing@cascadecustom.example",
+    "(541) 555-0163",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "billing@cascadecustom.example",
+    "(541) 555-0163",
+    ""
+   ]
+  ],
+  "code": "CA0002"
+ },
+ {
+  "name": "Northgate Medical Group",
+  "type": "Business",
+  "status": "active",
+  "email": "finance@northgatemed.example",
+  "phone": "(503) 555-0127",
+  "bill": "220 Elm Street, Salem, OR 97301",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 5000000,
+  "exempt": null,
+  "contact": "Dr. Amy Ross, practice manager",
+  "avg": 22,
+  "jobs": [
+   [
+    "NO0003-001",
+    "Clinic lobby remodel",
+    "",
+    "Final billing",
+    6340000,
+    3500000,
+    0,
+    0
+   ]
+  ],
+  "open": 0,
+  "overdue": 0,
+  "oldest": 0,
+  "ret": 0,
+  "credits": 0,
+  "billed": 3500000,
+  "pays": [
+   [
+    "10/30/2026",
+    "Check 8812",
+    3500000,
+    "INV-0384",
+    "11/02/2026"
+   ]
+  ],
+  "est": [],
+  "stmts": [],
+  "notes": [],
+  "files": [],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code NO0003 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Dr. Amy Ross",
+    "practice manager",
+    "finance@northgatemed.example",
+    "(503) 555-0127",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "finance@northgatemed.example",
+    "(503) 555-0127",
+    ""
+   ]
+  ],
+  "code": "NO0003"
+ },
+ {
+  "name": "Summit Roofing &amp; Exteriors",
+  "type": "Business",
+  "status": "active",
+  "email": "office@summitroofing.example",
+  "phone": "(503) 555-0190",
+  "bill": "515 Summit Ave, Portland, OR 97205",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 6000000,
+  "exempt": null,
+  "contact": "Kelly Park, controller",
+  "avg": 36,
+  "jobs": [
+   [
+    "SU0004-004",
+    "Summit warehouse reroof",
+    "",
+    "In progress",
+    6200000,
+    3410000,
+    0,
+    0
+   ],
+   [
+    "SU0004-003",
+    "Office tenant improvement",
+    "",
+    "Punch list",
+    9420000,
+    4670000,
+    0,
+    3545000
+   ]
+  ],
+  "open": 3545000,
+  "overdue": 1200000,
+  "oldest": 44,
+  "ret": 0,
+  "credits": 0,
+  "billed": 8080000,
+  "pays": [
+   [
+    "11/09/2026",
+    "Check 4471",
+    1125000,
+    "INV-0376",
+    "11/10/2026"
+   ],
+   [
+    "09/28/2026",
+    "ACH 7714",
+    1490000,
+    "INV-0361",
+    "09/28/2026"
+   ],
+   [
+    "09/02/2026",
+    "Check 4390",
+    1920000,
+    "INV-0352",
+    "09/03/2026"
+   ]
+  ],
+  "est": [],
+  "stmts": [
+   [
+    "10/31/2026",
+    "Printed and mailed",
+    "Sam Ortiz",
+    "Open invoices"
+   ]
+  ],
+  "notes": [],
+  "files": [],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code SU0004 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Kelly Park",
+    "controller",
+    "office@summitroofing.example",
+    "(503) 555-0190",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "office@summitroofing.example",
+    "(503) 555-0190",
+    ""
+   ]
+  ],
+  "code": "SU0004"
+ },
+ {
+  "name": "Alder Creek School District",
+  "type": "Business",
+  "status": "active",
+  "email": "accounts@aldercreek.example",
+  "phone": "(503) 555-0142",
+  "bill": "900 School Rd, Alder Creek, OR 97017",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 30000000,
+  "exempt": "06/30/2027",
+  "contact": "Joan Mills, business office",
+  "avg": 33,
+  "jobs": [
+   [
+    "AL0005-001",
+    "Gym roof replacement",
+    "",
+    "Pre-construction",
+    28650000,
+    12015000,
+    0,
+    9615000
+   ]
+  ],
+  "open": 9615000,
+  "overdue": 9615000,
+  "oldest": 13,
+  "ret": 0,
+  "credits": 0,
+  "billed": 12015000,
+  "pays": [
+   [
+    "11/10/2026",
+    "ACH 220914",
+    2400000,
+    "INV-0379",
+    "11/10/2026"
+   ]
+  ],
+  "est": [
+   [
+    "Lead",
+    "School bus depot array",
+    "Depot roof array",
+    "Blocked: board vote 01/14/2027 · Luis Ortega",
+    "lead-detail.html?lead=ab"
+   ]
+  ],
+  "stmts": [],
+  "notes": [],
+  "files": [
+   [
+    "Exemption certificate EX-44120.pdf",
+    "Joan Mills",
+    "07/01/2026"
+   ]
+  ],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code AL0005 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Joan Mills",
+    "business office",
+    "accounts@aldercreek.example",
+    "(503) 555-0142",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "accounts@aldercreek.example",
+    "(503) 555-0142",
+    ""
+   ]
+  ],
+  "code": "AL0005"
+ },
+ {
+  "name": "Pacific Sun Farms",
+  "type": "Business",
+  "status": "active",
+  "email": "ap@pacificsunfarms.example",
+  "phone": "(209) 555-0175",
+  "bill": "12 Orchard Ln, Lodi, CA 95240",
+  "ship": "North field gate, 3300 Ranch Rd, Lodi, CA 95240",
+  "terms": "Net 30",
+  "limit": 10000000,
+  "exempt": null,
+  "contact": "Hector Ruiz, operations",
+  "avg": 58,
+  "jobs": [
+   [
+    "PA0006-001",
+    "Ground-mount array, north field",
+    "",
+    "Design & engineering",
+    53800000,
+    7841000,
+    0,
+    1750000
+   ],
+   [
+    "PA0006-002",
+    "North field array expansion",
+    "",
+    "Site survey",
+    21500000,
+    0,
+    0,
+    0
+   ]
+  ],
+  "open": 1750000,
+  "overdue": 1750000,
+  "oldest": 83,
+  "ret": 269000,
+  "credits": 0,
+  "billed": 7841000,
+  "pays": [
+   [
+    "11/07/2026",
+    "ACH 220611",
+    980000,
+    "INV-0380",
+    "11/09/2026"
+   ],
+   [
+    "10/28/2026",
+    "Check 5520",
+    5111000,
+    "INV-0381",
+    "10/30/2026"
+   ]
+  ],
+  "est": [
+   [
+    "Estimate",
+    "E-1042 Rev 1",
+    "North field array expansion",
+    "Signed 11/12/2026 (became job PA0006-002)",
+    "estimate-builder.html"
+   ],
+   [
+    "Lead",
+    "Pump house canopy",
+    "Small canopy over the pump house",
+    "Qualified · Luis Ortega",
+    "lead-detail.html?lead=pa"
+   ]
+  ],
+  "stmts": [
+   [
+    "11/10/2026",
+    "Save PDF",
+    "Dana Reyes",
+    "Open invoices"
+   ],
+   [
+    "10/10/2026",
+    "Printed and mailed",
+    "Sam Ortiz",
+    "Open invoices"
+   ]
+  ],
+  "notes": [
+   [
+    "11/12/2026",
+    "Call",
+    "Luis Ortega",
+    "Hector confirmed the north field gate code for the site survey."
+   ],
+   [
+    "11/03/2026",
+    "Email",
+    "Sam Ortiz",
+    "Sent INV-0364 and INV-0366 reminders; Hector says payment is with their bank."
+   ]
+  ],
+  "files": [
+   [
+    "Contract PA0006-002 signed.pdf",
+    "Luis Ortega",
+    "11/12/2026"
+   ]
+  ],
+  "hist": [
+   [
+    "11/12/2026 3:10 PM",
+    "Luis Ortega",
+    "Job PA0006-002 created at contract signing"
+   ],
+   [
+    "10/02/2026 9:15 AM",
+    "Dana Reyes",
+    "Credit limit $80,000.00 → $100,000.00. Reason: second job signed; good payment history before July."
+   ],
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code PA0006 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Hector Ruiz",
+    "operations",
+    "ap@pacificsunfarms.example",
+    "(209) 555-0175",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "ap@pacificsunfarms.example",
+    "(209) 555-0175",
+    ""
+   ],
+   [
+    "Rosa Medina",
+    "Bookkeeper (former)",
+    "rosa.m@example.com",
+    "",
+    "Do not contact"
+   ]
+  ],
+  "code": "PA0006"
+ },
+ {
+  "name": "Westbrook Properties",
+  "type": "Business",
+  "status": "inactive",
+  "email": "leasing@westbrookprop.example",
+  "phone": "(503) 555-0109",
+  "bill": "400 Westbrook Plaza, Portland, OR 97209",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 0,
+  "exempt": null,
+  "contact": "Front office",
+  "avg": 0,
+  "jobs": [],
+  "open": 0,
+  "overdue": 0,
+  "oldest": 0,
+  "ret": 0,
+  "credits": 0,
+  "billed": 0,
+  "pays": [],
+  "est": [],
+  "stmts": [],
+  "notes": [],
+  "files": [],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code WE0007 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Front office",
+    "Primary",
+    "leasing@westbrookprop.example",
+    "(503) 555-0109",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "leasing@westbrookprop.example",
+    "(503) 555-0109",
+    ""
+   ]
+  ],
+  "code": "WE0007"
+ },
+ {
+  "name": "Maple Street Dental, P.C.",
+  "type": "Business",
+  "status": "active",
+  "email": "frontdesk@maplestdental.example",
+  "phone": "(503) 555-0136",
+  "bill": "18 Maple St, Portland, OR 97214",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 1500000,
+  "exempt": null,
+  "contact": "Dr. Lisa Maple",
+  "avg": 75,
+  "jobs": [],
+  "open": 850000,
+  "overdue": 850000,
+  "oldest": 122,
+  "ret": 0,
+  "credits": 0,
+  "billed": 1090000,
+  "pays": [
+   [
+    "11/04/2026",
+    "Card",
+    240000,
+    "INV-0370",
+    "11/05/2026 (part)"
+   ]
+  ],
+  "est": [],
+  "stmts": [
+   [
+    "11/01/2026",
+    "Marked sent",
+    "Sam Ortiz",
+    "All activity 01/01 to 10/31"
+   ]
+  ],
+  "notes": [],
+  "files": [],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code MA0008 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Dr. Lisa Maple",
+    "Primary",
+    "frontdesk@maplestdental.example",
+    "(503) 555-0136",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "frontdesk@maplestdental.example",
+    "(503) 555-0136",
+    ""
+   ]
+  ],
+  "code": "MA0008"
+ },
+ {
+  "name": "Redwood Ridge Homeowners Association",
+  "type": "Business",
+  "status": "active",
+  "email": "board@redwoodridgehoa.example",
+  "phone": "(541) 555-0151",
+  "bill": "1 Clubhouse Ln, Bend, OR 97702",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 5000000,
+  "exempt": "06/30/2026",
+  "contact": "Board treasurer",
+  "avg": 18,
+  "jobs": [
+   [
+    "RE0009-001",
+    "Clubhouse rooftop array",
+    "",
+    "Installation",
+    13200000,
+    0,
+    0,
+    0
+   ]
+  ],
+  "open": 0,
+  "overdue": 0,
+  "oldest": 0,
+  "ret": 0,
+  "credits": 0,
+  "billed": 0,
+  "pays": [],
+  "est": [],
+  "stmts": [],
+  "notes": [],
+  "files": [
+   [
+    "Exemption certificate EX-30981.pdf (expired 06/30/2026)",
+    "Board treasurer",
+    "07/01/2025"
+   ]
+  ],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code RE0009 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Board treasurer",
+    "Primary",
+    "board@redwoodridgehoa.example",
+    "(541) 555-0151",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "board@redwoodridgehoa.example",
+    "(541) 555-0151",
+    ""
+   ]
+  ],
+  "code": "RE0009"
+ },
+ {
+  "name": "Tamarack Logistics Inc.",
+  "type": "Business",
+  "status": "active",
+  "email": "ap@tamaracklogistics.example",
+  "phone": "(503) 555-0184",
+  "bill": "2600 Dock Rd, Tacoma, WA 98421",
+  "ship": "Same as billing",
+  "terms": "Net 30",
+  "limit": 4000000,
+  "exempt": null,
+  "contact": "Owen Tate, facilities",
+  "avg": 25,
+  "jobs": [
+   [
+    "TA0010-001",
+    "Dock lighting and solar canopy",
+    "",
+    "Site survey",
+    8600000,
+    0,
+    0,
+    0
+   ]
+  ],
+  "open": 0,
+  "overdue": 0,
+  "oldest": 0,
+  "ret": 0,
+  "credits": 0,
+  "billed": 0,
+  "pays": [],
+  "est": [],
+  "stmts": [],
+  "notes": [],
+  "files": [],
+  "hist": [
+   [
+    "01/20/2026 11:02 AM",
+    "Sam Ortiz",
+    "Customer created; code TA0010 assigned"
+   ]
+  ],
+  "contacts": [
+   [
+    "Owen Tate",
+    "facilities",
+    "ap@tamaracklogistics.example",
+    "(503) 555-0184",
+    ""
+   ],
+   [
+    "Accounts payable",
+    "Billing",
+    "ap@tamaracklogistics.example",
+    "(503) 555-0184",
+    ""
+   ]
+  ],
+  "code": "TA0010"
+ }
+]

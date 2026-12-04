@@ -1,0 +1,1856 @@
+[
+ {
+  "no": "JE-000392",
+  "date": "10/01/2026",
+  "period": "2026-10",
+  "posted_at": "10/01/2026 3:20 PM",
+  "source": "Invoice",
+  "src": "Pay application 4, invoice INV-0383",
+  "href": "payapps.html",
+  "memo": "Cascade Custom Homes, pay application 4",
+  "lines": [
+   [
+    "1110",
+    10800000,
+    0,
+    "CA0002-001",
+    "Cascade Custom Homes"
+   ],
+   [
+    "1120",
+    1200000,
+    0,
+    "CA0002-001",
+    "Retainage held, 10%"
+   ],
+   [
+    "4100",
+    0,
+    12000000,
+    "CA0002-001",
+    "Work completed through 09/30"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000393",
+  "date": "10/01/2026",
+  "period": "2026-10",
+  "posted_at": "10/01/2026 3:34 PM",
+  "source": "Invoice",
+  "src": "Invoice INV-0384",
+  "href": "invoice.html?inv=INV-0384#posted",
+  "memo": "Northgate Medical Group, final billing",
+  "lines": [
+   [
+    "1110",
+    3500000,
+    0,
+    "NO0003-001",
+    "Northgate Medical Group"
+   ],
+   [
+    "4100",
+    0,
+    3500000,
+    "NO0003-001",
+    "Clinic lobby remodel, final billing"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000394",
+  "date": "10/02/2026",
+  "period": "2026-10",
+  "posted_at": "10/02/2026 10:12 AM",
+  "source": "Invoice",
+  "src": "Invoice INV-0385",
+  "href": "invoice.html?inv=INV-0385#posted",
+  "memo": "Alder Creek School District, mobilization and permitting draw",
+  "lines": [
+   [
+    "1110",
+    9615000,
+    0,
+    "AL0005-001",
+    "Alder Creek School District"
+   ],
+   [
+    "4100",
+    0,
+    9615000,
+    "AL0005-001",
+    "Mobilization and permitting draw"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000395",
+  "date": "10/06/2026",
+  "period": "2026-10",
+  "posted_at": "10/07/2026 8:40 AM",
+  "source": "Import",
+  "src": "Ramp import ramp_oct_week1.csv",
+  "href": "csv-import.html",
+  "memo": "Ramp card bills, week of 10/05",
+  "lines": [
+   [
+    "5200",
+    3862040,
+    0,
+    "RI0001-002",
+    "Panels and racking"
+   ],
+   [
+    "5300",
+    624000,
+    0,
+    "SU0004-003",
+    "Lift rental"
+   ],
+   [
+    "2010",
+    0,
+    4486040,
+    "",
+    "14 vendor bills"
+   ]
+  ],
+  "created": "lena",
+  "approved": "tomas",
+  "posted": "lena",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000396",
+  "date": "10/09/2026",
+  "period": "2026-10",
+  "posted_at": "10/09/2026 3:02 PM",
+  "source": "Deposit",
+  "src": "Deposit DEP-1009",
+  "href": "payments.html",
+  "memo": "Customer payments deposited",
+  "lines": [
+   [
+    "1010",
+    11825000,
+    0,
+    "",
+    "Deposit DEP-1009"
+   ],
+   [
+    "1110",
+    0,
+    11825000,
+    "",
+    "6 customer payments"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000397",
+  "date": "10/15/2026",
+  "period": "2026-10",
+  "posted_at": "10/16/2026 9:31 AM",
+  "source": "Import",
+  "src": "Payroll import gusto_oct_01_15.csv",
+  "href": "payroll.html",
+  "memo": "Gusto payroll, 10/01 to 10/15",
+  "lines": [
+   [
+    "5100",
+    57021,
+    0,
+    "RE0009-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    166439,
+    0,
+    "RI0001-003",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    29943,
+    0,
+    "TA0010-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    667677,
+    0,
+    "AL0005-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    119132,
+    0,
+    "KN0019-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    39529,
+    0,
+    "SU0004-004",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    4960986,
+    0,
+    "CA0002-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    448105,
+    0,
+    "NO0003-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    707517,
+    0,
+    "SU0004-003",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5100",
+    283651,
+    0,
+    "FO0020-001",
+    "Field wages by job (see import) (by job)"
+   ],
+   [
+    "5150",
+    10596,
+    0,
+    "RE0009-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    30929,
+    0,
+    "RI0001-003",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    5564,
+    0,
+    "TA0010-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    124073,
+    0,
+    "AL0005-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    22138,
+    0,
+    "KN0019-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    7345,
+    0,
+    "SU0004-004",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    921897,
+    0,
+    "CA0002-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    83271,
+    0,
+    "NO0003-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    131477,
+    0,
+    "SU0004-003",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    52710,
+    0,
+    "FO0020-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "6100",
+    2136000,
+    0,
+    "",
+    "Office wages"
+   ],
+   [
+    "6150",
+    380000,
+    0,
+    "",
+    "Employer taxes, office"
+   ],
+   [
+    "1020",
+    0,
+    8564000,
+    "",
+    "Net pay"
+   ],
+   [
+    "2120",
+    0,
+    2822000,
+    "",
+    "Taxes withheld and employer taxes"
+   ]
+  ],
+  "created": "dana",
+  "approved": "dana",
+  "posted": "dana",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000398",
+  "date": "10/16/2026",
+  "period": "2026-10",
+  "posted_at": "10/16/2026 9:40 AM",
+  "source": "Manual",
+  "src": "Manual entry",
+  "href": "",
+  "memo": "Fund payroll account",
+  "lines": [
+   [
+    "1020",
+    15000000,
+    0,
+    "",
+    "Transfer in"
+   ],
+   [
+    "1010",
+    0,
+    15000000,
+    "",
+    "Transfer out"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Transfer",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000399",
+  "date": "10/20/2026",
+  "period": "2026-10",
+  "posted_at": "10/20/2026 2:05 PM",
+  "source": "Bill payment",
+  "src": "Bill payment run PAY-0412",
+  "href": "bills.html",
+  "memo": "Vendor payment run",
+  "lines": [
+   [
+    "2010",
+    6410000,
+    0,
+    "",
+    "11 vendor bills"
+   ],
+   [
+    "1010",
+    0,
+    6410000,
+    "",
+    "ACH batch PAY-0412"
+   ]
+  ],
+  "created": "lena",
+  "approved": null,
+  "posted": "lena",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": "JE-000400",
+  "note": null
+ },
+ {
+  "no": "JE-000400",
+  "date": "10/20/2026",
+  "period": "2026-10",
+  "posted_at": "10/20/2026 4:48 PM",
+  "source": "Void",
+  "src": "Reversal of JE-000399",
+  "href": "je-new.html?entry=JE-000399#posted",
+  "memo": "Void: payment run entered with the wrong total",
+  "lines": [
+   [
+    "1010",
+    6410000,
+    0,
+    "",
+    "Reverse ACH batch PAY-0412"
+   ],
+   [
+    "2010",
+    0,
+    6410000,
+    "",
+    "Reverse 11 vendor bills"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Wrong amount",
+  "reverses": "JE-000399",
+  "reversed_by": null,
+  "note": "Batch total keyed as 64,100.00; the bank shows 61,400.00. Re-entered as JE-000401."
+ },
+ {
+  "no": "JE-000401",
+  "date": "10/20/2026",
+  "period": "2026-10",
+  "posted_at": "10/20/2026 4:55 PM",
+  "source": "Bill payment",
+  "src": "Bill payment run PAY-0412",
+  "href": "bills.html",
+  "memo": "Vendor payment run (corrected)",
+  "lines": [
+   [
+    "2010",
+    6140000,
+    0,
+    "",
+    "11 vendor bills"
+   ],
+   [
+    "1010",
+    0,
+    6140000,
+    "",
+    "ACH batch PAY-0412"
+   ]
+  ],
+  "created": "lena",
+  "approved": null,
+  "posted": "lena",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000402",
+  "date": "10/21/2026",
+  "period": "2026-10",
+  "posted_at": "10/21/2026 11:20 AM",
+  "source": "Manual",
+  "src": "Manual entry",
+  "href": "",
+  "memo": "Payroll tax deposit, September 16-30 and October 1-15",
+  "lines": [
+   [
+    "2120",
+    5260000,
+    0,
+    "",
+    "EFTPS deposit"
+   ],
+   [
+    "1010",
+    0,
+    5260000,
+    "",
+    "EFTPS deposit"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Tax payment",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000403",
+  "date": "10/23/2026",
+  "period": "2026-10",
+  "posted_at": "10/26/2026 8:15 AM",
+  "source": "Import",
+  "src": "Ramp import ramp_oct_week3.csv",
+  "href": "csv-import.html",
+  "memo": "Ramp card bills, week of 10/19",
+  "lines": [
+   [
+    "5200",
+    4130000,
+    0,
+    "CA0002-001",
+    "Framing lumber"
+   ],
+   [
+    "5400",
+    2860000,
+    0,
+    "CA0002-001",
+    "Electrical subcontract, draw 2"
+   ],
+   [
+    "2010",
+    0,
+    6990000,
+    "",
+    "9 vendor bills"
+   ]
+  ],
+  "created": "lena",
+  "approved": "tomas",
+  "posted": "lena",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000404",
+  "date": "10/26/2026",
+  "period": "2026-10",
+  "posted_at": "10/26/2026 1:44 PM",
+  "source": "Invoice",
+  "src": "Pay application 6, invoice INV-0386",
+  "href": "payapps.html",
+  "memo": "Ridgeline Solar Partners, pay application 6",
+  "lines": [
+   [
+    "1110",
+    5400000,
+    0,
+    "RI0001-002",
+    "Ridgeline Solar Partners LLC"
+   ],
+   [
+    "1120",
+    600000,
+    0,
+    "RI0001-002",
+    "Retainage held, 10%"
+   ],
+   [
+    "4100",
+    0,
+    6000000,
+    "RI0001-002",
+    "Work completed this period"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000405",
+  "date": "10/28/2026",
+  "period": "2026-10",
+  "posted_at": "10/28/2026 4:10 PM",
+  "source": "Deposit",
+  "src": "Deposit DEP-1028",
+  "href": "payments.html",
+  "memo": "Customer payments deposited",
+  "lines": [
+   [
+    "1010",
+    10140000,
+    0,
+    "",
+    "Deposit DEP-1028"
+   ],
+   [
+    "1110",
+    0,
+    10140000,
+    "",
+    "4 customer payments"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000406",
+  "date": "10/30/2026",
+  "period": "2026-10",
+  "posted_at": "10/30/2026 10:02 AM",
+  "source": "Loan",
+  "src": "Loan payment schedule: Equipment loan",
+  "href": "loans.html",
+  "memo": "Equipment loan payment 20 of 60",
+  "lines": [
+   [
+    "2500",
+    188095,
+    0,
+    "",
+    "Principal"
+   ],
+   [
+    "7100",
+    50937,
+    0,
+    "",
+    "Interest"
+   ],
+   [
+    "1010",
+    0,
+    239032,
+    "",
+    "Cascade Valley Bank autopay"
+   ]
+  ],
+  "created": "system",
+  "approved": null,
+  "posted": "dana",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000407",
+  "date": "10/31/2026",
+  "period": "2026-10",
+  "posted_at": "11/02/2026 5:30 PM",
+  "source": "Adjustment",
+  "src": "WIP schedule Oct 2026",
+  "href": "jobs.html",
+  "memo": "Over/under billing adjustment and loss provision, October",
+  "lines": [
+   [
+    "2400",
+    1000000,
+    0,
+    "RE0009-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "2400",
+    0,
+    575833,
+    "RE0009-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    424167,
+    "RE0009-001",
+    "Recognize revenue billed in earlier periods"
+   ],
+   [
+    "2400",
+    400050,
+    0,
+    "RI0001-002",
+    "Overbilled, change for October"
+   ],
+   [
+    "1200",
+    2397500,
+    0,
+    "RI0001-002",
+    "Underbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    2797550,
+    "RI0001-002",
+    "Earn revenue on cost ahead of billing"
+   ],
+   [
+    "1200",
+    1268293,
+    0,
+    "RI0001-003",
+    "Underbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    1268293,
+    "RI0001-003",
+    "Earn revenue on cost ahead of billing"
+   ],
+   [
+    "2400",
+    1000000,
+    0,
+    "TA0010-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "2400",
+    0,
+    775928,
+    "TA0010-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    224072,
+    "TA0010-001",
+    "Recognize revenue billed in earlier periods"
+   ],
+   [
+    "2400",
+    2400000,
+    0,
+    "AL0005-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "2400",
+    0,
+    6285000,
+    "AL0005-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "4100",
+    3885000,
+    0,
+    "AL0005-001",
+    "Defer revenue billed ahead of cost"
+   ],
+   [
+    "2400",
+    1200000,
+    0,
+    "KN0019-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "2400",
+    0,
+    220526,
+    "KN0019-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    979474,
+    "KN0019-001",
+    "Recognize revenue billed in earlier periods"
+   ],
+   [
+    "2400",
+    500000,
+    0,
+    "SU0004-004",
+    "Overbilled, change for October"
+   ],
+   [
+    "2400",
+    0,
+    310000,
+    "SU0004-004",
+    "Overbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    190000,
+    "SU0004-004",
+    "Recognize revenue billed in earlier periods"
+   ],
+   [
+    "1200",
+    0,
+    1014167,
+    "CA0002-001",
+    "Underbilled, change for October"
+   ],
+   [
+    "1200",
+    45600000,
+    0,
+    "CA0002-001",
+    "Underbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    44585833,
+    "CA0002-001",
+    "Earn revenue on cost ahead of billing"
+   ],
+   [
+    "2400",
+    1581075,
+    0,
+    "SU0004-003",
+    "Overbilled, change for October"
+   ],
+   [
+    "1200",
+    4236182,
+    0,
+    "SU0004-003",
+    "Underbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    5817257,
+    "SU0004-003",
+    "Earn revenue on cost ahead of billing"
+   ],
+   [
+    "2400",
+    2500000,
+    0,
+    "FO0020-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "2400",
+    0,
+    104865,
+    "FO0020-001",
+    "Overbilled, change for October"
+   ],
+   [
+    "4100",
+    0,
+    2395135,
+    "FO0020-001",
+    "Recognize revenue billed in earlier periods"
+   ],
+   [
+    "5900",
+    1860000,
+    0,
+    "SU0004-004",
+    "Full expected loss, Summit warehouse reroof (decision D1)"
+   ],
+   [
+    "2410",
+    0,
+    1860000,
+    "SU0004-004",
+    "Full expected loss, Summit warehouse reroof"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Accrual",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000408",
+  "date": "10/31/2026",
+  "period": "2026-10",
+  "posted_at": "11/02/2026 5:42 PM",
+  "source": "Manual",
+  "src": "Manual entry",
+  "href": "",
+  "memo": "Insurance prepayment amortization, October",
+  "lines": [
+   [
+    "6400",
+    315000,
+    0,
+    "",
+    "General liability, 1/12"
+   ],
+   [
+    "1450",
+    0,
+    315000,
+    "",
+    "General liability, 1/12"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Prepaid amortization",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000409",
+  "date": "11/02/2026",
+  "period": "2026-11",
+  "posted_at": "11/02/2026 11:05 AM",
+  "source": "Invoice",
+  "src": "Invoice INV-0387",
+  "href": "invoice.html?inv=INV-0387#posted",
+  "memo": "Summit Roofing & Exteriors, tenant improvement",
+  "lines": [
+   [
+    "1110",
+    1420000,
+    0,
+    "SU0004-003",
+    "Summit Roofing & Exteriors"
+   ],
+   [
+    "4100",
+    0,
+    1420000,
+    "SU0004-003",
+    "Office tenant improvement, progress"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000410",
+  "date": "11/03/2026",
+  "period": "2026-11",
+  "posted_at": "11/04/2026 8:20 AM",
+  "source": "Import",
+  "src": "Ramp import ramp_nov_week1.csv",
+  "href": "csv-import.html",
+  "memo": "Ramp card bills, week of 11/02",
+  "lines": [
+   [
+    "5200",
+    2248000,
+    0,
+    "RI0001-002",
+    "Conduit and fittings"
+   ],
+   [
+    "5300",
+    412000,
+    0,
+    "AL0005-001",
+    "Equipment rental"
+   ],
+   [
+    "2010",
+    0,
+    2660000,
+    "",
+    "8 vendor bills"
+   ]
+  ],
+  "created": "lena",
+  "approved": "tomas",
+  "posted": "lena",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000411",
+  "date": "11/04/2026",
+  "period": "2026-11",
+  "posted_at": "11/04/2026 2:12 PM",
+  "source": "Payment",
+  "src": "Payment from Maple Street Dental, card",
+  "href": "payments.html",
+  "memo": "Customer payment",
+  "lines": [
+   [
+    "1010",
+    240000,
+    0,
+    "",
+    "Card settlement"
+   ],
+   [
+    "1110",
+    0,
+    240000,
+    "",
+    "INV-0370"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000412",
+  "date": "11/05/2026",
+  "period": "2026-11",
+  "posted_at": "11/05/2026 10:40 AM",
+  "source": "Payment",
+  "src": "Payment from Cascade Custom Homes, check 1893",
+  "href": "payments.html",
+  "memo": "Customer payment, not yet deposited",
+  "lines": [
+   [
+    "1100",
+    1500000,
+    0,
+    "",
+    "Check 1893"
+   ],
+   [
+    "1110",
+    0,
+    1500000,
+    "",
+    "INV-0372"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000413",
+  "date": "11/06/2026",
+  "period": "2026-11",
+  "posted_at": "11/06/2026 3:25 PM",
+  "source": "Invoice",
+  "src": "Pay application 7, invoice INV-0388",
+  "href": "payapps.html",
+  "memo": "Ridgeline Solar Partners, pay application 7",
+  "lines": [
+   [
+    "1110",
+    3600000,
+    0,
+    "RI0001-002",
+    "Ridgeline Solar Partners LLC"
+   ],
+   [
+    "1120",
+    400000,
+    0,
+    "RI0001-002",
+    "Retainage held, 10%"
+   ],
+   [
+    "4100",
+    0,
+    4000000,
+    "RI0001-002",
+    "Work completed this period"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000414",
+  "date": "11/07/2026",
+  "period": "2026-11",
+  "posted_at": "11/07/2026 9:02 AM",
+  "source": "Payment",
+  "src": "Payment from Pacific Sun Farms, ACH 220611",
+  "href": "payments.html",
+  "memo": "Customer payment",
+  "lines": [
+   [
+    "1010",
+    980000,
+    0,
+    "",
+    "ACH 220611"
+   ],
+   [
+    "1110",
+    0,
+    980000,
+    "",
+    "INV-0380"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000415",
+  "date": "11/09/2026",
+  "period": "2026-11",
+  "posted_at": "11/09/2026 10:15 AM",
+  "source": "Payment",
+  "src": "Payment from Summit Roofing, check 4471",
+  "href": "payments.html",
+  "memo": "Customer payment",
+  "lines": [
+   [
+    "1010",
+    1125000,
+    0,
+    "",
+    "Check 4471"
+   ],
+   [
+    "1110",
+    0,
+    1125000,
+    "",
+    "INV-0376"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000416",
+  "date": "11/09/2026",
+  "period": "2026-11",
+  "posted_at": "11/09/2026 4:30 PM",
+  "source": "Manual",
+  "src": "Manual entry",
+  "href": "",
+  "memo": "Insurance prepayment amortization, November",
+  "lines": [
+   [
+    "6400",
+    315000,
+    0,
+    "",
+    "General liability, 1/12"
+   ],
+   [
+    "1450",
+    0,
+    315000,
+    "",
+    "General liability, 1/12"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Prepaid amortization",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000417",
+  "date": "10/31/2026",
+  "period": "2026-10",
+  "posted_at": "11/10/2026 9:14 AM",
+  "source": "Import",
+  "src": "Payroll import gusto_oct_16_31.csv",
+  "href": "payroll.html",
+  "memo": "Gusto payroll, 10/16 to 10/31",
+  "lines": [
+   [
+    "5100",
+    4128000,
+    0,
+    "RI0001-002",
+    "Field wages"
+   ],
+   [
+    "5100",
+    3396000,
+    0,
+    "CA0002-001",
+    "Field wages"
+   ],
+   [
+    "5100",
+    1240000,
+    0,
+    "SU0004-003",
+    "Field wages"
+   ],
+   [
+    "5150",
+    12075,
+    0,
+    "RE0009-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    35245,
+    0,
+    "RI0001-003",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    6340,
+    0,
+    "TA0010-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    141390,
+    0,
+    "AL0005-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    25227,
+    0,
+    "KN0019-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    8370,
+    0,
+    "SU0004-004",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    1050566,
+    0,
+    "CA0002-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    94893,
+    0,
+    "NO0003-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    149827,
+    0,
+    "SU0004-003",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "5150",
+    60067,
+    0,
+    "FO0020-001",
+    "Employer taxes and benefits, field (by job)"
+   ],
+   [
+    "6100",
+    2136000,
+    0,
+    "",
+    "Office wages"
+   ],
+   [
+    "6150",
+    380000,
+    0,
+    "",
+    "Employer taxes, office"
+   ],
+   [
+    "1020",
+    0,
+    8841000,
+    "",
+    "Net pay"
+   ],
+   [
+    "2120",
+    0,
+    4023000,
+    "",
+    "Taxes withheld and employer taxes"
+   ]
+  ],
+  "created": "dana",
+  "approved": "dana",
+  "posted": "dana",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000418",
+  "date": "11/10/2026",
+  "period": "2026-11",
+  "posted_at": "11/10/2026 11:48 AM",
+  "source": "Payment",
+  "src": "Payment from Alder Creek School District, ACH 220914",
+  "href": "payments.html",
+  "memo": "Customer payment",
+  "lines": [
+   [
+    "1010",
+    2400000,
+    0,
+    "",
+    "ACH 220914"
+   ],
+   [
+    "1110",
+    0,
+    2400000,
+    "",
+    "INV-0379"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000419",
+  "date": "10/31/2026",
+  "period": "2026-10",
+  "posted_at": "11/11/2026 8:05 AM",
+  "source": "Depreciation",
+  "src": "Depreciation run Oct 2026",
+  "href": "assets.html",
+  "memo": "October depreciation, 3 assets",
+  "lines": [
+   [
+    "6800",
+    274833,
+    0,
+    "",
+    "Truck T-04, excavator E-02, lift L-01"
+   ],
+   [
+    "1550",
+    0,
+    274833,
+    "",
+    "Accumulated depreciation"
+   ]
+  ],
+  "created": "system",
+  "approved": null,
+  "posted": "dana",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000469",
+  "date": "11/12/2026",
+  "period": "2026-11",
+  "posted_at": "11/12/2026 4:05 PM",
+  "source": "Payment",
+  "src": "Payment from Ridgeline Solar Partners LLC, Check 7743, INV-0388",
+  "href": "payments.html",
+  "memo": "Customer payment",
+  "lines": [
+   [
+    "1010",
+    1000000,
+    0,
+    "",
+    "Check 7743, deposit DEP-1116"
+   ],
+   [
+    "1110",
+    0,
+    1000000,
+    "RI0001-002",
+    "INV-0388"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000472",
+  "date": "11/12/2026",
+  "period": "2026-11",
+  "posted_at": "11/12/2026 2:40 PM",
+  "source": "Invoice",
+  "src": "Invoice INV-0395",
+  "href": "invoice.html?inv=INV-0395#posted",
+  "memo": "Summit Roofing & Exteriors, roof membrane and flashing",
+  "lines": [
+   [
+    "1110",
+    925000,
+    0,
+    "SU0004-003",
+    "Summit Roofing & Exteriors"
+   ],
+   [
+    "4100",
+    0,
+    600000,
+    "SU0004-003",
+    "Roof membrane, north section"
+   ],
+   [
+    "4100",
+    0,
+    250000,
+    "SU0004-003",
+    "Flashing and trim"
+   ],
+   [
+    "4100",
+    0,
+    75000,
+    "SU0004-003",
+    "Permit and disposal fee"
+   ]
+  ],
+  "created": "sam",
+  "approved": null,
+  "posted": "sam",
+  "reason": null,
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000473",
+  "date": "11/12/2026",
+  "period": "2026-11",
+  "posted_at": "11/12/2026 4:20 PM",
+  "source": "Adjustment",
+  "src": "Retainage correction, CA0002-001",
+  "href": "jobs.html",
+  "memo": "Correct retainage held on CA0002-001: recomputed from its invoices INV-0383 and INV-0372",
+  "lines": [
+   [
+    "4100",
+    4200000,
+    0,
+    "CA0002-001",
+    "Reverse retainage on billing that was never invoiced"
+   ],
+   [
+    "1120",
+    0,
+    4200000,
+    "CA0002-001",
+    "Retainage held now $12,000.00 (10% of INV-0383, $120,000.00)"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Correction",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ },
+ {
+  "no": "JE-000474",
+  "date": "10/31/2026",
+  "period": "2026-10",
+  "posted_at": "11/12/2026 5:10 PM",
+  "source": "Adjustment",
+  "src": "Job cost list, October",
+  "href": "cost-detail.html",
+  "memo": "Accrued job costs, October: cost in the job cost lists that was not yet in the ledger",
+  "lines": [
+   [
+    "5100",
+    110643,
+    0,
+    "RE0009-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    110643,
+    0,
+    "RE0009-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    13830,
+    0,
+    "RE0009-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    41492,
+    0,
+    "RE0009-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    322955,
+    0,
+    "RI0001-003",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    322955,
+    0,
+    "RI0001-003",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    40369,
+    0,
+    "RI0001-003",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    121108,
+    0,
+    "RI0001-003",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    58101,
+    0,
+    "TA0010-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    58101,
+    0,
+    "TA0010-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    7263,
+    0,
+    "TA0010-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    21788,
+    0,
+    "TA0010-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    1295544,
+    0,
+    "AL0005-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    1295544,
+    0,
+    "AL0005-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    161943,
+    0,
+    "AL0005-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    485829,
+    0,
+    "AL0005-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    231161,
+    0,
+    "KN0019-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    231161,
+    0,
+    "KN0019-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    28895,
+    0,
+    "KN0019-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    86686,
+    0,
+    "KN0019-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    76702,
+    0,
+    "SU0004-004",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    76702,
+    0,
+    "SU0004-004",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    9588,
+    0,
+    "SU0004-004",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    28764,
+    0,
+    "SU0004-004",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    9626144,
+    0,
+    "CA0002-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    9626144,
+    0,
+    "CA0002-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    1203268,
+    0,
+    "CA0002-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    3609803,
+    0,
+    "CA0002-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    869492,
+    0,
+    "NO0003-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    869492,
+    0,
+    "NO0003-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    108687,
+    0,
+    "NO0003-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    326060,
+    0,
+    "NO0003-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    1372847,
+    0,
+    "SU0004-003",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    1372847,
+    0,
+    "SU0004-003",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    171606,
+    0,
+    "SU0004-003",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    514817,
+    0,
+    "SU0004-003",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5100",
+    550389,
+    0,
+    "FO0020-001",
+    "Field wages, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5200",
+    550389,
+    0,
+    "FO0020-001",
+    "Materials, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5300",
+    68799,
+    0,
+    "FO0020-001",
+    "Equipment rental, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "5400",
+    206395,
+    0,
+    "FO0020-001",
+    "Subcontractors, October (in the job cost list, not yet in the ledger)"
+   ],
+   [
+    "2060",
+    0,
+    36284946,
+    "",
+    "Accrued job costs, October"
+   ]
+  ],
+  "created": "dana",
+  "approved": null,
+  "posted": "dana",
+  "reason": "Accrual",
+  "reverses": null,
+  "reversed_by": null,
+  "note": null
+ }
+]

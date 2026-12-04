@@ -1,0 +1,136 @@
+[
+ {
+  "name": "Profit center",
+  "code": "PC",
+  "dim": true,
+  "act": true,
+  "n": 0,
+  "rule": "Revenue and expense lines; filled from the job when there is one",
+  "kids": [
+   {
+    "name": "Solar",
+    "code": "PC-SOL",
+    "kids": [
+     {
+      "name": "Battery storage",
+      "code": "PC-BAT",
+      "kids": [
+       {
+        "name": "Commercial",
+        "code": "PC-BAT-01",
+        "kids": [],
+        "act": true,
+        "n": 0,
+        "ct": "",
+        "acct": "",
+        "prog": true
+       }
+      ],
+      "act": true,
+      "n": 0,
+      "ct": "",
+      "acct": "",
+      "prog": true
+     }
+    ],
+    "act": true,
+    "n": 214,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   },
+   {
+    "name": "Construction",
+    "code": "PC-CON",
+    "kids": [],
+    "act": true,
+    "n": 168,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   },
+   {
+    "name": "Service",
+    "code": "PC-SVC",
+    "kids": [],
+    "act": true,
+    "n": 37,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   }
+  ]
+ },
+ {
+  "name": "Cost center",
+  "code": "CC",
+  "dim": true,
+  "act": true,
+  "n": 0,
+  "rule": "Revenue and expense lines; filled from the job when there is one",
+  "kids": [
+   {
+    "name": "West",
+    "code": "CC-W",
+    "kids": [
+     {
+      "name": "Bay Area",
+      "code": "CC-W-01",
+      "kids": [
+       {
+        "name": "Oakland",
+        "code": "CC-W-01-01",
+        "kids": [],
+        "act": true,
+        "n": 40,
+        "ct": "",
+        "acct": "",
+        "prog": true
+       }
+      ],
+      "act": true,
+      "n": 56,
+      "ct": "",
+      "acct": "",
+      "prog": true
+     }
+    ],
+    "act": true,
+    "n": 145,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   },
+   {
+    "name": "North",
+    "code": "CC-N",
+    "kids": [],
+    "act": true,
+    "n": 112,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   },
+   {
+    "name": "South",
+    "code": "CC-S",
+    "kids": [],
+    "act": true,
+    "n": 66,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   },
+   {
+    "name": "East (closed 2025)",
+    "code": "CC-E",
+    "kids": [],
+    "act": false,
+    "n": 0,
+    "ct": "",
+    "acct": "",
+    "prog": true
+   }
+  ]
+ }
+]

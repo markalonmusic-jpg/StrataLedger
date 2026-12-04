@@ -1,0 +1,273 @@
+"""The early sample-company build: counts and amounts against the extracted data, invariants, repeatability,
+sign-in off, and the month shift (Lane B)."""
+import os
+from collections import Counter
+from datetime import date
+
+import pytest
+
+from modules.sample_company import builder, dates, survey
+from modules.services import auth, companies, ledger_verify
+from modules.services.errors import AuthenticationError
+from tests.sample_company_world import (MASTER_PASSWORD, MASTER_USER, build_into, extracted, manual_entries,
+                                        point_services_at)
+
+MOCKUP_DAY = date(2026, 11, 12)
+OTHER_DAY = date(2027, 3, 3)
+LEAP_DAY = date(2028, 2, 29)
+
+
+@pytest.fixture(scope="module")
+def mockup(tmp_path_factory):
+    return build_into(tmp_path_factory.mktemp("sample_mockup_day"), MOCKUP_DAY)
+
+
+@pytest.fixture(scope="module")
+def mockup_again(tmp_path_factory):
+    return build_into(tmp_path_factory.mktemp("sample_mockup_day_2"), MOCKUP_DAY)
+
+
+@pytest.fixture(scope="module")
+def leap(tmp_path_factory):
+    return build_into(tmp_path_factory.mktemp("sample_leap_day"), LEAP_DAY)
+
+
+@pytest.fixture(scope="module")
+def other(tmp_path_factory):
+    return build_into(tmp_path_factory.mktemp("sample_other_day"), OTHER_DAY)
+
+
+def trial_balance(built, code):
+    rows = built.rows(code, "SELECT a.code, SUM(l.debit_cents) - SUM(l.credit_cents) AS net FROM journal_line l "
+                            "JOIN journal_entry e ON e.entry_id = l.entry_id JOIN account a ON a.account_id = l.account_id "
+                            "WHERE e.is_posted = 1 GROUP BY a.code")
+    return {r["code"]: r["net"] for r in rows}
+
+
+def extracted_balance(entries):
+    balance = {}
+    for e in entries:
+        for ln in e["lines"]:
+            balance[ln[0]] = balance.get(ln[0], 0) + ln[1] - ln[2]
+    return {k: v for k, v in balance.items() if v}
+
+
+# --- counts and amounts match the extracted data ------------------------------------------------------------------
+
+def test_three_companies_one_group(mockup):
+    mock = extracted("companies")
+    assert [c["code"] for c in mock] == ["WSB", "WSB-AZ", "WEQ"]
+    registry = mockup.master_rows("SELECT company_code, legal_name, parent_company_id FROM company_registry ORDER BY company_id")
+    assert [r["legal_name"] for r in registry] == [c["name"] for c in mock]
+    assert [r["company_code"] for r in registry] == ["WSB", "WSBAZ", "WEQ"]          # WSB-AZ has a hyphen: not a valid code
+    assert registry[0]["parent_company_id"] is None and {r["parent_company_id"] for r in registry[1:]} == {1}
+
+
+def test_chart_of_accounts_matches_the_extracted_chart(mockup):
+    mock = extracted("accounts")
+    for code in ("WSB", "WSB-AZ", "WEQ"):
+        rows = {r["code"]: r for r in mockup.rows(code, "SELECT code, name FROM account")}
+        assert len(rows) == len(mock) + 1                                            # plus Opening balance equity
+        for a in mock:
+            assert rows[a["no"]]["name"] == a["name"]
+    assert mockup.result.counts["WSB"]["accounts"] == 39
+
+
+def test_customers_match_the_extracted_customers(mockup):
+    mock = {c["code"]: c for c in extracted("customers")}
+    rows = {r["customer_code"]: r for r in mockup.rows(
+        "WSB", "SELECT customer_code, name, email, phone, address FROM contact WHERE is_customer = 1")}
+    assert set(rows) == set(mock) and len(rows) == mockup.result.counts["WSB"]["customers"] == 10
+    for code, c in mock.items():
+        assert (rows[code]["name"], rows[code]["email"], rows[code]["phone"], rows[code]["address"]) == \
+               (c["name"], c["email"], c["phone"], c["bill"])
+
+
+def test_vendors_match_the_extracted_vendors_apart_from_one_gap_in_the_mockup_numbers(mockup):
+    mock = extracted("vendors")
+    rows = mockup.rows("WSB", "SELECT vendor_code, name FROM contact WHERE is_vendor = 1 ORDER BY contact_id")
+    assert len(rows) == len(mock) == mockup.result.counts["WSB"]["vendors"] == 13
+    assert [r["name"] for r in rows] == [v["Vendor"].split(" | ")[0] for v in sorted(mock, key=lambda v: int(v["code"][3:]))]
+    # The mockup numbers its vendors 1 to 12 and 14: the service never skips a number, so the last one is 13.
+    assert mockup.result.code_mismatches == [{"mockup": "VSH0014", "assigned": "VSH0013"}]
+
+
+def test_built_entries_match_the_extracted_entries_line_for_line(mockup):
+    mock = manual_entries()
+    assert len(mock) == 9 == mockup.result.counts["WSB"]["journal_entries"]
+    rows = mockup.rows("WSB", "SELECT entry_id, reference, description, source, entry_date, is_posted FROM journal_entry "
+                              "ORDER BY entry_number")
+    assert [r["reference"] for r in rows] == [e["no"] for e in sorted(mock, key=lambda e: (dates.parse_time(e["posted_at"]), e["no"]))]
+    for e in mock:
+        row = next(r for r in rows if r["reference"] == e["no"])
+        assert row["is_posted"] == 1 and row["description"] == e["memo"]
+        assert row["entry_date"] == dates.parse_date(e["date"]).isoformat()          # as_of 2026-11-12: the mockup's own date
+        lines = mockup.rows("WSB", "SELECT a.code, l.debit_cents, l.credit_cents, l.memo, l.external_ref FROM journal_line l "
+                                   "JOIN account a ON a.account_id = l.account_id WHERE l.entry_id = ? ORDER BY l.line_id",
+                            (row["entry_id"],))
+        assert [(x["code"], x["debit_cents"], x["credit_cents"], x["memo"] or "", x["external_ref"] or "") for x in lines] == \
+               [(ln[0], ln[1], ln[2], ln[4], ln[3]) for ln in e["lines"]]
+
+
+def test_trial_balance_of_what_was_built_ties_to_the_extracted_figures(mockup):
+    built = trial_balance(mockup, "WSB")
+    assert {k: v for k, v in built.items() if v} == extracted_balance(manual_entries())
+    assert sum(built.values()) == 0
+    # The WIP entry (JE-000407) alone: the mockups' own lines, whatever the text figures say.
+    wip = next(e for e in manual_entries() if e["no"] == "JE-000407")
+    assert sum(ln[1] - ln[2] for ln in wip["lines"] if ln[0] == "1200") == built["1200"]
+
+
+def test_period_closed_as_in_the_mockup(mockup):
+    closed = mockup.rows("WSB", "SELECT name, start_date, end_date FROM fiscal_period WHERE is_closed = 1")
+    assert [(r["start_date"], r["end_date"]) for r in closed] == [("2026-09-01", "2026-09-30")]
+    assert mockup.result.counts["WSB"]["periods_closed"] == 1
+
+
+def test_people_are_the_extracted_people(mockup):
+    people = extracted("people")
+    names = {(f"{r['first_name']} {r['last_name']}") for r in mockup.master_rows("SELECT first_name, last_name FROM app_user WHERE is_master = 0")}
+    wanted = {p["name"] for p in people}
+    assert names == wanted
+    ana = mockup.master_rows("SELECT is_master FROM app_user WHERE username = 'aruiz'")[0]
+    assert ana["is_master"] == 0                                                     # a sample Accountant, not a Master
+    roles = {r["username"]: r["role_code"] for r in mockup.master_rows(
+        "SELECT u.username, a.role_code FROM user_company_access a JOIN app_user u ON u.user_id = a.user_id "
+        "WHERE a.company_id = 1")}
+    assert roles["aruiz"] == "Accountant" and roles["csingh"] == "Admin" and roles["dreyes"] == "Controller"
+
+
+def test_approvals_and_the_audit_log_apply(mockup):
+    audited = mockup.rows("WSB", "SELECT COUNT(*) AS n FROM audit_log")[0]["n"]
+    assert audited > 0
+    posted_by = {r["posted_by"] for r in mockup.rows("WSB", "SELECT posted_by FROM journal_entry WHERE is_posted = 1")}
+    dreyes = mockup.master_rows("SELECT user_id FROM app_user WHERE username = 'dreyes'")[0]["user_id"]
+    assert posted_by == {dreyes}
+
+
+# --- invariants on all three companies ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("code", ["WSB", "WSB-AZ", "WEQ"])
+def test_accounting_invariants_hold(mockup, code):
+    # INV-GL1: every posted entry balances, and every posted entry has lines.
+    unbalanced = mockup.rows(code, "SELECT e.entry_id FROM journal_entry e JOIN journal_line l ON l.entry_id = e.entry_id "
+                                   "WHERE e.is_posted = 1 GROUP BY e.entry_id HAVING SUM(l.debit_cents) <> SUM(l.credit_cents)")
+    assert unbalanced == []
+    # INV-GL2: assets = liabilities + equity (earnings included) is the trial balance summing to zero.
+    assert sum(trial_balance(mockup, code).values()) == 0
+    # Integer cents: no line holds a fraction.
+    assert mockup.rows(code, "SELECT COUNT(*) AS n FROM journal_line WHERE typeof(debit_cents) <> 'integer' "
+                             "OR typeof(credit_cents) <> 'integer'")[0]["n"] == 0
+    # The chain seals every posted entry and verifies.
+    with point_services_at(mockup.folder):
+        context = companies.open_company(mockup.master_session, mockup.result.companies[code]["company_id"])
+        assert ledger_verify.verify_ledger(context, mode="full")["status"] == "OK"
+    # Nothing is posted into the closed period.
+    assert mockup.rows(code, "SELECT COUNT(*) AS n FROM journal_entry e JOIN fiscal_period p ON p.period_id = e.period_id "
+                             "WHERE p.is_closed = 1 AND e.is_posted = 1")[0]["n"] == 0
+
+
+def test_the_subsidiaries_copy_the_parents_chart_and_roles(mockup):
+    parent = {r["code"] for r in mockup.rows("WSB", "SELECT code FROM account")}
+    for code in ("WSB-AZ", "WEQ"):
+        assert {r["code"] for r in mockup.rows(code, "SELECT code FROM account")} == parent
+
+
+# --- repeatable ---------------------------------------------------------------------------------------------------
+
+def fingerprint(built):
+    """Everything a person sees. The seal (chain_hash) is left out: it is not the same from one file to the next."""
+    out = {}
+    for code in ("WSB", "WSB-AZ", "WEQ"):
+        out[code] = dict(
+            accounts=built.rows(code, "SELECT code, name, control_type, normal_balance FROM account ORDER BY code"),
+            contacts=built.rows(code, "SELECT customer_code, vendor_code, name, email, phone, address FROM contact ORDER BY contact_id"),
+            entries=built.rows(code, "SELECT entry_number, entry_date, reference, description, source, posted_at "
+                                     "FROM journal_entry ORDER BY entry_id"),
+            lines=built.rows(code, "SELECT entry_id, account_id, debit_cents, credit_cents, memo, external_ref FROM journal_line "
+                                   "ORDER BY line_id"),
+            periods=built.rows(code, "SELECT name, start_date, end_date, is_closed FROM fiscal_period ORDER BY period_id"))
+    out["users"] = built.master_rows("SELECT username, first_name, last_name, email FROM app_user ORDER BY user_id")
+    out["access"] = built.master_rows("SELECT user_id, company_id, role_code FROM user_company_access ORDER BY user_id, company_id")
+    out["counts"] = built.result.counts
+    return out
+
+
+def test_two_builds_with_the_same_as_of_are_identical(mockup, mockup_again):
+    assert fingerprint(mockup) == fingerprint(mockup_again)
+
+
+# --- sign-in is off ------------------------------------------------------------------------------------------------
+
+def test_no_sample_user_can_sign_in(mockup):
+    usernames = [r["username"] for r in mockup.master_rows("SELECT username FROM app_user WHERE is_master = 0")]
+    assert len(usernames) == len(extracted("people")) - 1            # one person is the 'one' persona: Ana Ruiz twice
+    # Four wrong tries per person: a fifth would lock the account (throttle), which is a different refusal.
+    for username in usernames:
+        for guess in ("", username, "password", MASTER_PASSWORD):
+            with point_services_at(mockup.folder):
+                with pytest.raises(AuthenticationError):
+                    auth.login(mockup.master_path, username, guess)
+    # The Master still can.
+    with point_services_at(mockup.folder):
+        assert auth.login(mockup.master_path, MASTER_USER, MASTER_PASSWORD).is_master
+
+
+def test_only_the_real_master_is_a_master(mockup):
+    masters = mockup.master_rows("SELECT username FROM app_user WHERE is_master = 1")
+    assert [m["username"] for m in masters] == [MASTER_USER]
+
+
+# --- the month shift and a second date ----------------------------------------------------------------------------
+
+def test_month_shift_rules():
+    assert dates.shift_date(date(2026, 11, 12), MOCKUP_DAY) == date(2026, 11, 12)
+    assert dates.shift_date(date(2026, 10, 31), date(2027, 3, 3)) == date(2027, 2, 28)       # the 10/31 close: last day of Feb
+    assert dates.shift_date(date(2026, 10, 31), date(2028, 2, 29)) == date(2028, 1, 31)
+    assert dates.shift_date(date(2026, 11, 12), date(2027, 3, 3)) == date(2027, 3, 3)        # held at as_of, never after it
+    assert dates.shift_date(date(2026, 9, 30), date(2027, 3, 3)) == date(2027, 1, 31)        # a month-end stays a month-end
+    assert dates.month_shift(date(2027, 3, 3)) == 4
+
+
+def test_a_second_build_date_shifts_every_date_and_closes_on_a_real_month_end(other):
+    as_of = other.as_of
+    entries = other.rows("WSB", "SELECT entry_date, posted_at, reference FROM journal_entry WHERE is_posted = 1")
+    assert len(entries) == 9
+    for row in entries:
+        assert row["entry_date"] <= as_of.isoformat() and row["posted_at"][:10] <= as_of.isoformat()
+    jan = {r["reference"]: r["entry_date"] for r in entries}
+    assert jan["JE-000407"] == "2027-02-28"                                                   # 10/31 -> the last day of February
+    assert jan["JE-000398"] == "2027-02-16"
+    closed = other.rows("WSB", "SELECT end_date FROM fiscal_period WHERE is_closed = 1")
+    assert [r["end_date"] for r in closed] == ["2027-01-31"]                                  # September 30 -> January 31
+    # invariants on the second date too
+    for code in ("WSB", "WSB-AZ", "WEQ"):
+        assert sum(trial_balance(other, code).values()) == 0
+    assert trial_balance(other, "WSB") == trial_balance(other, "WSB") and \
+        {k: v for k, v in trial_balance(other, "WSB").items() if v} == extracted_balance(manual_entries())
+
+
+def test_the_leap_day_build_closes_on_a_real_month_end_and_posts_nothing_after_as_of(leap):
+    closed = leap.rows("WSB", "SELECT end_date FROM fiscal_period WHERE is_closed = 1")
+    assert [r["end_date"] for r in closed] == ["2027-12-31"]
+    dates_used = leap.rows("WSB", "SELECT entry_date, posted_at FROM journal_entry")
+    assert len(dates_used) == 9 and all(r["entry_date"] <= "2028-02-29" and r["posted_at"][:10] <= "2028-02-29" for r in dates_used)
+    assert sum(trial_balance(leap, "WSB").values()) == 0
+
+
+def test_the_leap_day_build_dates_close_on_real_month_ends():
+    assert dates.shift_date(date(2026, 9, 30), LEAP_DAY) == date(2027, 12, 31)
+    assert dates.shift_date(date(2026, 10, 31), LEAP_DAY) == date(2028, 1, 31)
+    assert dates.shift_date(date(2026, 11, 30), LEAP_DAY) == date(2028, 2, 29)
+    assert dates.shift_date(date(2026, 11, 12), LEAP_DAY) == date(2028, 2, 12)
+
+
+# --- the survey ---------------------------------------------------------------------------------------------------
+
+def test_every_extracted_record_type_has_a_survey_row():
+    types = {c["record_type"] for c in extracted("_coverage") if c["extracted"]}
+    assert types == set(survey.SURVEY)
+    for kind, (status, built, waits) in survey.SURVEY.items():
+        assert status in (survey.YES, survey.PARTLY, survey.NO)
+        assert (status == survey.NO) == (not built), kind
+        assert (status != survey.YES) == bool(waits) or kind == "ledger_people", kind

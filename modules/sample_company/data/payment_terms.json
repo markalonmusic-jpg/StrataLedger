@@ -1,0 +1,56 @@
+[
+ {
+  "Terms": "Due on receipt",
+  "Due": "On receipt",
+  "Early-pay discount": "None",
+  "Customers": "3",
+  "Vendors": "2",
+  "Status": "Active",
+  "_status": "all active"
+ },
+ {
+  "Terms": "Net 15",
+  "Due": "15 days",
+  "Early-pay discount": "None",
+  "Customers": "2",
+  "Vendors": "3",
+  "Status": "Active",
+  "_status": "all active"
+ },
+ {
+  "Terms": "Net 30 | Default for customers, vendors",
+  "Due": "30 days",
+  "Early-pay discount": "None",
+  "Customers": "21",
+  "Vendors": "31",
+  "Status": "Active",
+  "_status": "all active"
+ },
+ {
+  "Terms": "Net 45",
+  "Due": "45 days",
+  "Early-pay discount": "None",
+  "Customers": "1",
+  "Vendors": "0",
+  "Status": "Active",
+  "_status": "all active"
+ },
+ {
+  "Terms": "Net 60",
+  "Due": "60 days",
+  "Early-pay discount": "None",
+  "Customers": "0",
+  "Vendors": "1",
+  "Status": "Active",
+  "_status": "all active"
+ },
+ {
+  "Terms": "2% 10, Net 30",
+  "Due": "30 days",
+  "Early-pay discount": "2% if paid in 10 days",
+  "Customers": "0",
+  "Vendors": "2",
+  "Status": "Active",
+  "_status": "all active"
+ }
+]
