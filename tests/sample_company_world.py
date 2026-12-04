@@ -9,7 +9,7 @@ import pytest
 import config
 import modules.database as database
 from modules.sample_company import builder, data_files
-from modules.services import auth, keys
+from modules.services import accounts, auth, companies, keys, ledger
 from tests.ledger_helpers import TEST_CHAIN_KEY
 
 MASTER_USER = "samplemaster"
@@ -71,3 +71,18 @@ def extracted(name):
 
 def manual_entries():
     return [e for e in extracted("journal_entries") if e["source"] in builder.MANUAL_SOURCES]
+
+
+def book_balances(built, mock_code, through):
+    """Each account's balance (debits minus credits, cents) in the built books through `through` (ISO date), read only
+    through the ledger and accounts services as the Master. Posted entries only."""
+    with point_services_at(built.folder):
+        ctx = companies.open_company(built.master_session, built.result.companies[mock_code]["company_id"])
+        code_of = {a["account_id"]: a["code"] for a in accounts.list_accounts(ctx)}
+        balance = {}
+        for entry in ledger.list_entries(ctx, state="posted"):
+            if entry["entry_date"] <= through:
+                for line in ledger.get_entry(ctx, entry["entry_id"])["lines"]:
+                    code = code_of[line["account_id"]]
+                    balance[code] = balance.get(code, 0) + line["debit_cents"] - line["credit_cents"]
+    return balance

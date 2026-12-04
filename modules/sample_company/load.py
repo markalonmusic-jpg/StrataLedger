@@ -16,6 +16,7 @@ import sys
 from datetime import date
 
 import config
+import modules.database as database      # the one Master-setup call (ensure_master_database) and the backup-folder repoint
 from modules.sample_company import builder
 from modules.services import auth, key_store, keys
 from modules.services.errors import ServiceError
@@ -28,7 +29,21 @@ class RefusedFolder(Exception):
 
 
 def _canon(path):
-    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+    """The folder as one comparable string: absolute, real, lower-cased on Windows, no trailing separator (a root such
+    as the root of a drive keeps its one)."""
+    full = os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(path))))
+    root = os.path.splitdrive(full)[0] + os.sep
+    return full if full == root else full.rstrip(os.sep + os.altsep if os.altsep else os.sep)
+
+
+def _is_drive_root(path):
+    """The root of a drive (C: with a backslash, C: alone, a slash): a drive's top folder holds every normal data folder on it."""
+    text = os.fspath(path).strip()
+    drive, rest = os.path.splitdrive(text)
+    if rest in ("", os.sep, "/") and (drive or text):
+        return True
+    full = os.path.abspath(text)
+    return os.path.dirname(full) == full
 
 
 def default_data_dirs(environ):
@@ -50,10 +65,13 @@ def normal_data_dirs(environ=None, current=None):
 
 def check_data_dir(folder, *, environ=None, current=None):
     """The folder as an absolute path, or RefusedFolder if it is, holds or sits inside a normal data folder."""
+    if _is_drive_root(folder):
+        raise RefusedFolder(f"{folder} is a drive's top folder, which holds the app's normal data folder. Name a "
+                            "different, empty folder for the sample data.")
     target = _canon(folder)
     for normal in normal_data_dirs(environ, current):
         other = _canon(normal)
-        if target == other or target.startswith(other + os.sep) or other.startswith(target + os.sep):
+        if target == other or target.startswith(other.rstrip(os.sep) + os.sep) or other.startswith(target.rstrip(os.sep) + os.sep):
             raise RefusedFolder(f"{folder} is (or is next to) the app's normal data folder. Name a different, "
                                 "empty folder for the sample data.")
     return os.path.abspath(folder)
@@ -67,7 +85,6 @@ def point_config_at(folder):
         if name.endswith("_DIR") and name not in ("MIGRATIONS_DIR", "FONT_DIR", "TEMPLATES_DIR", "HELP_DIR") \
                 or name in ("MASTER_DB_PATH", "LOG_FILE"):
             setattr(config, name, value)
-    import modules.database as database
     if hasattr(database, "BACKUP_DIR"):
         database.BACKUP_DIR = config.BACKUP_DIR
     for sub in (config.COMPANIES_DIR, config.UPLOAD_DIR, config.BACKUP_DIR, config.LOG_DIR):
@@ -85,7 +102,6 @@ def run(data_dir, as_of, *, ask_new_master, ask_login, machine_wrap=None, key_pr
     os.makedirs(folder, exist_ok=True)
     point_config_at(folder)
     master_path = config.MASTER_DB_PATH
-    import modules.database as database
     state = auth.master_setup_state(master_path)
     if state == "unreadable":
         raise ServiceError("That folder holds a master database this version cannot open. Use an empty folder.")

@@ -5,7 +5,7 @@ import csv
 import dataclasses
 import io
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from modules.sample_company import data_files, dates, survey
 from modules.services import accounts, auth, companies, contacts, ledger, periods, users
@@ -18,6 +18,8 @@ ROLE_FOR_TITLE = {"Controller": "Admin", "Accounts payable": "AP Clerk", "Accoun
                   "Project manager": "Project Manager", "Sales manager": "Sales", "Sales rep": "Sales",
                   "Superintendent": "Foreman"}
 MANUAL_SOURCES = ("Manual", "Adjustment", "Depreciation", "Loan")   # the mockup sources a manual entry can carry
+OPENING_REFERENCE = "OPENING"
+PLACEHOLDER_NAMES = {"AR": "Opening balance (unassigned customer)", "AP": "Opening balance (unassigned vendor)"}
 CREATOR_OF_MASTER_DATA = {"customers": "sam", "vendors": "lena"}
 
 
@@ -35,6 +37,8 @@ class BuildResult:
     id_map: dict = dataclasses.field(default_factory=dict)          # mockup id -> built id, for those that differ
     skipped_entries: list = dataclasses.field(default_factory=list)  # mockup JE numbers not built, with the reason
     built_entries: dict = dataclasses.field(default_factory=dict)   # mockup JE number -> entry_id
+    placeholder_contacts: list = dataclasses.field(default_factory=list)  # the two labelled contacts the opening entry names
+    opening_entry_id: int = None                                    # the WSB "Opening balances" entry
 
     def count(self, company, kind, n=1):
         self.counts.setdefault(company, {})
@@ -119,14 +123,14 @@ class Builder:
                             master_db_path=self.master.master_db_path)
 
     def _context(self, key, company_code, when):
-        """The person's context in the company, with the clock set to the moment the mockup history gives."""
+        """The person's context in the company. `today` is the business day the mockup history gives (shifted); `now`
+        stays the real clock, so audit and creation times are never backdated (owner 12/04 00:22)."""
         sessions_key = (key, company_code)
         if sessions_key not in self.contexts:
             company_id = self.result.companies[company_code]["company_id"]
             self.contexts[sessions_key] = companies.open_company(self._session_for(key), company_id)
         base = self.contexts[sessions_key]
-        now = dates.iso_utc(when)
-        return dataclasses.replace(base, now=now, today=now[:10])
+        return dataclasses.replace(base, today=dates.iso_utc(when)[:10])
 
     # -- steps ------------------------------------------------------------------------------------------------------
     def create_users(self):
@@ -174,7 +178,7 @@ class Builder:
             self.result.counts[made["company_code"]] = {"users": 1}      # Cara Singh, the Admin named at creation
 
     def grant_access(self):
-        mock_codes = {c["code"] for c in data_files.load("companies")}
+        mock_codes = [c["code"] for c in data_files.load("companies")]      # file order, never set order
         for key, person in self.people.items():
             if key == "p:cara":
                 continue                                    # Admin of all three through create_company
@@ -217,6 +221,46 @@ class Builder:
             self.result.code_mismatches.append({"mockup": wanted, "assigned": got})
             self.result.id_map[wanted] = got
 
+    def post_opening_balances(self):
+        """One "Opening balances" entry per company that has opening balances (today only WSB), posted by Dana Reyes
+        through the ledger service, balanced against Opening balance equity. Dated the day before the earliest built
+        entry's month, shifted like every other date, and posted before any period closes (owner 12/04 00:22)."""
+        mock = [(o["account"], o["cents"]) for o in data_files.load("opening_balances") if o["cents"]]
+        if not mock:
+            return
+        first = min(dates.parse_date(e["date"]) for e in data_files.load("journal_entries")
+                    if e["source"] in MANUAL_SOURCES)
+        day = dates.shift_date(first.replace(day=1) - timedelta(days=1), self.as_of)
+        ctx = self.open_wsb("h:dana", datetime.combine(day, datetime.min.time()).replace(hour=9))
+        self._load_accounts(ctx)
+        plug_code = next(code for code, role in self.supplements["system_roles"].items()
+                         if role == "opening_balance_equity")
+        # The ledger requires a manual line to Accounts receivable or payable to name a customer or vendor. The data gives no
+        # opening balance per customer or vendor (and the open invoices and bills do not add up to the GL: tie gaps), so
+        # each of those two lines names one labelled placeholder contact. No amount is split or changed (OWNER? item).
+        placeholder = {}
+        for control, flag in (("AR", "is_customer"), ("AP", "is_vendor")):
+            name = PLACEHOLDER_NAMES[control]
+            placeholder[control] = contacts.create_contact(ctx, name, **{flag: True})
+            self.result.placeholder_contacts.append(name)
+        control_of = {a["code"]: a["control_type"] for a in accounts.list_accounts(ctx)}
+        lines = [{"account_id": self.accounts_by_code[no], "debit_cents": max(c, 0), "credit_cents": max(-c, 0),
+                  "memo": None, "external_ref": None, "contact_id": placeholder.get(control_of.get(no))}
+                 for no, c in mock]
+        difference = sum(ln["debit_cents"] - ln["credit_cents"] for ln in lines)
+        if difference:                                       # the mockup's list balances by itself; the plug is for a list that does not
+            lines.append({"account_id": self.accounts_by_code[plug_code], "debit_cents": max(-difference, 0),
+                          "credit_cents": max(difference, 0), "memo": None, "external_ref": None})
+        entry_id = ledger.create_entry(ctx, entry_date=day.isoformat(), lines=lines, description="Opening balances",
+                                       reference=OPENING_REFERENCE, source="Manual")
+        ledger.post_journal_entry(ctx, entry_id, confirm=True, acknowledge_date_warnings=True)
+        self.result.opening_entry_id = entry_id
+        self.result.count(self.result.companies["WSB"]["company_code"], "opening_entries")
+
+    def _load_accounts(self, ctx):
+        if not self.accounts_by_code:
+            self.accounts_by_code = {a["code"]: a["account_id"] for a in accounts.list_accounts(ctx)}
+
     def close_periods(self):
         ctx = self.open_wsb("h:dana", datetime.combine(dates.shift_date(date(2026, 10, 1), self.as_of),
                                                        datetime.min.time()).replace(hour=9))
@@ -243,8 +287,7 @@ class Builder:
         for e in keep:
             when = dates.shift_time(dates.parse_time(e["posted_at"]), self.as_of)
             ctx = self.open_wsb("h:" + e["posted"], when)
-            if not self.accounts_by_code:
-                self.accounts_by_code = {a["code"]: a["account_id"] for a in accounts.list_accounts(ctx)}
+            self._load_accounts(ctx)
             lines = [{"account_id": self.accounts_by_code[ln[0]], "debit_cents": ln[1], "credit_cents": ln[2],
                       "memo": ln[4] or None, "external_ref": ln[3] or None} for ln in e["lines"]]
             entry_date = dates.shift_date(dates.parse_date(e["date"]), self.as_of).isoformat()
@@ -262,7 +305,8 @@ class Builder:
 
     def build(self):
         steps = [("users", self.create_users), ("companies", self.create_companies), ("access", self.grant_access),
-                 ("customers and vendors", self.create_master_data), ("period closes", self.close_periods),
+                 ("customers and vendors", self.create_master_data), ("opening balances", self.post_opening_balances),
+                 ("period closes", self.close_periods),
                  ("journal entries", self.post_entries),
                  ("counts", self.summarize)]
         for number, (label, step) in enumerate(steps, start=1):
