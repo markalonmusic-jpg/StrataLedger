@@ -4,6 +4,9 @@
   "name": "Ana Ruiz",
   "username": "aruiz",
   "source": "ui/co-data.js",
+  "aliases": [
+   "one"
+  ],
   "master_in_mockup": true,
   "grants": {},
   "role": "Accountant · Standard",
@@ -14,10 +17,11 @@
   "name": "Ben Okoye",
   "username": "bokoye",
   "source": "ui/co-data.js",
+  "aliases": [],
   "master_in_mockup": false,
   "grants": {
    "WSB": "Admin",
-   "WSB-AZ": "Admin",
+   "WSBAZ": "Admin",
    "WEQ": "Accountant · Standard",
    "CR": "Accountant · Standard",
    "ME": "Accountant · View only"
@@ -30,10 +34,11 @@
   "name": "Cara Singh",
   "username": "csingh",
   "source": "ui/co-data.js",
+  "aliases": [],
   "master_in_mockup": false,
   "grants": {
    "WSB": "Admin",
-   "WSB-AZ": "Admin",
+   "WSBAZ": "Admin",
    "WEQ": "Admin"
   },
   "role": null,
@@ -44,10 +49,11 @@
   "name": "Dana Ortiz",
   "username": "dortiz",
   "source": "ui/co-data.js",
+  "aliases": [],
   "master_in_mockup": false,
   "grants": {
    "WSB": "Accountant · Manager",
-   "WSB-AZ": "Accountant · Manager",
+   "WSBAZ": "Accountant · Manager",
    "WEQ": "Accountant · Manager"
   },
   "role": null,
@@ -58,10 +64,11 @@
   "name": "Glen Marsh",
   "username": "gmarsh",
   "source": "ui/co-data.js",
+  "aliases": [],
   "master_in_mockup": false,
   "grants": {
    "WSB": "Operations · Manager + Sales rep · Manager + Accountant · View only",
-   "WSB-AZ": "Operations · Manager + Sales rep · Manager + Accountant · View only",
+   "WSBAZ": "Operations · Manager + Sales rep · Manager + Accountant · View only",
    "WEQ": "Operations · Manager + Sales rep · Manager + Accountant · View only"
   },
   "role": null,
@@ -72,19 +79,10 @@
   "name": "Noor Haddad",
   "username": "nhaddad",
   "source": "ui/co-data.js",
+  "aliases": [],
   "master_in_mockup": false,
   "grants": {},
   "role": null,
-  "title": null
- },
- {
-  "key": "one",
-  "name": "Ana Ruiz",
-  "username": "aruiz",
-  "source": "ui/co-data.js",
-  "master_in_mockup": true,
-  "grants": {},
-  "role": "Accountant · Standard",
   "title": null
  },
  {
@@ -92,10 +90,11 @@
   "name": "Val Nunez",
   "username": "vnunez",
   "source": "ui/co-data.js",
+  "aliases": [],
   "master_in_mockup": false,
   "grants": {
    "WSB": "Accountant, Sales rep, Operations · View only",
-   "WSB-AZ": "Accountant, Sales rep, Operations · View only",
+   "WSBAZ": "Accountant, Sales rep, Operations · View only",
    "WEQ": "Accountant, Sales rep, Operations · View only"
   },
   "role": null,
@@ -107,6 +106,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Controller"
@@ -117,6 +117,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Sales manager"
@@ -127,6 +128,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Sales rep"
@@ -137,6 +139,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Accounts payable"
@@ -147,6 +150,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Sales rep"
@@ -157,6 +161,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Sales rep"
@@ -167,6 +172,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Project manager"
@@ -177,6 +183,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Superintendent"
@@ -187,6 +194,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Accounts receivable"
@@ -197,6 +205,7 @@
   "username": null,
   "source": "ui/users.js",
   "master_in_mockup": false,
+  "aliases": [],
   "grants": {},
   "role": null,
   "title": "Project manager"

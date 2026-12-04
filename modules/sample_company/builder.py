@@ -11,10 +11,10 @@ from modules.sample_company import data_files, dates, survey
 from modules.services import accounts, auth, companies, contacts, ledger, periods, users
 from modules.services.context import ServiceContext
 
-# The mockup's company codes; the service allows capitals and digits only (3 to 10), so WSB-AZ becomes WSBAZ.
-COMPANY_CODES = {"WSB": "WSB", "WSB-AZ": "WSBAZ", "WEQ": "WEQ"}
 # The history actors' titles (ui/users.js) to the starter roles the services seed.
-ROLE_FOR_TITLE = {"Controller": "Controller", "Accounts payable": "AP Clerk", "Accounts receivable": "AR Clerk",
+# The mockups' Master (Dana Reyes, Controller) is an ordinary sample Admin here: the Master is whoever is typed at load time
+# (owner 12/03 22:10).
+ROLE_FOR_TITLE = {"Controller": "Admin", "Accounts payable": "AP Clerk", "Accounts receivable": "AR Clerk",
                   "Project manager": "Project Manager", "Sales manager": "Sales", "Sales rep": "Sales",
                   "Superintendent": "Foreman"}
 MANUAL_SOURCES = ("Manual", "Adjustment", "Depreciation", "Loan")   # the mockup sources a manual entry can carry
@@ -32,6 +32,7 @@ class BuildResult:
     users: dict = dataclasses.field(default_factory=dict)           # key -> user_id
     counts: dict = dataclasses.field(default_factory=dict)          # company code -> {record type: count}
     code_mismatches: list = dataclasses.field(default_factory=list)  # mockup code vs the code the service assigned
+    id_map: dict = dataclasses.field(default_factory=dict)          # mockup id -> built id, for those that differ
     skipped_entries: list = dataclasses.field(default_factory=list)  # mockup JE numbers not built, with the reason
     built_entries: dict = dataclasses.field(default_factory=dict)   # mockup JE number -> entry_id
 
@@ -41,8 +42,12 @@ class BuildResult:
 
 
 def _unknown_password():
-    """A password nobody is told: random, used once for the user's hash and then dropped (sign-in stays off in
-    practice; the Master sets a real one on the normal screen to train someone in that role)."""
+    """A password nobody is told: random from `secrets`, used once for the user's hash and then dropped. It is never
+    shown, written or logged. Sign-in stays off in practice; the Master sets a real one on the normal screen to train
+    someone in that role.
+
+    TODO(2.9): when the schema has the sign-in-off flag, create the user with the flag and no password, and delete this.
+    """
     return secrets.token_urlsafe(32)
 
 
@@ -81,7 +86,7 @@ class Builder:
         self.as_of = as_of
         self.master = master_session
         self.suffix = name_suffix
-        self.codes = dict(COMPANY_CODES, **(codes or {}))
+        self.codes = codes or {}
         self.progress = progress or (lambda step, total, text: None)
         self.result = BuildResult(as_of=as_of)
         self.people = self._people()
@@ -154,7 +159,7 @@ class Builder:
         parent_id = None
         cara = self.result.users["p:cara"]
         for company in mock:
-            code = self.codes[company["code"]]
+            code = self.codes.get(company["code"], company["code"])
             kwargs = dict(legal_name=company["name"] + self.suffix, first_fiscal_year=first_year, code=code,
                           admin_user_id=cara)
             if company["parent"] is None:
@@ -169,7 +174,7 @@ class Builder:
             self.result.counts[made["company_code"]] = {"users": 1}      # Cara Singh, the Admin named at creation
 
     def grant_access(self):
-        mock_codes = {"WSB", "WSB-AZ", "WEQ"}
+        mock_codes = {c["code"] for c in data_files.load("companies")}
         for key, person in self.people.items():
             if key == "p:cara":
                 continue                                    # Admin of all three through create_company
@@ -210,6 +215,7 @@ class Builder:
     def _check_code(self, got, wanted):
         if got != wanted:
             self.result.code_mismatches.append({"mockup": wanted, "assigned": got})
+            self.result.id_map[wanted] = got
 
     def close_periods(self):
         ctx = self.open_wsb("h:dana", datetime.combine(dates.shift_date(date(2026, 10, 1), self.as_of),

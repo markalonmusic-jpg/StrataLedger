@@ -213,6 +213,15 @@ def table_records(table, drop=("Action", "")):
 
 # --- the extraction ---------------------------------------------------------------------------------------------
 
+# Owner answer 12/03 22:10: a company code has no hyphen, so Westline Arizona LLC is WSBAZ. The mockups still say
+# WSB-AZ until patch 14 renames it there; this one rename is applied on the way in and is removed when they agree.
+CODE_FIXES = {"WSB-AZ": "WSBAZ"}
+
+
+def fix_code(code):
+    return CODE_FIXES.get(code, code)
+
+
 def extract(mock):
     ui, pages = os.path.join(mock, "ui"), os.path.join(mock, "pages")
     data, sources = {}, {}
@@ -223,25 +232,30 @@ def extract(mock):
     companies = [dict(code=t["c"], name=t["n"], parent=None) for t in top if t["c"] == "WSB"]
     for m in re.finditer(r"list\.push\((\{code:'(WSB-AZ|WEQ)'.*?\})\);", co):
         o = JsLiteral(m.group(1)).value()
-        companies.append(dict(code=o["code"], name=o["name"], parent=o["parent"]))
+        companies.append(dict(code=fix_code(o["code"]), name=o["name"], parent=o["parent"]))
     data["companies"] = companies
     sources["companies"] = ["ui/co-data.js"]
     personas = literal_after(co, "var P=")
-    people = {}
+    people, by_name = {}, {}
     for key, p in personas.items():
-        people[key] = dict(key=key, name=p["name"], username=p["user"], source="ui/co-data.js", master_in_mockup=bool(p.get("master")),
-                           grants=p.get("grants", {}), role=p.get("role"), title=None)
+        if p["name"] in by_name:                             # the 'one' persona is Ana Ruiz again: one person
+            by_name[p["name"]]["aliases"].append(key)
+            continue
+        people[key] = dict(key=key, name=p["name"], username=p["user"], source="ui/co-data.js", aliases=[],
+                           master_in_mockup=bool(p.get("master")),
+                           grants={fix_code(c): r for c, r in p.get("grants", {}).items()}, role=p.get("role"), title=None)
+        by_name[p["name"]] = people[key]
     # people who made the history (ui/users.js U, ui/sl-lists.js PEOPLE, the ledger's own people list)
     users_js = read_text(os.path.join(ui, "users.js"))
     for key, (name, title) in literal_after(users_js, "var U=").items():
         if key == "mark":
             continue                                         # the mockups' Master; the real Master stays the Master
         people.setdefault("hist:" + key, dict(key=key, name=name, username=None, source="ui/users.js", master_in_mockup=False,
-                                              grants={}, role=None, title=title))
+                                              aliases=[], grants={}, role=None, title=title))
     lists = read_text(os.path.join(ui, "sl-lists.js"))
     for key, (name, title) in literal_after(lists, "var PEOPLE=").items():
         people.setdefault("hist:" + key, dict(key=key, name=name, username=None, source="ui/sl-lists.js", master_in_mockup=False,
-                                              grants={}, role=None, title=title))
+                                              aliases=[], grants={}, role=None, title=title))
     data["people"] = sorted(people.values(), key=lambda p: (p["source"] != "ui/co-data.js", p["key"]))
     sources["people"] = ["ui/co-data.js", "ui/users.js", "ui/sl-lists.js", "pages/trial-balance.js (people)"]
 

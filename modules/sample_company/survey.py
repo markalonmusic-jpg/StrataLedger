@@ -8,7 +8,7 @@ YES, PARTLY, NO = "yes", "partly", "no"
 
 # record type (the data file's name) -> (status, what is built or what is missing, the service it waits for)
 SURVEY = {
-    "companies": (YES, "the three companies, WSB with WSB-AZ and WEQ under it (companies.create_company)", None),
+    "companies": (YES, "the three companies, WSB with WSBAZ and WEQ under it (companies.create_company)", None),
     "people": (PARTLY, "users, roles and company access (users, role_templates). Sign-in is not switched off by a "
                        "flag: each user gets a random password nobody is told (no service makes a password-less user)",
                 "a sign-in-off flag on app_user (schema replan 2.9)"),

@@ -56,16 +56,16 @@ def extracted_balance(entries):
 
 def test_three_companies_one_group(mockup):
     mock = extracted("companies")
-    assert [c["code"] for c in mock] == ["WSB", "WSB-AZ", "WEQ"]
+    assert [c["code"] for c in mock] == ["WSB", "WSBAZ", "WEQ"]
     registry = mockup.master_rows("SELECT company_code, legal_name, parent_company_id FROM company_registry ORDER BY company_id")
     assert [r["legal_name"] for r in registry] == [c["name"] for c in mock]
-    assert [r["company_code"] for r in registry] == ["WSB", "WSBAZ", "WEQ"]          # WSB-AZ has a hyphen: not a valid code
+    assert [r["company_code"] for r in registry] == ["WSB", "WSBAZ", "WEQ"]        
     assert registry[0]["parent_company_id"] is None and {r["parent_company_id"] for r in registry[1:]} == {1}
 
 
 def test_chart_of_accounts_matches_the_extracted_chart(mockup):
     mock = extracted("accounts")
-    for code in ("WSB", "WSB-AZ", "WEQ"):
+    for code in ("WSB", "WSBAZ", "WEQ"):
         rows = {r["code"]: r for r in mockup.rows(code, "SELECT code, name FROM account")}
         assert len(rows) == len(mock) + 1                                            # plus Opening balance equity
         for a in mock:
@@ -88,8 +88,12 @@ def test_vendors_match_the_extracted_vendors_apart_from_one_gap_in_the_mockup_nu
     rows = mockup.rows("WSB", "SELECT vendor_code, name FROM contact WHERE is_vendor = 1 ORDER BY contact_id")
     assert len(rows) == len(mock) == mockup.result.counts["WSB"]["vendors"] == 13
     assert [r["name"] for r in rows] == [v["Vendor"].split(" | ")[0] for v in sorted(mock, key=lambda v: int(v["code"][3:]))]
-    # The mockup numbers its vendors 1 to 12 and 14: the service never skips a number, so the last one is 13.
-    assert mockup.result.code_mismatches == [{"mockup": "VSH0014", "assigned": "VSH0013"}]
+    # The mockup numbers its vendors 1 to 12 and 14. The service assigns the number and takes none, so the last one
+    # is 13: the id map names it, and every other vendor and customer keeps the mockup's own code.
+    id_map = extracted("_id_map")
+    assert id_map == {"VSH0014": "VSH0013"} == mockup.result.id_map
+    expected = [id_map.get(v["code"], v["code"]) for v in sorted(mock, key=lambda v: int(v["code"][3:]))]
+    assert [r["vendor_code"] for r in rows] == expected
 
 
 def test_built_entries_match_the_extracted_entries_line_for_line(mockup):
@@ -134,7 +138,8 @@ def test_people_are_the_extracted_people(mockup):
     roles = {r["username"]: r["role_code"] for r in mockup.master_rows(
         "SELECT u.username, a.role_code FROM user_company_access a JOIN app_user u ON u.user_id = a.user_id "
         "WHERE a.company_id = 1")}
-    assert roles["aruiz"] == "Accountant" and roles["csingh"] == "Admin" and roles["dreyes"] == "Controller"
+    assert roles["aruiz"] == "Accountant" and roles["csingh"] == "Admin" and roles["dreyes"] == "Admin"
+    assert "dortiz" in roles and roles["dortiz"] == "Accountant"                     # Dana Ortiz and Dana Reyes: two people
 
 
 def test_approvals_and_the_audit_log_apply(mockup):
@@ -147,7 +152,7 @@ def test_approvals_and_the_audit_log_apply(mockup):
 
 # --- invariants on all three companies ----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("code", ["WSB", "WSB-AZ", "WEQ"])
+@pytest.mark.parametrize("code", ["WSB", "WSBAZ", "WEQ"])
 def test_accounting_invariants_hold(mockup, code):
     # INV-GL1: every posted entry balances, and every posted entry has lines.
     unbalanced = mockup.rows(code, "SELECT e.entry_id FROM journal_entry e JOIN journal_line l ON l.entry_id = e.entry_id "
@@ -169,7 +174,7 @@ def test_accounting_invariants_hold(mockup, code):
 
 def test_the_subsidiaries_copy_the_parents_chart_and_roles(mockup):
     parent = {r["code"] for r in mockup.rows("WSB", "SELECT code FROM account")}
-    for code in ("WSB-AZ", "WEQ"):
+    for code in ("WSBAZ", "WEQ"):
         assert {r["code"] for r in mockup.rows(code, "SELECT code FROM account")} == parent
 
 
@@ -178,7 +183,7 @@ def test_the_subsidiaries_copy_the_parents_chart_and_roles(mockup):
 def fingerprint(built):
     """Everything a person sees. The seal (chain_hash) is left out: it is not the same from one file to the next."""
     out = {}
-    for code in ("WSB", "WSB-AZ", "WEQ"):
+    for code in ("WSB", "WSBAZ", "WEQ"):
         out[code] = dict(
             accounts=built.rows(code, "SELECT code, name, control_type, normal_balance FROM account ORDER BY code"),
             contacts=built.rows(code, "SELECT customer_code, vendor_code, name, email, phone, address FROM contact ORDER BY contact_id"),
@@ -201,7 +206,7 @@ def test_two_builds_with_the_same_as_of_are_identical(mockup, mockup_again):
 
 def test_no_sample_user_can_sign_in(mockup):
     usernames = [r["username"] for r in mockup.master_rows("SELECT username FROM app_user WHERE is_master = 0")]
-    assert len(usernames) == len(extracted("people")) - 1            # one person is the 'one' persona: Ana Ruiz twice
+    assert len(usernames) == len(extracted("people"))
     # Four wrong tries per person: a fifth would lock the account (throttle), which is a different refusal.
     for username in usernames:
         for guess in ("", username, "password", MASTER_PASSWORD):
@@ -241,7 +246,7 @@ def test_a_second_build_date_shifts_every_date_and_closes_on_a_real_month_end(ot
     closed = other.rows("WSB", "SELECT end_date FROM fiscal_period WHERE is_closed = 1")
     assert [r["end_date"] for r in closed] == ["2027-01-31"]                                  # September 30 -> January 31
     # invariants on the second date too
-    for code in ("WSB", "WSB-AZ", "WEQ"):
+    for code in ("WSB", "WSBAZ", "WEQ"):
         assert sum(trial_balance(other, code).values()) == 0
     assert trial_balance(other, "WSB") == trial_balance(other, "WSB") and \
         {k: v for k, v in trial_balance(other, "WSB").items() if v} == extracted_balance(manual_entries())
@@ -271,3 +276,21 @@ def test_every_extracted_record_type_has_a_survey_row():
         assert status in (survey.YES, survey.PARTLY, survey.NO)
         assert (status == survey.NO) == (not built), kind
         assert (status != survey.YES) == bool(waits) or kind == "ledger_people", kind
+
+
+def test_each_sample_user_password_comes_from_secrets(monkeypatch):
+    """Until the 2.9 sign-in-off flag exists, a sample user's password is random from `secrets`, never from `random`."""
+    monkeypatch.setattr(builder.secrets, "token_urlsafe", lambda n: "from-secrets-" + str(n))
+    assert builder._unknown_password() == "from-secrets-32"
+    import ast
+    import inspect
+    tree = ast.parse(inspect.getsource(builder))
+    assert not [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+                and "random" in ast.unparse(n).split()]
+
+
+def test_ana_ruiz_is_one_person_and_the_mockups_master_is_not_the_master():
+    people = extracted("people")
+    assert [p["name"] for p in people].count("Ana Ruiz") == 1
+    assert next(p for p in people if p["name"] == "Ana Ruiz")["aliases"] == ["one"]
+    assert {p["name"] for p in people if p["name"].startswith("Dana")} == {"Dana Ortiz", "Dana Reyes"}

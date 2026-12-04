@@ -9,7 +9,7 @@
  },
  {
   "record_type": "people",
-  "count": 18,
+  "count": 17,
   "sources": [
    "ui/co-data.js",
    "ui/users.js",
