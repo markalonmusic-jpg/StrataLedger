@@ -17,12 +17,30 @@ from modules.services.tx import write_transaction
 
 CONFIRM = "receiving.jobsite"
 ONLY_A_PERSON_CONFIRMS = "Only a person can confirm a delivery; sign in and confirm it yourself."
+OTHER_JOB = "This purchase order is for another job; confirm the delivery under that job, or ask its foreman."
+NO_JOB = "This purchase order isn't for a job; confirm the delivery from Receiving instead."
 
 
 def _quantity(value, number):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         raise ValidationError(f"Line {number}: the quantity received must be more than zero.")
     return float(value)
+
+
+def _check_job(conn, po, po_id, project_id, lines):
+    """B2 follow-up 2 (verifier P2): the job named must be the PO's. The PO's job, when set, and the job of every line
+    received, when set, must be that job, and at least one of them must name it (receiving.jobsite was authorized for
+    the job named, so this ties that check to the PO)."""
+    ids = [line.get("po_line_id") for line in lines]
+    jobs = {row["project_id"] for row in conn.execute(
+        f"SELECT project_id FROM purchase_order_line WHERE po_id = ? AND po_line_id IN ({', '.join('?' * len(ids))})",
+        (po_id, *ids))}
+    jobs.add(po["project_id"])
+    jobs.discard(None)
+    if jobs - {project_id}:
+        raise ValidationError(OTHER_JOB)
+    if not jobs:
+        raise ValidationError(NO_JOB)
 
 
 def confirm_delivery_ticket(context, po_id, *, project_id, received_on, lines):
@@ -35,8 +53,10 @@ def confirm_delivery_ticket(context, po_id, *, project_id, received_on, lines):
         raise ValidationError("Add at least one line received.")
     authorize(context, CONFIRM, project_id, record_type="purchase_order", record_id=po_id)
     with write_transaction(context.company_db_path, context) as conn:
-        if conn.execute("SELECT 1 FROM purchase_order WHERE po_id = ?", (po_id,)).fetchone() is None:
+        po = conn.execute("SELECT project_id FROM purchase_order WHERE po_id = ?", (po_id,)).fetchone()
+        if po is None:
             raise NotFoundError("That purchase order does not exist")
+        _check_job(conn, po, po_id, project_id, lines)
         receipt_id = conn.execute(
             "INSERT INTO goods_receipt (po_id, kind, project_id, received_on, received_by, status) "
             "VALUES (?, 'Job site', ?, ?, ?, 'Posted') RETURNING receipt_id",

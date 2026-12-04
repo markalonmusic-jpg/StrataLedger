@@ -14,6 +14,7 @@
 import ast
 import dataclasses
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -506,13 +507,36 @@ def test_agent_auto_post_is_only_for_je_post_and_an_agent(env):
         authorize(person(env), "je.post", agent_auto_post=True)
 
 
+def auto_post_users(text_by_file):
+    """Files that pass agent_auto_post: as a keyword, or as a string key built any way (a dict spread, a subscript,
+    a concatenation or an f-string); B2 follow-up 2, verifier P3."""
+    users = set()
+    for name, text in text_by_file.items():
+        tree = ast.parse(text)
+        if any(isinstance(node, ast.keyword) and node.arg == "agent_auto_post" for node in ast.walk(tree)) \
+                or "agent_auto_post" in source_strings(tree):
+            users.add(name)
+    return sorted(users)
+
+
 def test_only_the_posting_service_passes_agent_auto_post():
-    users = []
-    for path in sorted((ROOT / "modules").rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.keyword) and node.arg == "agent_auto_post":
-                users.append(path.relative_to(ROOT).as_posix())
-    assert users == ["modules/services/ledger.py"]
+    files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8")
+             for p in sorted((ROOT / "modules").rglob("*.py"))}
+    assert auto_post_users(files) == ["modules/services/ledger.py"]
+
+
+@pytest.mark.parametrize("text", [
+    'authorize(c, "je.post", agent_auto_post=True)',
+    'authorize(c, "je.post", **{"agent_auto_post": True})',
+    "authorize(c, 'je.post', **{'agent_auto_post': True})",
+    'authorize(c, "je.post", **dict(agent_auto_post=True))',
+    'kw = {}\nkw["agent_auto_post"] = True\nauthorize(c, "je.post", **kw)',
+    'authorize(c, "je.post", **{"agent_" + "auto_post": True})',
+    'authorize(c, "je.post", **{f"agent_{\'auto_post\'}": True})',
+    'KEY = "agent_auto_post"\nauthorize(c, "je.post", **{KEY: True})',
+])
+def test_the_auto_post_scan_finds_every_spelling(text):
+    assert auto_post_users({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
 
 
 @pytestmark_agent
@@ -617,8 +641,10 @@ def test_the_assistants_request_holds_old_and_new_and_changes_nothing(bank):
     request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
     request = env.rows(CO, "SELECT * FROM approval_request WHERE request_id = ?", (request_id,))[0]
     assert request["status"] == "Pending" and request["agent_run_id"] == 1
-    assert json.loads(request["change_json"]) == {"old": {"description": "FUEL 1234"},
-                                                  "new": {"description": "Fuel, truck 3"}}
+    assert json.loads(request["change_json"]) == {
+        "old": {"description": "FUEL 1234"}, "new": {"description": "Fuel, truck 3"}, "row_version": 1,
+        "line": {"posted_date": "2026-03-15", "description": "FUEL 1234", "amount_cents": -1000, "payee_text": None,
+                 "check_number": None}}
     assert line(env)["description"] == "FUEL 1234"
 
 
@@ -626,7 +652,8 @@ def test_the_approvers_approval_applies_the_change_as_the_approver(bank):
     env = bank
     request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3",
                                                                        "amount_cents": -1050})
-    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id) == "Approved"
+    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id) == {"status": "Approved",
+                                                                                      "notice": None}
     assert (line(env)["description"], line(env)["amount_cents"]) == ("Fuel, truck 3", -1050)
     change = audit_rows(env, "bank_statement_line")[-1]
     assert (change["action"], change["origin"], change["user_id"], change["agent_run_id"]) == \
@@ -866,13 +893,73 @@ def test_the_fail_safe_stamp_is_refused_for_system_and_import(env):
             ctx_of(env, env.user_id, origin).as_system_for_fail_safe()
 
 
-AI_SETTING_WRITE = ("UPDATE ai_setting", "INSERT INTO ai_setting", "DELETE FROM ai_setting", "warning_acknowledged",
-                    "as_system_for_fail_safe")
+AI_SETTING_WORDS = ("warning_acknowledged", "as_system_for_fail_safe")
+
+
+_SLOT = "\x00"          # a part of a built string the scan cannot read (a parameter, a call)
+_WRITE = r"\b(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+"
+AI_SETTING_SQL = re.compile(_WRITE + r"(?:[\"`\[]?main[\"`\]]?\s*\.\s*)?[\"`\[]?ai_setting\b", re.I)
+SLOT_TABLE_SQL = re.compile(_WRITE + r"(?:\S*\.)?[\"`\[]?" + _SLOT, re.I)
+
+
+def source_strings(tree):
+    """Every string the module builds, as far as it can be read: constants, f-strings, + and % joins, .format(), and
+    names assigned a constant string; a part it cannot read becomes _SLOT."""
+    names = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            names.update({t.id: node.value.value for t in node.targets if isinstance(t, ast.Name)})
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):          # def f(table="ai_setting")
+            args = node.args.args[len(node.args.args) - len(node.args.defaults):] if node.args.defaults else []
+            names.update({a.arg: d.value for a, d in zip(args, node.args.defaults)
+                          if isinstance(d, ast.Constant) and isinstance(d.value, str)})
+
+    def text(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return names.get(node.id)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(text(v) or _SLOT for v in node.values)
+        if isinstance(node, ast.FormattedValue):
+            return text(node.value) or _SLOT
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = text(node.left), text(node.right)
+            return None if left is None and right is None else (left or _SLOT) + (right or _SLOT)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and text(node.left) is not None:
+            parts = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+            out = text(node.left)
+            for part in parts:
+                out = out.replace("%s", text(part) or _SLOT, 1)
+            return out
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format" \
+                and text(node.func.value) is not None:
+            values = iter(text(a) or _SLOT for a in node.args)
+            return re.sub(r"\{[^{}]*\}", lambda m: next(values, _SLOT), text(node.func.value))
+        return None
+
+    found = set()
+    for node in ast.walk(tree):
+        value = text(node)
+        if value is not None:
+            found.add(re.sub(r"\s+", " ", value))
+    return found
 
 
 def ai_setting_writers(text_by_file):
-    return sorted(name for name, text in text_by_file.items() for word in AI_SETTING_WRITE
-                  if word.lower() in text.lower())
+    """Files that write ai_setting or use the fail-safe stamp. Catches spacing, line breaks, main.ai_setting, quoted
+    names, REPLACE INTO and INSERT OR REPLACE, and a table name built by +, %, .format() or an f-string; a write to a
+    table the scan cannot read counts when the file names ai_setting at all (B2 follow-up 2, verifier P3)."""
+    writers = set()
+    for name, text in text_by_file.items():
+        if any(word in text.lower() for word in AI_SETTING_WORDS):
+            writers.add(name)
+            continue
+        strings = source_strings(ast.parse(text))
+        if any(AI_SETTING_SQL.search(value) for value in strings) or (
+                "ai_setting" in text.lower() and any(SLOT_TABLE_SQL.search(value) for value in strings)):
+            writers.add(name)
+    return sorted(writers)
 
 
 def test_only_the_ai_settings_service_writes_ai_setting_or_uses_the_fail_safe_stamp():
@@ -883,9 +970,267 @@ def test_only_the_ai_settings_service_writes_ai_setting_or_uses_the_fail_safe_st
     assert "modules/services/ai_settings.py" in ai_setting_writers(files)
 
 
-def test_the_writer_scan_finds_a_direct_write():
-    assert ai_setting_writers({"modules/ai/ports.py": "conn.execute('update AI_SETTING set provider = NULL')"}) == \
-        ["modules/ai/ports.py"]
+@pytest.mark.parametrize("text", [
+    "conn.execute('update AI_SETTING set provider = NULL')",
+    'conn.execute("UPDATE  ai_setting SET provider = NULL")',
+    'conn.execute("UPDATE main.ai_setting SET provider = NULL")',
+    'conn.execute("UPDATE \\"main\\".\\"ai_setting\\" SET provider = NULL")',
+    'conn.execute("""UPDATE\n    ai_setting\n    SET provider = NULL""")',
+    'conn.execute("UPDATE\\tai_setting SET provider = NULL")',
+    'table = "ai_setting"\nconn.execute(f"UPDATE {table} SET provider = NULL")',
+    'conn.execute(f"UPDATE {\'ai_setting\'} SET provider = NULL")',
+    'conn.execute("UPDATE " + "ai_setting" + " SET provider = NULL")',
+    'conn.execute("UPDATE ai_" + "setting SET provider = NULL")',
+    'conn.execute("UPDATE %s SET provider = NULL" % "ai_setting")',
+    'conn.execute("UPDATE {} SET provider = NULL".format("ai_setting"))',
+    'def clear(conn, table="ai_setting"):\n    conn.execute(f"UPDATE {table} SET provider = NULL")',
+    'def clear(conn, table):\n    conn.execute(f"UPDATE {table} SET provider = NULL")\nclear(c, "ai_setting")',
+    'conn.execute("REPLACE INTO ai_setting (id) VALUES (1)")',
+    'conn.execute("INSERT OR REPLACE INTO ai_setting (id) VALUES (1)")',
+    'conn.execute("insert into ai_setting (id) values (1)")',
+    'conn.execute("DELETE FROM ai_setting")',
+])
+def test_the_writer_scan_finds_every_spelling(text):
+    assert ai_setting_writers({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
+
+
+def test_the_writer_scan_lets_a_read_through():
+    assert ai_setting_writers({"modules/ai/ports.py": 'conn.execute("SELECT provider FROM ai_setting")'}) == []
+
+
+# --- 9. B2 follow-up 2 (verifier findings; owner 12/04 01:55, 02:55, 03:00) ----------------------------------------
+
+def edit_line(env, **values):
+    """A person's edit of the bank line, as a service makes it (row_version up by one)."""
+    assignments = ", ".join(f"{name} = ?" for name in values)
+    with tx.write_transaction(env.path(CO), person(env)) as conn:
+        conn.execute(f"UPDATE bank_statement_line SET {assignments}, row_version = row_version + 1 "
+                     "WHERE statement_line_id = ?", (*values.values(), env.line))
+
+
+def request_status(env, request_id):
+    return env.rows(CO, "SELECT status FROM approval_request WHERE request_id = ?", (request_id,))[0]["status"]
+
+
+@pytest.mark.parametrize("who", ["import_only", "approver"])
+def test_the_approvals_page_never_approves_a_bank_line_change(bank, who):
+    """Verifier P2: approvals.approve refuses a bank line request, so none ends Approved with its change unapplied."""
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    with pytest.raises(ValidationError, match="from Bank lines"):
+        approvals.approve(ctx_of(env, getattr(env, who)), request_id)
+    assert request_status(env, request_id) == "Pending" and line(env)["description"] == "FUEL 1234"
+    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)["status"] == "Approved"
+    assert line(env)["description"] == "Fuel, truck 3"
+
+
+def test_approve_and_apply_is_only_for_a_request_its_service_applies(env):
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=None, require_separate_approver=0)
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    request_id = ledger.submit_entry_for_approval(person(env), entry_id)
+    with pytest.raises(ValueError):
+        approvals.approve_and_apply(person(env), request_id, on_approved=lambda conn, row: None)
+    assert request_status(env, request_id) == "Pending"
+
+
+def test_only_bank_lines_calls_approve_and_apply():
+    callers = sorted({p.relative_to(ROOT).as_posix() for p in (ROOT / "modules").rglob("*.py")
+                      for node in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+                      if isinstance(node, ast.Attribute) and node.attr == "approve_and_apply"})
+    assert callers == ["modules/services/bank_lines.py"]
+
+
+def test_another_field_changed_since_filing_is_applied_with_a_notice(bank):
+    """Owner 12/04 01:55 / 03:00: the change is applied and the approver is told what changed, in the audit row too."""
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    edit_line(env, amount_cents=-1050, payee_text="Shell")
+    notice = ("The amount changed from −$10.00 to −$10.50 after this request was filed. "
+              'The payee changed from blank to "Shell" after this request was filed.')
+    assert bank_lines.line_change_notice(ctx_of(env, env.approver), request_id) == notice
+    result = bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)
+    assert result == {"status": "Approved", "notice": notice}
+    assert (line(env)["description"], line(env)["amount_cents"], line(env)["payee_text"]) == \
+        ("Fuel, truck 3", -1050, "Shell")
+    approved = [r for r in audit_rows(env, "approval_action") if json.loads(r["new_value"])["decision"] == "Approve"]
+    assert json.loads(approved[-1]["new_value"])["reason"] == notice and approved[-1]["user_id"] == env.approver
+
+
+def test_a_change_to_no_listed_field_still_gives_a_notice(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    edit_line(env, external_id="T-77")
+    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)["notice"] == \
+        bank_lines.SOMETHING_CHANGED
+
+
+def test_an_edit_to_a_field_the_request_changes_still_makes_it_out_of_date(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"amount_cents": -1200})
+    edit_line(env, amount_cents=-1100)
+    with pytest.raises(ValidationError, match="changed after this request"):
+        bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)
+    assert line(env)["amount_cents"] == -1100 and request_status(env, request_id) == "Pending"
+
+
+@pytest.fixture
+def small_approver(bank):
+    env = bank
+    env.role(CO, "SMALLBANK", ["import.approve", "bank.import_edit", "ledger.view"])
+    env.limit(CO, "SMALLBANK", "Import batch", 50000)                   # $500.00
+    env.small = env.user("smallbank")
+    env.grant(env.small, CO, "SMALLBANK")
+    return env
+
+
+def test_the_limit_is_checked_against_the_amount_on_the_line_now(small_approver):
+    """Owner 12/04 03:00: filed on a −$10.00 line now −$9,999.99, an approver with a $500 limit is refused and the
+    request stays open for someone with a higher limit."""
+    env = small_approver
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    edit_line(env, amount_cents=-999999)
+    with pytest.raises(PermissionDeniedError, match="over your approval limit"):
+        bank_lines.approve_line_change(ctx_of(env, env.small), request_id)
+    assert request_status(env, request_id) == "Pending" and line(env)["description"] == "FUEL 1234"
+    result = bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)
+    assert result == {"status": "Approved",
+                      "notice": "The amount changed from −$10.00 to −$9,999.99 after this request was filed."}
+    assert line(env)["description"] == "Fuel, truck 3"
+
+
+def test_within_the_limit_the_small_approver_applies_it(small_approver):
+    env = small_approver
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    edit_line(env, amount_cents=-50000)
+    assert bank_lines.approve_line_change(ctx_of(env, env.small), request_id)["status"] == "Approved"
+
+
+def test_the_requested_amount_is_the_one_checked_when_the_request_changes_it(small_approver):
+    env = small_approver
+    request_id = bank_lines.request_line_change(person(env), env.line, {"amount_cents": -60000})
+    with pytest.raises(PermissionDeniedError, match="over your approval limit"):
+        bank_lines.approve_line_change(ctx_of(env, env.small), request_id)
+    assert line(env)["amount_cents"] == -1000
+
+
+def test_a_line_changed_while_approving_is_not_overwritten(bank, monkeypatch):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    real = bank_lines.check_approval_limit
+
+    def edit_meanwhile(*args, **kwargs):
+        real(*args, **kwargs)
+        edit_line(env, amount_cents=-2000)
+    monkeypatch.setattr(bank_lines, "check_approval_limit", edit_meanwhile)
+    with pytest.raises(ValidationError, match="changed while you were approving"):
+        bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)
+    assert line(env)["description"] == "FUEL 1234" and request_status(env, request_id) == "Pending"
+
+
+def test_the_change_is_applied_only_after_the_last_approver(bank):
+    """Verifier M5: on_approved runs only on the final Approved status, never on a partial approval."""
+    env = bank
+    env.role(CO, "BANKSECOND", ["import.approve", "bank.import_edit", "ledger.view"])
+    env.limit(CO, "BANKSECOND", "Import batch", 10 ** 12)
+    second = env.user("banksecond")
+    env.grant(second, CO, "BANKSECOND")
+    env.grant_permission(CO, "POSTER", "company.roles.manage")
+    approvals.create_policy(person(env), "Two-step bank changes", "Import batch", 0, None,
+                            [(1, "BANKAPPROVER", 1), (2, "BANKSECOND", 1)])
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)["status"] == "Pending"
+    assert line(env)["description"] == "FUEL 1234" and line(env)["row_version"] == 1
+    assert bank_lines.approve_line_change(ctx_of(env, second), request_id)["status"] == "Approved"
+    assert line(env)["description"] == "Fuel, truck 3"
+
+
+def other_job_po(env, *, header_job, line_job):
+    with env._company(CO) as c:
+        po = c.execute("INSERT INTO purchase_order (po_type, vendor_id, project_id, status) "
+                       "VALUES ('Materials', ?, ?, 'Sent') RETURNING po_id", (env.vendor, header_job)).fetchone()[0]
+        po_line = c.execute(                                         # the fixture's line, on this PO and job
+            "INSERT INTO purchase_order_line (po_id, line_no, line_type, material_id, quantity, "
+            "unit_cost_hundredth_cents, amount_cents, project_id, cost_code_id, match_type) "
+            "SELECT ?, 1, line_type, material_id, quantity, unit_cost_hundredth_cents, amount_cents, ?, cost_code_id, "
+            "match_type FROM purchase_order_line WHERE po_line_id = ? RETURNING po_line_id",
+            (po, line_job, env.po_line)).fetchone()[0]
+    return po, po_line
+
+
+@pytest.mark.parametrize("on", ["header", "line", "both"])
+def test_a_foreman_cannot_receive_another_jobs_po_by_naming_their_own(po, on):
+    """Verifier P2: a foreman on job A names job A for job B's PO."""
+    env = po
+    job_b = env.project(CO)
+    po_id, po_line = other_job_po(env, header_job=job_b if on in ("header", "both") else env.job,
+                                  line_job=job_b if on in ("line", "both") else env.job)
+    with pytest.raises(ValidationError, match="for another job"):
+        receiving.confirm_delivery_ticket(ctx_of(env, env.foreman), po_id, project_id=env.job,
+                                          received_on="2026-03-18", lines=[{"po_line_id": po_line, "quantity": 1}])
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM goods_receipt")[0]["n"] == 0
+
+
+def test_a_po_with_no_job_is_not_received_at_a_job_site(po):
+    env = po
+    po_id, po_line = other_job_po(env, header_job=None, line_job=None)
+    with pytest.raises(ValidationError, match="isn't for a job"):
+        receiving.confirm_delivery_ticket(ctx_of(env, env.foreman), po_id, project_id=env.job,
+                                          received_on="2026-03-18", lines=[{"po_line_id": po_line, "quantity": 1}])
+
+
+def test_a_po_whose_lines_name_the_job_is_received(po):
+    env = po
+    po_id, po_line = other_job_po(env, header_job=None, line_job=env.job)
+    assert receiving.confirm_delivery_ticket(ctx_of(env, env.foreman), po_id, project_id=env.job,
+                                             received_on="2026-03-18", lines=[{"po_line_id": po_line, "quantity": 1}])
+
+
+def analyzed(env):
+    """A person's ANALYZE, which makes sqlite_stat1 (and sqlite_stat4 where SQLite has it)."""
+    with env._company(CO) as c:
+        c.execute("ANALYZE")
+    return env.rows(CO, "SELECT * FROM sqlite_stat1 ORDER BY tbl, idx")
+
+
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES ('contact', NULL, '9')", "DELETE FROM sqlite_stat1",
+    "UPDATE sqlite_stat1 SET stat = '1'", "DELETE FROM main.SQLITE_STAT1", "INSERT INTO Sqlite_Stat1 VALUES ('a', 'b', '1')",
+])
+def test_the_agent_never_writes_the_planner_statistics(env, statement):
+    """Verifier P3: sqlite_stat1 (and every sqlite_stat* table) is never written by the Agent."""
+    before = analyzed(env)
+    assert before
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(statement)
+    assert env.rows(CO, "SELECT * FROM sqlite_stat1 ORDER BY tbl, idx") == before
+
+
+@pytest.mark.parametrize("table", ["sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4", "SQLITE_STAT4"])
+def test_the_authorizer_alone_denies_every_stat_table(table):
+    for action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
+        assert database._refuse_ddl_authorizer(action, table, None, "main", None) == sqlite3.SQLITE_DENY
+    assert database._refuse_ddl_authorizer(sqlite3.SQLITE_READ, table, "stat", "main", None) == sqlite3.SQLITE_OK
+
+
+def test_the_agent_still_reads_the_planner_statistics(env):
+    analyzed(env)
+    with agent_tx(env) as conn:
+        conn.execute("SELECT * FROM sqlite_stat1").fetchall()
+
+
+@pytest.mark.parametrize("name", ["load_extension", "LOAD_EXTENSION", "Load_Extension"])
+def test_the_agents_write_connection_refuses_load_extension(env, name):
+    """Verifier M1: the denial is the authorizer's. WHERE 0 means the function is never called, so only the authorizer
+    (at prepare) can refuse it; Python's own extension-loading switch never gets the chance."""
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(f"SELECT {name}('x') WHERE 0")
+    assert database._refuse_ddl_authorizer(sqlite3.SQLITE_FUNCTION, None, name, None, None) == sqlite3.SQLITE_DENY
+
+
+def test_the_read_credit_wording():
+    assert ledger.AUTO_NOT_A_READ_BILL == "Only bills and credits the assistant read can post automatically."
 
 
 # --- 8. CLAUDE.md --------------------------------------------------------------------------------------------------

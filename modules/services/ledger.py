@@ -978,7 +978,9 @@ AUTO_OVER_LIMIT = "The amount is over the assistant's posting limit."
 AUTO_PAYMENT = "The assistant never posts a payment, a pay run or an import; a person posts it."
 AUTO_BANK = "A bank or card line is never posted by the assistant; its coding waits for a person."
 AUTO_NOT_AGENT = "Only the assistant's own entry can be auto-posted; a person posts this entry from Journal entries."
-AUTO_NOT_A_READ_BILL = "Only bills the assistant read can post automatically."
+# Owner 12/04 02:55: a vendor credit the assistant read auto-posts under the same rules. Until the schema rebuild adds a
+# vendor-credit source (or a credit flag on Bill), a read credit is saved with source Bill, so this check allows Bill.
+AUTO_NOT_A_READ_BILL = "Only bills and credits the assistant read can post automatically."
 AUTO_ADDON = "An add-on is turned on in this company, so a person posts this entry (add-ons don't run for the assistant)."
 
 
@@ -1016,7 +1018,7 @@ def auto_post_refusal(conn, entry, period_id, rows, debits, overrides, *, today)
     if conn.execute("SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id "
                     "WHERE l.entry_id = ? LIMIT 1", (entry["entry_id"],)).fetchone():       # 6
         return AUTO_BANK
-    if entry["source"] != "Bill":                     # owner 12/04 01:15 answer 2: only a vendor bill it read
+    if entry["source"] != "Bill":         # owner 12/04 01:15 answer 2, 02:55: only a bill or credit it read
         return AUTO_NOT_A_READ_BILL
     if overrides:            # a manual line to a controlled account (A5): a person's override, never the assistant's
         return AUTO_CONTROLLED                                                               # 2 (books)

@@ -43,6 +43,12 @@ REASON_NEEDED = "Give a reason for rejecting it, so the preparer knows what to f
 ROLES_CHANGED = "Your roles changed while you were approving; try again."
 ALREADY_ACTED = "You have already acted on this approval request; another approver completes the open step."
 _NOUN = {"journal_entry": "entry"}    # how a refusal names the record; "document" otherwise
+# Requests whose approval also applies a change, so only their own service approves them (B2 follow-up 2, verifier P2,
+# owner 12/04 01:55): approving one here would leave it Approved with its change never applied.
+APPLIED_BY_ITS_SERVICE = {
+    "bank_statement_line": "Approve this bank line change from Bank lines, where approving it also applies the change; "
+                           "nothing was approved here.",
+}
 
 Slot = namedtuple("Slot", "step_no role_code")
 _Plan = namedtuple("_Plan", "request chain slot stored_role self_approved privileged role_codes")
@@ -186,23 +192,40 @@ def reason_text(reason):
     return (reason or "").strip().rstrip(".").strip() or "no reason given"
 
 
-def approve(context, request_id, *, on_approved=None):
-    """Fill this user's slot in the request's open step. Returns the new status.
-
-    on_approved(conn, request_row): a document service's step run inside the same write transaction when this
-    approval completes the request (status Approved), as the approving person (B2 item 4: an approved bank-line change
-    is applied by the approver). If it raises, the approval is rolled back with it."""
+def approve(context, request_id):
+    """Fill this user's slot in the request's open step. Returns the new status. A request whose approval applies a
+    change (APPLIED_BY_ITS_SERVICE: a bank line change) is refused here and approved through its own service."""
     _require_person(context, request_id)
     request = _load_request(context, request_id)
+    if request["record_type"] in APPLIED_BY_ITS_SERVICE:
+        raise ValidationError(APPLIED_BY_ITS_SERVICE[request["record_type"]])
     check_approval_limit(context, request["document_type"], request["amount_cents"], request["project_id"],
                          record_type="approval_request", record_id=request_id,
                          not_counted=_not_counted(context, request))
     plan = _plan(context, request)
     with write_transaction(context.company_db_path, context) as conn:
-        status = _record(conn, context, plan, "Approve", None)
-        if status == "Approved" and on_approved is not None:
-            on_approved(conn, conn.execute("SELECT * FROM approval_request WHERE request_id = ?",
-                                           (request_id,)).fetchone())
+        return _record(conn, context, plan, "Approve", None)
+
+
+def approve_and_apply(context, request_id, *, on_approved, note=None):
+    """For a service whose approval applies a change (bank_lines.approve_line_change only; a static test fixes the
+    caller). Like approve, and on_approved(conn, request_row) runs inside the same write transaction, as the approving
+    person, only once the request's final status is Approved (after the last approver; never on a partial approval).
+    If it raises, the approval is rolled back with it. note: what the approver was told, kept on their approval action
+    (and so in its audit row)."""
+    _require_person(context, request_id)
+    request = _load_request(context, request_id)
+    if request["record_type"] not in APPLIED_BY_ITS_SERVICE or on_approved is None:
+        raise ValueError("approve_and_apply is only for a request its own service applies")
+    check_approval_limit(context, request["document_type"], request["amount_cents"], request["project_id"],
+                         record_type="approval_request", record_id=request_id,
+                         not_counted=_not_counted(context, request))
+    plan = _plan(context, request)
+    with write_transaction(context.company_db_path, context) as conn:
+        status = _record(conn, context, plan, "Approve", note)
+        row = conn.execute("SELECT * FROM approval_request WHERE request_id = ?", (request_id,)).fetchone()
+        if row["status"] == "Approved":                 # the final status, after the last approver (verifier M5)
+            on_approved(conn, row)
         return status
 
 
