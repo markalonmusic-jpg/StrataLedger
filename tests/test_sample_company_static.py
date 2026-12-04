@@ -4,8 +4,10 @@ import re
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent.parent / "modules" / "sample_company"
-SQL = re.compile(r"\b(SELECT\s.+\sFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|PRAGMA)\b",
-                 re.IGNORECASE | re.DOTALL)
+# INSERT OR IGNORE / OR REPLACE and REPLACE INTO too (re-verifier's MINE1, owner decisions 12/04 02:46); UPDATE OR ... SET;
+# a table name built from a variable comes out as "?" (see _text_of), so UPDATE takes any word without spaces.
+SQL = re.compile(r"\b(SELECT\s.+\sFROM|INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+(OR\s+\w+\s+)?\S+\s+SET"
+                 r"|DELETE\s+FROM|CREATE\s+TABLE|PRAGMA)\b", re.IGNORECASE | re.DOTALL)
 
 
 def sources():
@@ -75,7 +77,13 @@ def test_no_sql_text_in_the_sample_company_package():
 def test_the_sql_check_sees_sql_split_across_plus_and_formatted_in():
     for source in ('q = "SELECT a " + "FROM t"', 'q = "SELECT " + col + " FROM t"', 'q = f"SELECT {col} FROM t"',
                    'q = "SELECT %s FROM t" % col', 'q = "SELECT {} FROM t".format(col)',
-                   'q = " ".join(["SELECT", col, "FROM", "t"])', 'q = "INSERT " + "INTO t VALUES (1)"'):
+                   'q = " ".join(["SELECT", col, "FROM", "t"])', 'q = "INSERT " + "INTO t VALUES (1)"',
+                   # MINE1's text, and the other forms that write without the words INSERT INTO side by side
+                   'conn.execute("INSERT OR IGNORE INTO contact (name, is_customer) VALUES (?, 1)", ("Ghost customer",))',
+                   'q = "INSERT OR REPLACE INTO contact (name) VALUES (?)"', 'q = "insert or replace into t values (1)"',
+                   'q = "REPLACE INTO contact (name) VALUES (?)"', 'q = "Replace " + "Into t VALUES (1)"',
+                   'q = "UPDATE OR IGNORE contact SET name = ?"', 'q = "UPDATE " + table + " SET name = ?"',
+                   'q = f"DELETE FROM {table}"'):
         built = [_text_of(n) for n in ast.walk(ast.parse(source)) if _text_of(n) is not None]
         assert any(SQL.search(b) for b in built), source
 
@@ -95,24 +103,66 @@ def _imports_banned(node):
             or (n in ("tx", "database") and isinstance(node, ast.ImportFrom))]
 
 
+# A services module that imports the connection module, the driver or tx carries it as an attribute (companies.database,
+# auth.database, ledger.sqlite3, accounts.tx): reaching through one is the same as importing it (MINE1, 12/04 02:46).
+BANNED_ATTRIBUTES = ("database", "sqlite3", "tx")
+CONNECTION_GETTER = re.compile(r"^get_\w*connection$")     # get_connection, get_readonly_connection, get_assistant_connection...
+
+
+def _banned_name(name):
+    return name in BANNED_NAMES or bool(CONNECTION_GETTER.match(name))
+
+
+def _opener_offences(filename, tree):
+    """Every way `tree` opens or reaches a connection. load.py's one import of modules.database is allowed here (its uses
+    are pinned by the next test to ensure_master_database and BACKUP_DIR); everything else counts in every file."""
+    found = []
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", "?")
+        if filename != "load.py" and _imports_banned(node):
+            found.append(f"{filename}:{line} imports {_imports_banned(node)}")
+        if isinstance(node, ast.Name) and (_banned_name(node.id) or node.id == "__import__"):
+            found.append(f"{filename}:{line} uses {node.id}")
+        if isinstance(node, ast.Attribute) and (_banned_name(node.attr) or node.attr in ("connect", "import_module")
+                                                or node.attr in BANNED_ATTRIBUTES):
+            found.append(f"{filename}:{line} uses .{node.attr}")
+        if isinstance(node, ast.alias) and _banned_name(node.name.split(".")[-1]):
+            found.append(f"{filename} imports {node.name}")
+        if isinstance(node, ast.Constant) and node.value in ("sqlite3", *BANNED_MODULES):
+            found.append(f"{filename}:{line} names a banned module as text")
+    return found
+
+
 def test_no_connection_opener_in_the_sample_company_package():
-    """No sqlite3.connect, write_transaction or read_connection, no import of modules.database or the services' tx module
-    (verifier's V3), except in load.py: one import of modules.database for the one Master-setup call and the
-    backup-folder repoint. The builder, the dates and the survey never open a connection."""
-    offenders = []
-    for path, text in sources():
-        for node in ast.walk(ast.parse(text)):
-            if path.name != "load.py" and _imports_banned(node):
-                offenders.append(f"{path.name}:{node.lineno} imports {_imports_banned(node)}")
-            if isinstance(node, ast.Name) and node.id in BANNED_NAMES + ("__import__",):
-                offenders.append(f"{path.name}:{node.lineno} uses {node.id}")
-            if isinstance(node, ast.Attribute) and (node.attr in BANNED_NAMES or node.attr in ("connect", "import_module")):
-                offenders.append(f"{path.name}:{node.lineno} uses .{node.attr}")
-            if isinstance(node, ast.alias) and node.name.split(".")[-1] in BANNED_NAMES:
-                offenders.append(f"{path.name} imports {node.name}")
-            if isinstance(node, ast.Constant) and node.value in ("sqlite3", *BANNED_MODULES):
-                offenders.append(f"{path.name}:{node.lineno} names a banned module as text")
+    """No sqlite3.connect, write_transaction, read_connection or get_*connection, no .database, .sqlite3 or .tx reached
+    through another module, no import of modules.database or the services' tx module (verifier's V3, re-verifier's
+    MINE1), except in load.py: one import of modules.database for the one Master-setup call and the backup-folder
+    repoint. The builder, the dates and the survey never open a connection."""
+    offenders = [o for path, text in sources() for o in _opener_offences(path.name, ast.parse(text))]
     assert not offenders, offenders
+
+
+def test_the_opener_check_sees_every_way_to_reach_a_connection():
+    for source in (
+            # MINE1 exactly as the re-verifier wrote it
+            'conn = companies.database.get_connection(ctx.company_db_path)\n'
+            'conn.execute("INSERT OR IGNORE INTO contact (name, is_customer) VALUES (?, 1)", ("Ghost customer",))\n'
+            'conn.commit()\n',
+            'conn = auth.database.get_readonly_connection(path)',
+            'from modules.database import get_assistant_connection',
+            'conn = get_connection(path)',
+            'conn = ledger.sqlite3.connect(path)',
+            'with accounts.tx.write_transaction(ctx) as conn: pass',
+            'db = companies.database',
+            'opener = getattr(companies, "x").get_some_other_connection(path)',
+            'import modules.database as database'):
+        assert _opener_offences("builder.py", ast.parse(source)), source
+    # load.py's allowed uses stay allowed: the import, the Master-setup call and the backup-folder repoint
+    allowed = ('import modules.database as database\n'
+               'database.ensure_master_database(master_path)\n'
+               'database.BACKUP_DIR = config.BACKUP_DIR\n')
+    assert _opener_offences("load.py", ast.parse(allowed)) == []
+    assert _opener_offences("load.py", ast.parse("conn = database.get_connection(path)"))
 
 
 def test_load_py_uses_modules_database_only_for_the_master_setup_call_and_the_backup_folder():

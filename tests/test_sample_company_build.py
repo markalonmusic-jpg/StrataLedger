@@ -175,9 +175,30 @@ def test_accounting_invariants_hold(mockup, code):
     with point_services_at(mockup.folder):
         context = companies.open_company(mockup.master_session, mockup.result.companies[code]["company_id"])
         assert ledger_verify.verify_ledger(context, mode="full")["status"] == "OK"
-    # Nothing is posted into a period after it closed (the opening entry went in before September closed).
-    assert mockup.rows(code, "SELECT COUNT(*) AS n FROM journal_entry e JOIN fiscal_period p ON p.period_id = e.period_id "
-                             "WHERE p.is_closed = 1 AND e.is_posted = 1 AND e.posted_at > p.closed_at")[0]["n"] == 0
+    # Nothing is posted into a closed period (the opening entry went in before September closed). Judged by audit row
+    # order, not by time: a post and a close can share the same second (re-verifier, 12/04 02:46).
+    assert posts_into_closed_periods(mockup, code) == []
+
+
+def posts_into_closed_periods(built, code):
+    """The posted entries whose period was closed when they were posted: for each entry's Post audit row, the period's
+    state is the last is_closed change logged before it (a close, or a reopen)."""
+    changes = built.rows(code, "SELECT log_id, record_id, json_extract(new_value, '$.is_closed') AS closed FROM audit_log "
+                               "WHERE table_name = 'fiscal_period' AND action = 'Update' "
+                               "AND json_extract(old_value, '$.is_closed') IS NOT json_extract(new_value, '$.is_closed') "
+                               "ORDER BY log_id")
+    posts = built.rows(code, "SELECT e.entry_id, e.period_id, (SELECT MIN(a.log_id) FROM audit_log a WHERE "
+                             "a.table_name = 'journal_entry' AND a.action = 'Post' AND a.record_id = e.entry_id) AS post_log "
+                             "FROM journal_entry e WHERE e.is_posted = 1")
+    assert all(p["post_log"] is not None for p in posts), "a posted entry has no Post audit row"
+    closed_now = {r["period_id"] for r in built.rows(code, "SELECT period_id FROM fiscal_period WHERE is_closed = 1")}
+    assert closed_now <= {c["record_id"] for c in changes if c["closed"] == 1}, "a closed period has no close audit row"
+    late = []
+    for p in posts:
+        state = [c["closed"] for c in changes if c["record_id"] == p["period_id"] and c["log_id"] < p["post_log"]]
+        if state and state[-1] == 1:
+            late.append(p["entry_id"])
+    return late
 
 
 def test_the_subsidiaries_copy_the_parents_chart_and_roles(mockup):
