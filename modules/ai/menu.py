@@ -165,7 +165,7 @@ MENU = _items(
              "period.view", "periods", dates=("start_date", "end_date"), nouns=("period", "periods", "check", "checks"),
              counts=("checks_passed", "checks_total")),
     MenuItem("read_playbook_page", "5.3", (Input("title", TEXT, required=True, max_length=120),),
-             ("title", "area", "text"), ("playbook_page",), "ai.use", "playbook", nouns=("page", "pages")),
+             ("title", "area", "text"), ("playbook_page",), "playbook.view", "playbook", nouns=("page", "pages")),
 )
 assert len(MENU) == 15
 # The number-word check's nouns (build prompt 24): what the menu's rows are called, from the items themselves.

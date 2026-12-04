@@ -36,7 +36,7 @@ BILL_VALUES = {"vendor_name": "Acme Lumber", "bill_number": "A-5521", "bill_date
 class Desk:
     """One person, as themselves (Human) and through the assistant (Agent), and the stand-in card services."""
 
-    def __init__(self, world, held=BOOKS + ("bill.create", "vendor.manage", "import.run", "receiving.jobsite"),
+    def __init__(self, world, held=BOOKS + ("bill.create", "vendor.manage", "bank.import_edit", "bank.rule_create", "receiving.jobsite"),
                  scope="All"):
         self.books = Books(world, permissions_held=held, scope=scope)
         self.person = replace(self.books.context, origin="Human")
@@ -187,12 +187,29 @@ def test_confirm_receipt_follows_the_persons_job_scope(world):
     assert not result.done and result.message.startswith("You can confirm delivery tickets at the job site only")
 
 
-def test_a_rule_needs_the_persons_create_rules_right(desk):
+def test_a_rule_needs_the_persons_bank_rule_code(world):
+    desk = Desk(world)
+    world.remove_permission("PARENT", "BOOKS", "bank.rule_create")
     card, _ = desk.card("propose_rule", {"match_text": "SHELL OIL", "account": "Vehicle fuel"},
                         typed=("make a rule: SHELL OIL goes to Vehicle fuel",))
-    assert K.click(card, "Save rule", desk.person, desk.services).message == K.RULES_NOT_ALLOWED
-    desk.services.rule_makers.add(desk.books.user)
+    refused = K.click(card, "Save rule", desk.person, desk.services)
+    assert not refused.done and refused.message.startswith("Your role does not allow you to create bank rules")
+    assert desk.services.done == []
+    world.grant_permission("PARENT", "BOOKS", "bank.rule_create")
     assert K.click(card, "Save rule", desk.person, desk.services).done
+    assert desk.services.done[0]["history"] == "Drafted by the assistant from the chat"
+
+
+def test_the_bank_line_and_capture_inbox_clicks_need_bank_import_edit_not_import_run(world):
+    desk = Desk(world)
+    world.remove_permission("PARENT", "BOOKS", "bank.import_edit")
+    world.grant_permission("PARENT", "BOOKS", "import.run")          # the old stand-in code no longer opens them
+    card, _ = desk.card("propose_send_to_capture_inbox", {"note": "the fuel receipts"},
+                        typed=("send the fuel receipts to the capture inbox",))
+    refused = K.click(card, "Send", desk.person, desk.services)
+    assert not refused.done and desk.services.done == []
+    world.grant_permission("PARENT", "BOOKS", "bank.import_edit")
+    assert K.click(card, "Send", desk.person, desk.services).done
     assert desk.services.done[0]["history"] == "Drafted by the assistant from the chat"
 
 

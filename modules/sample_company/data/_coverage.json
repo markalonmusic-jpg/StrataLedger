@@ -1,0 +1,1133 @@
+[
+ {
+  "record_type": "companies",
+  "count": 3,
+  "sources": [
+   "ui/co-data.js"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "people",
+  "count": 17,
+  "sources": [
+   "ui/co-data.js",
+   "ui/users.js",
+   "ui/sl-lists.js",
+   "pages/trial-balance.js (people)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "accounts",
+  "count": 38,
+  "sources": [
+   "pages/trial-balance.js",
+   "pages/journal-entries.js",
+   "pages/gl-detail.js",
+   "pages/je-new.1.js",
+   "pages/g2-ledger.js (fixtures)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "opening_balances",
+  "count": 36,
+  "sources": [
+   "pages/trial-balance.js",
+   "pages/journal-entries.js",
+   "pages/gl-detail.js",
+   "pages/je-new.1.js",
+   "pages/g2-ledger.js (fixtures)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "journal_entries",
+  "count": 32,
+  "sources": [
+   "pages/trial-balance.js",
+   "pages/journal-entries.js",
+   "pages/gl-detail.js",
+   "pages/je-new.1.js",
+   "pages/g2-ledger.js (fixtures)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "periods",
+  "count": 3,
+  "sources": [
+   "pages/trial-balance.js",
+   "pages/journal-entries.js",
+   "pages/gl-detail.js",
+   "pages/je-new.1.js",
+   "pages/g2-ledger.js (fixtures)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "ledger_people",
+  "count": 6,
+  "sources": [
+   "pages/trial-balance.js"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "customers",
+  "count": 10,
+  "sources": [
+   "pages/customer-data.js",
+   "customers.html"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "customer_invoices",
+  "count": 26,
+  "sources": [
+   "pages/customer-data.js",
+   "customers.html"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "vendors",
+  "count": 13,
+  "sources": [
+   "vendors.html"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "payment_terms",
+  "count": 6,
+  "sources": [
+   "payment-terms.html"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "jobs",
+  "count": 10,
+  "sources": [
+   "jobs.html",
+   "pages/jobs.1.js"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "items",
+  "count": 12,
+  "sources": [
+   "pages/inventory.js",
+   "ui/sl-lists.js (MAT)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "units",
+  "count": 10,
+  "sources": [
+   "ui/sl-lists.js"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "cost_codes",
+  "count": 27,
+  "sources": [
+   "pages/cost-codes.1.js",
+   "ui/sl-lists.js (CC)"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "dimensions",
+  "count": 13,
+  "sources": [
+   "pages/dimensions.1.js"
+  ],
+  "extracted": true
+ },
+ {
+  "record_type": "list page ai_mode_active.html",
+  "count": 4,
+  "sources": [
+   "ai_mode_active.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Measure",
+   "October",
+   "Target"
+  ]
+ },
+ {
+  "record_type": "list page ap-aging.html",
+  "count": 7,
+  "sources": [
+   "ap-aging.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Vendor",
+   "Current",
+   "1–30",
+   "31–60",
+   "61–90",
+   "Over 90",
+   "Total"
+  ]
+ },
+ {
+  "record_type": "list page approvers.html",
+  "count": 23,
+  "sources": [
+   "approvers.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Kind of work",
+   "Console",
+   "Required",
+   "Approved by",
+   "Extra approver over",
+   "Last changed",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page ar-aging.html",
+  "count": 7,
+  "sources": [
+   "ar-aging.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Customer",
+   "Current",
+   "1–30",
+   "31–60",
+   "61–90",
+   "Over 90",
+   "Total"
+  ]
+ },
+ {
+  "record_type": "list page assets.html",
+  "count": 4,
+  "sources": [
+   "assets.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Asset",
+   "Class",
+   "In service",
+   "Cost",
+   "Accumulated depreciation",
+   "Net book value",
+   "Method",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page backups.html",
+  "count": 5,
+  "sources": [
+   "backups.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "When",
+   "How",
+   "By",
+   "Size",
+   "Result"
+  ]
+ },
+ {
+  "record_type": "list page bank-account.html",
+  "count": 19,
+  "sources": [
+   "bank-account.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Date",
+   "Type",
+   "Ref no.",
+   "Payee",
+   "Memo",
+   "Payment",
+   "Deposit",
+   "Balance"
+  ]
+ },
+ {
+  "record_type": "list page bank-accounts.html",
+  "count": 4,
+  "sources": [
+   "bank-accounts.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Account",
+   "Number",
+   "Book balance",
+   "Reconciled through",
+   "Notes",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page bank-rec.html",
+  "count": 14,
+  "sources": [
+   "bank-rec.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Date",
+   "Type",
+   "Ref no.",
+   "Payee",
+   "Memo",
+   "Payment",
+   "Deposit"
+  ]
+ },
+ {
+  "record_type": "list page bill-new.html",
+  "count": 5,
+  "sources": [
+   "bill-new.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Description",
+   "GL account",
+   "Job",
+   "Cost code",
+   "Qty",
+   "Billed price",
+   "Amount At PO price on PO lines"
+  ]
+ },
+ {
+  "record_type": "list page bills.html",
+  "count": 12,
+  "sources": [
+   "bills.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Code",
+   "Vendor",
+   "Voucher #",
+   "Bill no. and date",
+   "Job",
+   "Due",
+   "Amount",
+   "Review"
+  ]
+ },
+ {
+  "record_type": "list page capture-inbox.html",
+  "count": 9,
+  "sources": [
+   "capture-inbox.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Sender",
+   "Received",
+   "Type",
+   "Sent to",
+   "Job",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page case-settings.html",
+  "count": 4,
+  "sources": [
+   "case-settings.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Type",
+   "Default owner",
+   "Due"
+  ]
+ },
+ {
+  "record_type": "list page cases.html",
+  "count": 7,
+  "sources": [
+   "cases.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Case",
+   "Customer",
+   "Job",
+   "Type",
+   "Priority",
+   "Owner",
+   "Opened",
+   "Due"
+  ]
+ },
+ {
+  "record_type": "list page change-order.html",
+  "count": 5,
+  "sources": [
+   "change-order.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "When",
+   "Who",
+   "What"
+  ]
+ },
+ {
+  "record_type": "list page chart-of-accounts.html",
+  "count": 61,
+  "sources": [
+   "chart-of-accounts.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Account",
+   "Type",
+   "Normal balance",
+   "Controlled type",
+   "Balance 11/12/2026",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page close.html",
+  "count": 12,
+  "sources": [
+   "close.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Account and compared with",
+   "Other balance",
+   "GL balance",
+   "Reconciling items",
+   "Unexplained",
+   "Status",
+   "Prepared and reviewed"
+  ]
+ },
+ {
+  "record_type": "list page company.html",
+  "count": 6,
+  "sources": [
+   "company.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Document",
+   "Prefix",
+   "Next number",
+   "Example"
+  ]
+ },
+ {
+  "record_type": "list page contract-cancel.html",
+  "count": 4,
+  "sources": [
+   "contract-cancel.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Action",
+   "Account",
+   "Debit",
+   "Credit"
+  ]
+ },
+ {
+  "record_type": "list page contract-templates.html",
+  "count": 5,
+  "sources": [
+   "contract-templates.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Template",
+   "Service types",
+   "Status",
+   "Contracts",
+   "Last changed",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page contracts.html",
+  "count": 4,
+  "sources": [
+   "contracts.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Lead",
+   "Customer",
+   "Rev",
+   "Price",
+   "Sent",
+   "Valid until",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page cost-detail.html",
+  "count": 19,
+  "sources": [
+   "cost-detail.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Date",
+   "Type",
+   "Source",
+   "Description",
+   "Cost code",
+   "Amount"
+  ]
+ },
+ {
+  "record_type": "list page credit-memo.html",
+  "count": 3,
+  "sources": [
+   "credit-memo.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "GL Account",
+   "Job / Cost code",
+   "Description / Memo",
+   "Amount"
+  ]
+ },
+ {
+  "record_type": "list page crm-alerts.html",
+  "count": 7,
+  "sources": [
+   "crm-alerts.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Day",
+   "Open",
+   "From",
+   "To"
+  ]
+ },
+ {
+  "record_type": "list page crm-fields.html",
+  "count": 4,
+  "sources": [
+   "crm-fields.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Service type",
+   "Pipeline",
+   "Active custom fields"
+  ]
+ },
+ {
+  "record_type": "list page csv-import.html",
+  "count": 6,
+  "sources": [
+   "csv-import.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "File",
+   "Type",
+   "Size",
+   "Imported by",
+   "Approved by",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page deliveries.html",
+  "count": 10,
+  "sources": [
+   "deliveries.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Vendor and date",
+   "What",
+   "Deliver to",
+   "Job",
+   "Purchase order",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page email-log.html",
+  "count": 7,
+  "sources": [
+   "email-log.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Sent",
+   "To",
+   "Subject",
+   "Notice",
+   "Result",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page erp-settings.html",
+  "count": 6,
+  "sources": [
+   "erp-settings.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Item",
+   "Unit",
+   "Rate"
+  ]
+ },
+ {
+  "record_type": "list page estimates.html",
+  "count": 7,
+  "sources": [
+   "estimates.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Lead and revision",
+   "Estimator",
+   "Price",
+   "Margin",
+   "Step",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page field-daily-log.html",
+  "count": 5,
+  "sources": [
+   "field-daily-log.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Date and time",
+   "Type",
+   "Stage › Phase › Task",
+   "What happened",
+   "Quantity and progress",
+   "By"
+  ]
+ },
+ {
+  "record_type": "list page field-material-requests.html",
+  "count": 9,
+  "sources": [
+   "field-material-requests.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Request",
+   "Items",
+   "Needed by",
+   "Status",
+   "Requested by",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page intercompany.html",
+  "count": 13,
+  "sources": [
+   "intercompany.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Account",
+   "Debit",
+   "Credit"
+  ]
+ },
+ {
+  "record_type": "list page inventory-item.html",
+  "count": 14,
+  "sources": [
+   "inventory-item.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Serial number",
+   "Location",
+   "Received",
+   "Status"
+  ]
+ },
+ {
+  "record_type": "list page inventory.html",
+  "count": 5,
+  "sources": [
+   "inventory.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Item and SKU",
+   "On hand",
+   "Reserved",
+   "Available",
+   "Unit",
+   "Average cost",
+   "Value",
+   "Status"
+  ]
+ },
+ {
+  "record_type": "list page invoice.html",
+  "count": 3,
+  "sources": [
+   "invoice.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Account",
+   "Description",
+   "Debit",
+   "Credit"
+  ]
+ },
+ {
+  "record_type": "list page invoices.html",
+  "count": 23,
+  "sources": [
+   "invoices.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Invoice",
+   "Customer",
+   "Job",
+   "Description",
+   "Terms",
+   "Amount",
+   "Due",
+   "Open"
+  ]
+ },
+ {
+  "record_type": "list page job-detail.html",
+  "count": 10,
+  "sources": [
+   "job-detail.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Item",
+   "Needed (estimate)",
+   "Ordered",
+   "Received on site",
+   "Pulled from warehouse",
+   "Returned",
+   "Still to come"
+  ]
+ },
+ {
+  "record_type": "list page journal-entries.html",
+  "count": 5,
+  "sources": [
+   "journal-entries.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Status",
+   "Entry",
+   "Amount",
+   "By",
+   "What is needed",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page loan.html",
+  "count": 60,
+  "sources": [
+   "loan.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "No.",
+   "Due",
+   "Payment",
+   "Interest",
+   "Principal",
+   "Balance after",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page opening-balances.html",
+  "count": 33,
+  "sources": [
+   "opening-balances.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Account",
+   "Debit",
+   "Credit"
+  ]
+ },
+ {
+  "record_type": "list page operating-plan.html",
+  "count": 4,
+  "sources": [
+   "operating-plan.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Version",
+   "Fiscal year",
+   "Source",
+   "Revenue",
+   "Net income",
+   "Status",
+   "Updated",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page pay-run-complete.html",
+  "count": 8,
+  "sources": [
+   "pay-run-complete.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Vendor",
+   "Voucher #",
+   "Bill #",
+   "Amount",
+   "Method",
+   "Date paid",
+   "Reference",
+   "Status"
+  ]
+ },
+ {
+  "record_type": "list page pay-run.html",
+  "count": 5,
+  "sources": [
+   "pay-run.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Vendor",
+   "Voucher #",
+   "Bill #",
+   "Job",
+   "Method",
+   "Amount",
+   "Status"
+  ]
+ },
+ {
+  "record_type": "list page payapps.html",
+  "count": 13,
+  "sources": [
+   "payapps.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Pay app",
+   "Customer",
+   "Period to",
+   "Net due",
+   "Status",
+   "With",
+   "Revisions",
+   "Last sent"
+  ]
+ },
+ {
+  "record_type": "list page payments.html",
+  "count": 6,
+  "sources": [
+   "payments.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Date paid",
+   "Customer",
+   "Reference",
+   "Applied to",
+   "Amount",
+   "Applied",
+   "Unapplied",
+   "Deposit"
+  ]
+ },
+ {
+  "record_type": "list page payroll.html",
+  "count": 3,
+  "sources": [
+   "payroll.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Pay period",
+   "Source and entry",
+   "Employees",
+   "Hours",
+   "Wages and burden",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page playbook-page.html",
+  "count": 3,
+  "sources": [
+   "playbook-page.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Material",
+   "Preferred vendor",
+   "Terms"
+  ]
+ },
+ {
+  "record_type": "list page playbook-rules.html",
+  "count": 10,
+  "sources": [
+   "playbook-rules.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "When → then",
+   "Area",
+   "Made by",
+   "Used",
+   "Overridden",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page playbook.html",
+  "count": 15,
+  "sources": [
+   "playbook.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Page",
+   "Playbook",
+   "Area",
+   "Owner",
+   "Last reviewed",
+   "Status",
+   "Assistant",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page pm-home.html",
+  "count": 6,
+  "sources": [
+   "pm-home.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Job",
+   "Stage",
+   "Days in stage",
+   "Schedule",
+   "Next step"
+  ]
+ },
+ {
+  "record_type": "list page profile.html",
+  "count": 5,
+  "sources": [
+   "profile.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "When",
+   "What happened",
+   "Where",
+   "Result"
+  ]
+ },
+ {
+  "record_type": "list page pull-tickets.html",
+  "count": 9,
+  "sources": [
+   "pull-tickets.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Ticket",
+   "Job",
+   "Needed by",
+   "Requested by",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page purchase-orders.html",
+  "count": 11,
+  "sources": [
+   "purchase-orders.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Purchase order",
+   "Type",
+   "Vendor",
+   "Job",
+   "Expected",
+   "Total",
+   "Received",
+   "Billed"
+  ]
+ },
+ {
+  "record_type": "list page settings.html",
+  "count": 5,
+  "sources": [
+   "settings.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Vendor kind",
+   "W-9",
+   "Certificate of insurance",
+   "Contractor licence",
+   "Lien waiver template",
+   "Signed subcontract"
+  ]
+ },
+ {
+  "record_type": "list page system-accounts.html",
+  "count": 10,
+  "sources": [
+   "system-accounts.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Used for",
+   "Account",
+   "Posted by",
+   "Rule"
+  ]
+ },
+ {
+  "record_type": "list page tax-rates.html",
+  "count": 5,
+  "sources": [
+   "tax-rates.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Rate",
+   "Rate %",
+   "Pay to",
+   "Taxes",
+   "Effective",
+   "Collected, not paid",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page users.html",
+  "count": 20,
+  "sources": [
+   "users.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Permission",
+   "Admin",
+   "Controller",
+   "Payables",
+   "Receivables",
+   "Sales mgr",
+   "Sales rep",
+   "Estimator"
+  ]
+ },
+ {
+  "record_type": "list page vendor-detail.html",
+  "count": 4,
+  "sources": [
+   "vendor-detail.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Document",
+   "Required for",
+   "Number or policy",
+   "Issued",
+   "Expires",
+   "Status",
+   "File"
+  ]
+ },
+ {
+  "record_type": "list page vendor-new.html",
+  "count": 3,
+  "sources": [
+   "vendor-new.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Document",
+   "Required for",
+   "Number or policy",
+   "Expires",
+   "Status"
+  ]
+ },
+ {
+  "record_type": "list page vendor-refund.html",
+  "count": 3,
+  "sources": [
+   "vendor-refund.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "GL Account",
+   "Job / Cost code",
+   "Description / Memo",
+   "Amount"
+  ]
+ }
+]

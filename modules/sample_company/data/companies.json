@@ -1,0 +1,17 @@
+[
+ {
+  "code": "WSB",
+  "name": "Westline Solar & Build",
+  "parent": null
+ },
+ {
+  "code": "WSBAZ",
+  "name": "Westline Arizona LLC",
+  "parent": "WSB"
+ },
+ {
+  "code": "WEQ",
+  "name": "Westline Equipment Co.",
+  "parent": "WSB"
+ }
+]

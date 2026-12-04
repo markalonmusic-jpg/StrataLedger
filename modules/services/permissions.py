@@ -29,6 +29,10 @@ PERMISSIONS = {
     "bank.feed": Permission("Banking", "Import statements, match, categorize, exclude and unmatch bank lines", False),
     "bank.reconcile": Permission("Banking", "Reconcile a bank or card account", False),
     "bank.unreconcile": Permission("Banking", "Undo the latest bank reconciliation (reason required)", True),
+    # Services-only boundary B1 (owner 2026-12-03 18:05). Both are a person's click, never the assistant's own write.
+    "bank.rule_create": Permission("Banking", "Create bank rules", False),
+    "bank.import_edit": Permission("Banking", "Edit or delete imported bank lines, and send items to the Capture inbox",
+                                   False),
     # Ledger
     "je.create": Permission("Ledger", "Create journal entries", False),
     "je.post": Permission("Ledger", "Post journal entries", False),
@@ -50,6 +54,8 @@ PERMISSIONS = {
     "bill.approve": Permission("Vendors / AP", "Approve vendor bills", True),
     "bill.override_match": Permission("Vendors / AP", "Override a purchase order match exception", True),
     "bill.void": Permission("Vendors / AP", "Void vendor bills", False),
+    "waiver.save": Permission("Vendors / AP", "Save lien waivers and sub draws", False),
+    "vendor_document.save": Permission("Vendors / AP", "Save vendor documents (insurance, licences, W-9s)", False),
     "payment.make": Permission("Vendors / AP", "Pay vendor bills", False),
     "payment.approve": Permission("Vendors / AP", "Approve payments", True),
     "payment.release_hold": Permission("Vendors / AP", "Release a compliance hold on payment", True),
@@ -103,6 +109,9 @@ PERMISSIONS = {
     "report.financial": Permission("Reports", "Run financial reports", False),
     "report.job_cost": Permission("Reports", "Run job cost reports", False),
     "report.export": Permission("Reports", "Export reports", False),
+    # The report contract's money gate (docs/contracts/reports.md 4.5) and the assistant's money fields: a person
+    # without it sees no amounts. Default roles follow the owner's 11/14 rule (docs/role_templates.md).
+    "money.view": Permission("Reports", "See money amounts in reports and lists", False),
     # AI
     "ai.use": Permission("AI", "Open and use the AI Copilot", False),
     "ai.settings": Permission("AI", "Change AI keys, data sharing and budget", False),
@@ -110,6 +119,8 @@ PERMISSIONS = {
     "capture.draft": Permission("AI", "Write Capture inbox drafts", False),
     # Owner 2026-11-13: a per-user switch an Admin or the Master turns on; no role template holds it.
     "playbook.rules": Permission("AI", "Create and change Playbook rules", False),
+    # The assistant's Playbook read (menu item read_playbook_page); it replaces the ai.use stand-in.
+    "playbook.view": Permission("AI", "View Playbook pages", False),
     # Audit
     "audit.view": Permission("Audit", "View the audit trail", True),
     "ledger.verify": Permission("Audit", "Verify ledger integrity", True),
@@ -126,6 +137,8 @@ AGENT_ALLOWED = frozenset({
     "asset.view", "loan.view",
     # every report.* code except report.export
     "report.financial", "report.job_cost",
+    # the assistant reads money fields and Playbook pages only when the person it runs as may (B1)
+    "money.view", "playbook.view",
     # drafting only; agents never approve, post, void or change settings. The four create codes (invoice, bill,
     # journal entry, credit memo) came off (owner 2026-12-01 20:40): the assistant writes Capture inbox drafts only.
     "ai.use", "import.run", "capture.draft",
