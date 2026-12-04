@@ -287,13 +287,27 @@ def recover_master(master_db_path, code, new_password, *, machine_wrap=None):
         _record_failure(master_db_path, "Recovery failed", recovery=True)
         raise AuthenticationError("The recovery code is not valid")
     new_code = passwords.generate_recovery_code()
-    with write_transaction(master_db_path, _Actor(master["user_id"])) as conn:
-        apply_new_password(conn, master["user_id"], passwords.hash_password(new_password))
-        opened, here = _replace_code(conn, master["user_id"], code, new_code, machine_wrap)
-        conn.execute("DELETE FROM login_throttle WHERE throttle_key = ?", (RECOVERY_KEY,))
-        clear_throttle(conn, master["username"])
-        _insert_event(conn, "Master recovered", username=master["username"], user_id=master["user_id"],
-                      actor_user_id=master["user_id"])
+    new_code_hash = passwords.hash_recovery_code(new_code)
+    password_hash = passwords.hash_password(new_password)
+    try:
+        with write_transaction(master_db_path, _Actor(master["user_id"])) as conn:
+            # Use the code up first, in this transaction: only the hash that was verified above may be replaced.
+            # Another recovery that committed since then changed it, so this one matches no row and is refused
+            # with everything rolled back (Codex review 2026-12-04, P1).
+            used = conn.execute("UPDATE master_recovery SET code_hash = ?, created_at = ? "
+                                "WHERE id = 1 AND code_hash = ?",
+                                (new_code_hash, _iso(_now()), stored["code_hash"])).rowcount
+            if used != 1:
+                raise _CodeAlreadyUsed()
+            apply_new_password(conn, master["user_id"], password_hash)
+            opened, here = _replace_code(conn, master["user_id"], code, new_code, machine_wrap, store_hash=False)
+            conn.execute("DELETE FROM login_throttle WHERE throttle_key = ?", (RECOVERY_KEY,))
+            clear_throttle(conn, master["username"])
+            _insert_event(conn, "Master recovered", username=master["username"], user_id=master["user_id"],
+                          actor_user_id=master["user_id"])
+    except _CodeAlreadyUsed:
+        _record_failure(master_db_path, "Recovery failed", recovery=True)
+        raise AuthenticationError("The recovery code is not valid") from None
     _logger.warning("Master password recovered with the recovery code: user=%s", master["user_id"])
     if not opened:
         return CodeIssued(new_code, False, LEDGER_KEY_NOT_RESTORED)
@@ -351,10 +365,15 @@ def _set_code_hash(conn, new_code):
                  (passwords.hash_recovery_code(new_code), _iso(_now())))
 
 
-def _replace_code(conn, user_id, old_code, new_code, machine_wrap):
+class _CodeAlreadyUsed(Exception):
+    """recover_master only: the verified code was replaced before its write transaction began (rolls it back)."""
+
+
+def _replace_code(conn, user_id, old_code, new_code, machine_wrap, *, store_hash=True):
     """Inside the caller's master transaction: open the installation key with the old code (or, if that copy is
     damaged, with this computer's DPAPI copy through `machine_wrap`), re-wrap it with the new code (and for this
-    computer when `machine_wrap` is given), and store the new code's hash. Returns (opened, protected_here)."""
+    computer when `machine_wrap` is given), and store the new code's hash unless the caller already has
+    (`store_hash=False`, recover_master). Returns (opened, protected_here)."""
     key = key_store.open_with_recovery_code(conn, old_code)
     if key is None:
         key = key_store.open_with_machine_wrap(conn, machine_wrap)
@@ -366,7 +385,8 @@ def _replace_code(conn, user_id, old_code, new_code, machine_wrap):
         _insert_event(conn, "Installation key rewrapped", user_id=user_id, actor_user_id=user_id)
     else:
         _logger.error("the Master recovery code is valid but neither copy of the ledger key opened")
-    _set_code_hash(conn, new_code)
+    if store_hash:
+        _set_code_hash(conn, new_code)
     return key is not None, here
 
 
