@@ -68,10 +68,17 @@ equals the GL accounts-receivable balance.
 ## Payables
 
 ### INV-AP1. No payment is dated before its bill
-**Rule:** A payment applied to a bill cannot be dated earlier than that bill.
-**Example:** Bill dated 2026-03-10. A payment dated 2026-03-09 is refused; one dated 2026-03-10 is accepted.
+**Rule:** A payment applied to a bill cannot be dated earlier than that bill. A vendor credit (or refund) keeps its own date, but applying
+one to a bill is refused when the application is dated before the bill (owner 2026-11-28; payments keep the rule above). A vendor
+prepayment (deposit) also keeps its own date: the check is on the application date (`payment_allocation.applied_date`), which cannot be
+before the bill date, and a payment applied on its own date before its bill is still refused (owner 2026-12-04). Dates are strict ISO
+(YYYY-MM-DD); anything else is refused, and every check runs before anything is written.
+**Example:** Bill dated 2026-03-10. A payment dated 2026-03-09 is refused; one dated 2026-03-10 is accepted. A $300.00 vendor credit dated
+10/02 can be applied on 10/20 to a bill dated 10/15; an application dated 10/10 is refused. A deposit paid 3/1 is applied on 3/15 to a
+bill dated 3/15 and keeps 3/1; the same deposit applied on 3/14 is refused.
 **Test:** `tests/test_invariant_payment_not_before_bill.py`: a payment one day before the bill date is refused with nothing written, and
-one on the bill date posts.
+one on the bill date posts; a vendor credit dated before the bill applies on a later date and is refused on a date before the bill; the
+3/1 deposit applies on 3/15 keeping its date and is refused on 3/14; a date that is not strict ISO is refused with nothing written.
 
 ## Billing and alerts
 
