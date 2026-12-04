@@ -150,7 +150,7 @@ def authorize_submit(context, document_type, project_id=None, *, record_type=Non
 
 
 def submit_in_transaction(conn, context, document_type, record_type, record_id, amount_cents, *, created_by,
-                          project_id=None, document_digest=None):
+                          project_id=None, document_digest=None, change_json=None):
     """Inside the caller's write transaction: create the Pending request. The caller has called authorize_submit.
 
     A document service uses this so that it reads the document and submits it in one transaction (the digest
@@ -168,11 +168,12 @@ def submit_in_transaction(conn, context, document_type, record_type, record_id, 
     try:
         return conn.execute(
             "INSERT INTO approval_request (document_type, record_type, record_id, amount_cents, policy_id, "
-            "created_by, project_id, chain_json, status, submitted_by, submitted_at, document_digest, agent_run_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?) RETURNING request_id",
+            "created_by, project_id, chain_json, status, submitted_by, submitted_at, document_digest, agent_run_id, "
+            "change_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?) RETURNING request_id",
             (document_type, record_type, record_id, amount_cents, policy_id, created_by, project_id,
              json.dumps(chain), context.user_id, context.now, document_digest,
-             context.agent_run_id if context.origin == "Agent" else None),   # an assistant names its run (G2)
+             context.agent_run_id if context.origin == "Agent" else None,   # an assistant names its run (G2)
+             change_json),
         ).fetchone()[0]
     except sqlite3.IntegrityError as error:
         if "approval_request.record_type" in str(error):
@@ -185,8 +186,12 @@ def reason_text(reason):
     return (reason or "").strip().rstrip(".").strip() or "no reason given"
 
 
-def approve(context, request_id):
-    """Fill this user's slot in the request's open step. Returns the new status."""
+def approve(context, request_id, *, on_approved=None):
+    """Fill this user's slot in the request's open step. Returns the new status.
+
+    on_approved(conn, request_row): a document service's step run inside the same write transaction when this
+    approval completes the request (status Approved), as the approving person (B2 item 4: an approved bank-line change
+    is applied by the approver). If it raises, the approval is rolled back with it."""
     _require_person(context, request_id)
     request = _load_request(context, request_id)
     check_approval_limit(context, request["document_type"], request["amount_cents"], request["project_id"],
@@ -194,7 +199,11 @@ def approve(context, request_id):
                          not_counted=_not_counted(context, request))
     plan = _plan(context, request)
     with write_transaction(context.company_db_path, context) as conn:
-        return _record(conn, context, plan, "Approve", None)
+        status = _record(conn, context, plan, "Approve", None)
+        if status == "Approved" and on_approved is not None:
+            on_approved(conn, conn.execute("SELECT * FROM approval_request WHERE request_id = ?",
+                                           (request_id,)).fetchone())
+        return status
 
 
 def reject(context, request_id, reason):

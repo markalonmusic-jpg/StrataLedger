@@ -97,24 +97,42 @@ DDL_ACTIONS = frozenset(ASSISTANT_DENIED_ACTIONS - {
 
 
 SCHEMA_TABLES = frozenset({"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"})
+# B2 item 1 (owner 12/03 23:40): the Agent's write connection runs only the PRAGMAs on these lists, mirroring the
+# read-only assistant connection's. Read forms (no value): the read list without schema_version (the owner named it as
+# a route to refuse). Argument forms: the same table and index readers. The app sets no PRAGMA on this connection
+# after it is opened (foreign_keys and busy_timeout are set in _configure before the authorizer; a full-suite probe on
+# 2026-12-04 logged no other PRAGMA under the Agent stamp), so no PRAGMA that sets a value is allowed at all.
+AGENT_WRITE_READ_PRAGMAS = frozenset(ASSISTANT_READ_PRAGMAS - {"schema_version"})
+AGENT_WRITE_ARGUMENT_PRAGMAS = ASSISTANT_ARGUMENT_PRAGMAS
+# SQLite's own AUTOINCREMENT bookkeeping does not pass through the authorizer, so refusing these never breaks an
+# insert the Agent may make (a test proves it); a statement naming them does.
+AGENT_WRITE_DENIED_TABLES = frozenset(SCHEMA_TABLES | {"sqlite_sequence"})
 
 
 def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
-    if action in DDL_ACTIONS:
+    if action in DDL_ACTIONS or action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+        return sqlite3.SQLITE_DENY      # ATTACH would reach another file (the master) past every guard in this one
+    if action == sqlite3.SQLITE_PRAGMA:
+        name = (arg1 or "").lower()     # SQLite passes the name as typed: PRAGMA WRITABLE_SCHEMA arrives upper case
+        if arg2 is None and name in AGENT_WRITE_READ_PRAGMAS:
+            return sqlite3.SQLITE_OK
+        if arg2 is not None and name in AGENT_WRITE_ARGUMENT_PRAGMAS:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY      # writable_schema (any form, a read included) and every PRAGMA not listed
+    if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in ASSISTANT_DENIED_FUNCTIONS:
         return sqlite3.SQLITE_DENY
-    if action == sqlite3.SQLITE_PRAGMA and (arg1 or "").lower() == "writable_schema":
-        return sqlite3.SQLITE_DENY      # any value, a read included: it is the door to editing the schema table
     if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE) \
-            and (arg1 or "").lower() in SCHEMA_TABLES:
-        return sqlite3.SQLITE_DENY      # the schema table itself is never written, however it was reached
+            and (arg1 or "").lower() in AGENT_WRITE_DENIED_TABLES:
+        return sqlite3.SQLITE_DENY      # the schema table and the AUTOINCREMENT counters are never written by name
     return sqlite3.SQLITE_OK
 
 
 def refuse_ddl(conn):
-    """Make `conn` refuse every CREATE, DROP and ALTER, `PRAGMA writable_schema` and every write to sqlite_master or
-    sqlite_schema from now on (a statement that tries raises sqlite3's "not
-    authorized"). tx.write_transaction does this for a connection stamped as the assistant, so no service function can
-    change the schema as the assistant, whatever it runs. It replaces any authorizer on the connection."""
+    """Lock the Agent's write connection from now on (a statement that tries raises sqlite3's "not authorized"):
+    every CREATE, DROP and ALTER; ATTACH and DETACH; every PRAGMA not on the allowed lists above (names compared
+    without case); load_extension; and every write naming sqlite_master, sqlite_schema or sqlite_sequence.
+    tx.write_transaction does this for a connection stamped as the assistant, so no service function can do any of it
+    as the assistant, whatever it runs. It replaces any authorizer on the connection."""
     conn.set_authorizer(_refuse_ddl_authorizer)
 ASSISTANT_DENIED_FUNCTIONS = frozenset({"load_extension"})
 

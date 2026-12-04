@@ -65,7 +65,7 @@ from datetime import date
 from modules.services import approvals, hooks, keys, ledger_chain, money, periods
 from modules.services.authz import authorize, deny
 from modules.services.errors import (
-    KeyUnavailableError, NotFoundError, PeriodClosedError, PostingError, ValidationError,
+    AutoPostRefusedError, KeyUnavailableError, NotFoundError, PeriodClosedError, PostingError, ValidationError,
 )
 from modules.services.tx import read_connection, write_transaction
 
@@ -458,9 +458,22 @@ def _without_rounding_line(conn, entry_id, given):
     return given
 
 
+# B2 item 6: what the person sees when a save cancels the entry's approval request (R21).
+APPROVAL_CANCELLED_BY_EDIT = {
+    "Approved": "This entry was approved, but you changed it, so its approval was cancelled. Send it for approval "
+                "again before it posts.",
+    "Pending": "You changed this entry while it was waiting for approval, so that request was cancelled. Send it for "
+               "approval again before it posts.",
+}
+
+
 def update_entry(context, entry_id, *, entry_date=_UNSET, description=_UNSET, reference=_UNSET, source=_UNSET,
                  period_id=None, auto_reverse_date=_UNSET, lines=None):
-    """Change a draft. Fields left out stay as they are; `lines`, when given, replaces all the lines."""
+    """Change a draft. Fields left out stay as they are; `lines`, when given, replaces all the lines.
+
+    Returns {'approval_cancelled', 'message'}: a save that changes the entry cancels its Pending or Approved request
+    in the same transaction (R21; B2 item 6), and `message` is the sentence the screen shows (None when nothing was
+    cancelled). The edited draft needs a new request before it posts."""
     authorize(context, CREATE, record_type="journal_entry", record_id=entry_id)
     with write_transaction(context.company_db_path, context) as conn:
         current = _draft(conn, entry_id)
@@ -499,8 +512,13 @@ def update_entry(context, entry_id, *, entry_date=_UNSET, description=_UNSET, re
             conn.execute("DELETE FROM journal_line WHERE entry_id = ?", (entry_id,))
             _insert_lines(conn, entry_id, cleaned)
         saved = conn.execute("SELECT * FROM journal_entry WHERE entry_id = ?", (entry_id,)).fetchone()
+        message = None
         if _entry_digest(conn, saved) != before:          # R21: only a save that changes the R15 digest cancels
-            approvals.cancel_in_transaction(conn, context, RECORD_TYPE, entry_id)
+            state = approvals.request_state(conn, RECORD_TYPE, entry_id)
+            if approvals.cancel_in_transaction(conn, context, RECORD_TYPE, entry_id):
+                message = APPROVAL_CANCELLED_BY_EDIT.get(state["status"] if state else None,
+                                                         APPROVAL_CANCELLED_BY_EDIT["Pending"])
+    return {"approval_cancelled": message is not None, "message": message}
 
 
 def delete_entry(context, entry_id):
@@ -928,6 +946,155 @@ def post_journal_entry(context, entry_id, *, confirm=False, acknowledge_date_war
             "reversal_entry_id": reversal_id, "reversal_entry_number": reversal_number}
 
 
+# --- The assistant's auto-post (B2 item 2) ----------------------------------------------------------------------
+# Owner 12/01 20:40 (the control), 12/02 14:40 answer 4 (the posting service checks all six itself, inside the save;
+# the AI lane's function is advisory only) and 12/03 03:05 item 7 (with approvals off there is no dollar limit).
+# The six, as planning reads them (12/03 23:55), each refused with its own sentence; a refused entry stays a draft and
+# is listed by assistant_review_list:
+#   1. the company's auto-post control is on;
+#   2. every check passes, with no amber "Check this": the read's checks (reported by the caller; the baseline
+#      stores none on the entry) and the book checks here (every posting check, no date warning, no line to a
+#      controlled account, no approval request waiting or decided);
+#   3. the period is open and not locked (its area or any line's account);
+#   4. the approval matrix would not require approval were a person to post it; with approvals on for this kind of
+#      entry the per-entry limit applies (ai_setting, default $500.00); with approvals off there is no dollar limit;
+#   5. never a payment, pay run or approval (Payment and Payroll sources; imports wait for a person's review too);
+#   6. never a bank or card line: an entry touching a bank or card account's GL account (those post only by exact
+#      match or the company's own rule, origin 'Rule', never as 'Agent').
+AUTO_CONTROL_OFF = "The assistant may not post in this company: the auto-post control is off."
+AUTO_READ_CHECKS = "The read has something to check, so a person reviews it before it posts."
+AUTO_DATE_CHECK = "The entry date needs a person to check it before it posts."
+AUTO_CONTROLLED = "A line goes to a controlled account, so a person reviews it before it posts."
+AUTO_REQUEST = "This entry has an approval request, so a person posts it."
+AUTO_LOCKED = "The period is locked for this entry, so it waits for a person."
+AUTO_NEEDS_APPROVAL = "The approval matrix needs an approver for this entry."
+AUTO_OVER_LIMIT = "The amount is over the assistant's posting limit."
+AUTO_PAYMENT = "The assistant never posts a payment, a pay run or an import; a person posts it."
+AUTO_BANK = "A bank or card line is never posted by the assistant; its coding waits for a person."
+AUTO_NOT_AGENT = "Only the assistant's own entry can be auto-posted; a person posts this entry from Journal entries."
+AUTO_ADDON = "An add-on is turned on in this company, so a person posts this entry (add-ons don't run for the assistant)."
+
+
+def _addons_enabled(conn):
+    return conn.execute("SELECT 1 FROM company_addon WHERE enabled = 1 LIMIT 1").fetchone() is not None
+AUTO_POST_SOURCES_REFUSED = ("Payment", "Payroll", "Import")
+
+
+def approvals_on_for(conn, entry, settings):
+    """Is approval switched on for this kind of entry (the matrix's toggle), whatever the amount? Manual entries:
+    manual_entry_approval. A document source: its document type's requires_approval. Other sources: no toggle."""
+    if entry["source"] in MANUAL_SOURCES:
+        return bool(settings is not None and settings["manual_entry_approval"])
+    document_type = DOCUMENT_APPROVAL_TYPES.get(entry["source"])
+    if document_type is None:
+        return False
+    row = conn.execute("SELECT requires_approval FROM document_approval_setting WHERE document_type = ?",
+                       (document_type,)).fetchone()
+    return bool(row is not None and row["requires_approval"])
+
+
+def auto_post_refusal(conn, entry, period_id, rows, debits, overrides, *, today):
+    """The first of the six checks this entry fails, as a sentence, or None when the assistant may post it. Reads only;
+    the caller has run _postable (balance, accounts, closed period). Check 2's read part is the caller's."""
+    ai = conn.execute("SELECT assistant_auto_post, assistant_auto_post_limit_cents FROM ai_setting WHERE id = 1"
+                      ).fetchone()
+    if ai is None or not ai["assistant_auto_post"]:                                         # 1
+        return AUTO_CONTROL_OFF
+    if entry["origin"] != "Agent":
+        return AUTO_NOT_AGENT
+    if _addons_enabled(conn):          # HA1: add-ons hear of every posted entry, and they never run for the assistant
+        return AUTO_ADDON
+    if entry["source"] in AUTO_POST_SOURCES_REFUSED:                                         # 5
+        return AUTO_PAYMENT
+    if conn.execute("SELECT 1 FROM journal_line AS l JOIN bank_account AS b ON b.account_id = l.account_id "
+                    "WHERE l.entry_id = ? LIMIT 1", (entry["entry_id"],)).fetchone():       # 6
+        return AUTO_BANK
+    if overrides:            # a manual line to a controlled account (A5): a person's override, never the assistant's
+        return AUTO_CONTROLLED                                                               # 2 (books)
+    if [w for w in periods.entry_date_warnings(conn, entry["entry_date"], today) if w["code"] in ("future", "past")]:
+        return AUTO_DATE_CHECK                                                               # 2 (books)
+    if approvals.request_state(conn, RECORD_TYPE, entry["entry_id"]) is not None:          # 2 (books)
+        return AUTO_REQUEST
+    locked = conn.execute(
+        "SELECT 1 FROM period_lock WHERE period_id = ? AND unlocked_at IS NULL AND ((kind = 'Area' AND area_code = ?) "
+        "OR (kind = 'Account' AND account_id IN (SELECT account_id FROM journal_line WHERE entry_id = ?))) LIMIT 1",
+        (period_id, entry["lock_area_code"], entry["entry_id"])).fetchone()
+    if locked:                                                                               # 3
+        return AUTO_LOCKED
+    settings = _settings(conn)
+    as_a_person = dict(entry, origin="Human")       # the matrix as it would apply had a person made the entry
+    if approval_document_type(conn, as_a_person, settings, debits) is not None:             # 4
+        return AUTO_NEEDS_APPROVAL
+    if approvals_on_for(conn, entry, settings) and debits > ai["assistant_auto_post_limit_cents"]:
+        return AUTO_OVER_LIMIT                                                               # 4 (approvals on)
+    return None
+
+
+def auto_post_entry(context, entry_id, *, read_checks_passed=False):
+    """The assistant posts its own draft by itself (the auto-post control). Returns post_journal_entry's dict.
+
+    Only an Agent context (the person's as_agent), and only when that person's roles hold je.post. Every posting
+    check runs again, then the six auto-post checks, in ONE write transaction; the first failure raises
+    AutoPostRefusedError (or the posting check's own error) and nothing changes: the entry stays a draft for a
+    person. `read_checks_passed` must be exactly True: the read had no "Check this" at all (check 2). The entry posts
+    as the assistant's (origin Agent, posted_by the person, no approver), which the review list shows as "Posted by
+    assistant"; the baseline's Agent post guards stand behind this."""
+    if context.origin != "Agent":
+        raise ValidationError(AUTO_NOT_AGENT)
+    authorize(context, POST, record_type=RECORD_TYPE, record_id=entry_id, agent_auto_post=True)
+    company_code = _company_code(context)
+    with write_transaction(context.company_db_path, context) as conn:
+        entry, period, rows, debits, overrides = _postable(conn, entry_id)
+        period_id = periods.resolve_entry_period(conn, entry["entry_date"], entry["period_id"])
+        reason = auto_post_refusal(conn, entry, period_id, rows, debits, overrides, today=context.today)
+        if reason is None and read_checks_passed is not True:
+            reason = AUTO_READ_CHECKS
+        if reason is not None:
+            raise AutoPostRefusedError(reason)
+        key_id, key = _active_key(conn, context)
+        number = _seal_and_post(conn, context, entry_id, company_code, key_id, key)
+        reversal_id = reversal_number = None
+        if entry["auto_reverse_date"] is not None:
+            reversal_id = _insert_reversal(conn, context, entry, number, "Accrual reversal",
+                                           entry_date=entry["auto_reverse_date"],
+                                           period_id=_auto_reversal_period(conn, entry["auto_reverse_date"]),
+                                           note=None, origin="System")
+            reversal_number = _seal_and_post(conn, context, reversal_id, company_code, key_id, key)
+    return {"entry_id": entry_id, "entry_number": number, "warnings": [],
+            "reversal_entry_id": reversal_id, "reversal_entry_number": reversal_number}
+
+
+def assistant_review_list(context):
+    """The assistant's entries for a person to look over: {'posted': [...], 'waiting': [...]}, oldest first.
+
+    posted: entries the assistant posted by itself ("Posted by assistant": origin Agent, posted, no approver).
+    waiting: its drafts, each with `reason`, the first auto-post check it fails now (None: it would pass the book
+    checks; the read's own checks are not stored, so a person still looks)."""
+    authorize(context, VIEW, record_type=RECORD_TYPE)
+    conn = read_connection(context.company_db_path)
+    try:
+        posted = [dict(r) for r in conn.execute(
+            "SELECT * FROM journal_entry WHERE origin = 'Agent' AND is_posted = 1 AND approved_by IS NULL "
+            "ORDER BY entry_id")]
+        waiting = []
+        for row in conn.execute("SELECT * FROM journal_entry WHERE origin = 'Agent' AND is_posted = 0 "
+                                "ORDER BY entry_id").fetchall():
+            entry = dict(row)
+            try:
+                _, _, rows, debits, overrides = _postable(conn, entry["entry_id"])
+                period_id = periods.resolve_entry_period(conn, entry["entry_date"], entry["period_id"])
+                entry["reason"] = auto_post_refusal(conn, row, period_id, rows, debits, overrides,
+                                                    today=context.today)
+            except (PostingError, PeriodClosedError, ValidationError, NotFoundError) as error:
+                entry["reason"] = str(error)
+            waiting.append(entry)
+    finally:
+        conn.close()
+    for entry in posted + waiting:
+        entry["display_description"] = display_description(entry)
+    return {"posted": posted, "waiting": waiting}
+
+
 def _date_warnings(conn, entry_date, context, acknowledged):
     """L6 warnings for a Human-origin post; raises DateWarningsError until they are acknowledged."""
     warnings = [w for w in periods.entry_date_warnings(conn, entry_date, context.today)
@@ -968,7 +1135,10 @@ def _seal_and_post(conn, context, entry_id, company_code, key_id, key, approved_
 
 def _fire_posted(conn, context, header, number, sealed_lines):
     """HA1: enabled add-ons hear of every posted entry, inside this transaction (an add-on error rolls it back,
-    HA2); a Void reversal also tells them which entry it voided."""
+    HA2); a Void reversal also tells them which entry it voided. The assistant's auto-post (B2) runs only while no
+    add-on is enabled (auto_post_refusal), so there is no one to tell; with one enabled, hooks.fire still refuses."""
+    if context.origin == "Agent" and not _addons_enabled(conn):
+        return
     hooks.fire(conn, context, "entry.posted", {
         "entry_id": header["entry_id"], "entry_number": number, "entry_date": header["entry_date"],
         "source": header["source"], "origin": header["origin"], "reverses_entry_id": header["reverses_entry_id"],

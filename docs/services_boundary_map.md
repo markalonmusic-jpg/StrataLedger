@@ -131,3 +131,19 @@ Exists / partly / not.
   exists for imports into staging, so they were left alone.
 - The wave 1 cards (waiver, sub draw, vendor document) live on `ai/step7-wave1`. When that branch merges, its stand-ins
   move to `waiver.save` and `vendor_document.save` (registered by B1) in the same way the cards on `main` moved.
+
+## 6. B2 built (build prompt B2, branch `phase6/services-b2` from `c45e1ba`)
+
+Plan: owner decisions entries 12/01 20:40, 12/02 14:40, 12/03 03:05, 18:05, 20:00 (open item 7), 23:40 and 23:55.
+Tests: `tests/test_services_b2.py`.
+
+| Item | Where | Notes |
+|---|---|---|
+| Agent write connection allow-list | `modules/database.py` (`_refuse_ddl_authorizer`, `AGENT_WRITE_*`) | ATTACH and DETACH refused; only the read-only connection's PRAGMA lists (without `schema_version`), names compared without case, no PRAGMA that sets a value; no write naming `sqlite_sequence` or the schema tables; `load_extension` refused. A full-suite probe found no PRAGMA the app runs on that connection after it opens. |
+| Six auto-post checks inside the posting service | `ledger.auto_post_entry`, `auto_post_refusal`, `assistant_review_list`; `authz.authorize(..., agent_auto_post=True)` | Agent context only; the person's own roles must hold `je.post`. A refusal raises `AutoPostRefusedError`; the entry stays a draft and the review list names why. An enabled add-on refuses too (add-ons never run for the assistant, HA1). |
+| Import stops at review; accept as the person | new `modules/services/imports.py` | `stage_import` (staging only, 'In review'), `accept_import` (Human only, `import.approve`, approved_by the person). Bank statement files are not staged here. |
+| Approved bank-line change applied by the approver | new `modules/services/bank_lines.py`; `approvals.approve(on_approved=...)`, `submit_in_transaction(change_json=...)` | `request_line_change` files {"old","new"}; `approve_line_change` (Human, `bank.import_edit`) applies it in the approval's own transaction; a line changed since is refused. |
+| Delivery-ticket confirm as the person | new `modules/services/receiving.py` | `confirm_delivery_ticket`: Human, `receiving.jobsite` for the job; Job site goods receipt, received_by the person. No journal entry or PO status yet. |
+| Edit of an approved draft cancels it | `ledger.update_entry` | Returns `{'approval_cancelled', 'message'}`; `APPROVAL_CANCELLED_BY_EDIT` holds the sentences. |
+| Codex approval clear | new `modules/services/ai_settings.py`; `ServiceContext.as_system_for_fail_safe` | Clears `ai_setting.warning_acknowledged_by/_at` (stand-in for the Codex tick until the schema lane's columns), audit-logged; from the assistant's run it is written with origin System, the person and the run id. |
+| `CLAUDE.md` section 0 bullet | `CLAUDE.md` line 31 | "An agent-origin entry that does not auto-post (above) needs one person's OK ..." |

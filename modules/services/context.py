@@ -62,6 +62,15 @@ class ServiceContext:
             raise ValidationError(f"agent_run_id must be a positive whole number; got {agent_run_id!r}")
         return replace(self, origin="Agent", agent_run_id=agent_run_id)
 
+    def as_system_for_fail_safe(self):
+        """B2 item 7: the stamp for a write that can only take a permission away, made while the assistant runs (the
+        Codex approval clear: the assistant's gate finds the Codex tools changed). Origin System, the same person and,
+        from an assistant's context, the same run id, so the audit log names both. Only ai_settings.py calls it (a
+        static test); the baseline refuses every ai_setting write under the Agent stamp itself."""
+        if self.origin not in ("Human", "Agent"):
+            raise ValidationError("Only a person's or the assistant's context makes this write.")
+        return replace(self, origin="System")
+
     def as_import(self):
         """This person's context with origin Import, for an importer saving its entries (section 13, R54)."""
         return self._as("Import")

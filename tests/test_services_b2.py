@@ -1,0 +1,827 @@
+"""Services-only boundary B2: posting and approvals as the person (owner decisions 12/02 14:40, 12/03 03:05, 18:05,
+20:00 open item 7, 23:40 and 23:55; docs/services_boundary_map.md section 4).
+
+1. The Agent's write connection: ATTACH and DETACH refused, only the listed PRAGMAs (case ignored), no write naming
+   sqlite_sequence; AUTOINCREMENT inserts still work; a person's connection is unchanged.
+2. The six auto-post checks inside the posting service (ledger.auto_post_entry), and the review list.
+3. An import the assistant starts stops at review; the accept runs as the person (imports.py).
+4. An approved bank-line change is applied by the approver, from change_json (bank_lines.py).
+5. The delivery-ticket confirm runs as the person (receiving.py).
+6. Editing a draft whose request is Approved cancels it, with a message (ledger.update_entry).
+7. The Codex approval clear goes through the AI settings service, audit-logged (ai_settings.py).
+8. The CLAUDE.md section 0 bullet.
+"""
+import ast
+import dataclasses
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+import modules.database as database
+from modules.services import (
+    ai_settings, approvals, bank_lines, imports, ledger, periods, receiving, tx,
+)
+from modules.services.authz import authorize
+from modules.services.errors import (
+    AutoPostRefusedError, PeriodClosedError, PermissionDeniedError, SaveFailedError, ValidationError,
+)
+from tests import ledger_helpers as lh
+from tests.authz_world import world  # noqa: F401  (fixture)
+from tests.test_ledger_posting import (  # noqa: F401  (fixtures and helpers)
+    NOW, TODAY, A, agent_may_create, entry_row, env, keyed, lines,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+CO = "PARENT"
+
+
+def ctx_of(env, user, origin="Human"):
+    return dataclasses.replace(env.ctx(user, CO, origin), now=NOW, today=TODAY)
+
+
+def person(env):
+    return ctx_of(env, env.user_id)
+
+
+def agent(env, user=None):
+    return ctx_of(env, user or env.user_id, "Agent")
+
+
+def raw(env, sql, params=()):
+    with env._company(CO) as c:
+        return c.execute(sql, params).fetchall()
+
+
+def audit_rows(env, table):
+    return env.rows(CO, "SELECT * FROM audit_log WHERE table_name = ? ORDER BY log_id", (table,))
+
+
+# --- 1. The Agent's write connection --------------------------------------------------------------------------------
+
+def agent_tx(env):
+    return tx.write_transaction(env.path(CO), agent(env))
+
+
+def test_attach_of_the_master_file_is_refused_and_the_master_is_unchanged(env):
+    before = env.master_rows("SELECT * FROM app_user ORDER BY user_id")
+    master = str(env.master).replace("'", "''")
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(f"ATTACH '{master}' AS m")
+            conn.execute("UPDATE m.app_user SET is_master = 1")
+    assert env.master_rows("SELECT * FROM app_user ORDER BY user_id") == before
+
+
+@pytest.mark.parametrize("statement", ["ATTACH ':memory:' AS scratch", "attach database ':memory:' as scratch",
+                                       "DETACH scratch", "DETACH DATABASE main"])
+def test_attach_and_detach_are_refused_in_any_case(env, statement):
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(statement)
+
+
+REFUSED_PRAGMAS = [
+    "PRAGMA ignore_check_constraints = ON", "PRAGMA ignore_check_constraints", "PRAGMA IGNORE_CHECK_CONSTRAINTS = 1",
+    "PRAGMA schema_version", "PRAGMA schema_version = 1", "PRAGMA Schema_Version = 99",
+    "PRAGMA recursive_triggers = ON", "PRAGMA RECURSIVE_TRIGGERS = ON", "PRAGMA recursive_triggers",
+    "PRAGMA trusted_schema = ON", "PRAGMA Trusted_Schema = 1", "PRAGMA trusted_schema",
+    "PRAGMA writable_schema", "PRAGMA WRITABLE_SCHEMA = ON", "PRAGMA Writable_Schema = on",
+    "PRAGMA wRiTaBlE_sChEmA = RESET", "PRAGMA main.WRITABLE_SCHEMA = ON",
+    "PRAGMA foreign_keys = OFF", "PRAGMA FOREIGN_KEYS = 0", "PRAGMA defer_foreign_keys = ON",
+    "PRAGMA journal_mode = DELETE", "PRAGMA query_only = OFF", "PRAGMA busy_timeout = 1",
+    "PRAGMA cell_size_check = OFF", "PRAGMA case_sensitive_like = ON", "PRAGMA user_version = 7",
+]
+
+
+@pytest.mark.parametrize("pragma", REFUSED_PRAGMAS)
+def test_every_pragma_off_the_list_is_refused_in_any_case(env, pragma):
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(pragma)
+
+
+def test_ignore_check_constraints_cannot_open_a_bad_row(env):
+    """The route the 23:40 entry names: with the PRAGMA refused, a CHECK still holds."""
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute("PRAGMA ignore_check_constraints = ON")
+            conn.execute("UPDATE entry_number_sequence SET last_number = -5 WHERE id = 1")
+    assert env.rows(CO, "SELECT last_number FROM entry_number_sequence")[0]["last_number"] == 0
+
+
+ALLOWED_READS = sorted(database.AGENT_WRITE_READ_PRAGMAS)
+ALLOWED_ARGUMENTS = {
+    "table_info": "contact", "table_xinfo": "contact", "index_list": "contact",
+    "index_info": "idx_import_batch_bank_account_id", "index_xinfo": "idx_import_batch_bank_account_id",
+    "foreign_key_list": "contact", "foreign_key_check": "contact", "integrity_check": "1", "quick_check": "1",
+}
+
+
+@pytest.mark.parametrize("name", ALLOWED_READS)
+def test_every_allowed_read_pragma_still_runs(env, name):
+    with agent_tx(env) as conn:
+        conn.execute(f"PRAGMA {name}").fetchall()
+        conn.execute(f"PRAGMA {name.upper()}").fetchall()          # names compare without case
+
+
+@pytest.mark.parametrize("name", sorted(database.AGENT_WRITE_ARGUMENT_PRAGMAS))
+def test_every_allowed_argument_pragma_still_runs(env, name):
+    with agent_tx(env) as conn:
+        conn.execute(f"PRAGMA {name}({ALLOWED_ARGUMENTS[name]})").fetchall()
+
+
+def test_the_argument_list_is_fully_tested():
+    assert set(ALLOWED_ARGUMENTS) == set(database.AGENT_WRITE_ARGUMENT_PRAGMAS)
+
+
+def test_the_allow_list_is_the_read_connections_list_without_schema_version():
+    assert database.AGENT_WRITE_READ_PRAGMAS == database.ASSISTANT_READ_PRAGMAS - {"schema_version"}
+    assert database.AGENT_WRITE_ARGUMENT_PRAGMAS == database.ASSISTANT_ARGUMENT_PRAGMAS
+    for refused in ("writable_schema", "ignore_check_constraints", "schema_version", "recursive_triggers",
+                    "trusted_schema"):
+        assert refused not in database.AGENT_WRITE_READ_PRAGMAS | database.AGENT_WRITE_ARGUMENT_PRAGMAS
+
+
+@pytest.mark.parametrize("statement", [
+    "UPDATE sqlite_sequence SET seq = 0", "DELETE FROM sqlite_sequence",
+    "INSERT INTO sqlite_sequence (name, seq) VALUES ('zz', 1)", "UPDATE SQLITE_SEQUENCE SET seq = 0",
+    "DELETE FROM main.Sqlite_Sequence WHERE name = 'import_batch'",
+])
+def test_no_write_names_sqlite_sequence(env, statement):
+    env.grant_permission(CO, "POSTER", "import.run")
+    imports.stage_import(person(env), "Bills", [{"txn_type": "Bill", "amount_cents": 100}])
+    before = env.rows(CO, "SELECT * FROM sqlite_sequence ORDER BY name")
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute(statement)
+    assert env.rows(CO, "SELECT * FROM sqlite_sequence ORDER BY name") == before
+
+
+def test_the_agent_still_reads_sqlite_sequence(env):
+    with agent_tx(env) as conn:
+        conn.execute("SELECT name, seq FROM sqlite_sequence").fetchall()
+
+
+def test_autoincrement_inserts_the_agent_makes_still_work(env):
+    env.grant_permission(CO, "POSTER", "import.run")
+    def seq(table):
+        rows = env.rows(CO, "SELECT seq FROM sqlite_sequence WHERE name = ?", (table,))
+        return rows[0]["seq"] if rows else 0
+    batch_before, stage_before = seq("import_batch"), seq("staged_transaction")
+    first = imports.stage_import(agent(env), "Bills", [{"txn_type": "Bill", "amount_cents": 100},
+                                                       {"txn_type": "Bill", "amount_cents": 200}])
+    second = imports.stage_import(agent(env), "Bills", [{"txn_type": "Bill", "amount_cents": 300}])
+    assert second == first + 1
+    assert seq("import_batch") == batch_before + 2 and seq("staged_transaction") == stage_before + 3
+
+
+def test_a_persons_connection_is_unchanged(env):
+    with tx.write_transaction(env.path(CO), person(env)) as conn:
+        assert conn.execute("PRAGMA schema_version").fetchone()[0] > 0
+        conn.execute("PRAGMA recursive_triggers")
+        conn.execute("PRAGMA trusted_schema")
+        conn.execute("PRAGMA busy_timeout = 4000")
+        conn.execute("SELECT * FROM sqlite_sequence").fetchall()
+
+
+@pytest.mark.parametrize("action,arg1", [(sqlite3.SQLITE_ATTACH, "x.db"), (sqlite3.SQLITE_DETACH, "m")])
+def test_the_authorizer_alone_denies_attach_and_detach(action, arg1):
+    assert database._refuse_ddl_authorizer(action, arg1, None, None, None) == sqlite3.SQLITE_DENY
+
+
+def test_the_authorizer_alone_compares_pragma_names_without_case():
+    deny = database._refuse_ddl_authorizer
+    assert deny(sqlite3.SQLITE_PRAGMA, "WRITABLE_SCHEMA", "ON", None, None) == sqlite3.SQLITE_DENY
+    assert deny(sqlite3.SQLITE_PRAGMA, "Foreign_Keys", None, None, None) == sqlite3.SQLITE_OK
+    assert deny(sqlite3.SQLITE_PRAGMA, "Foreign_Keys", "OFF", None, None) == sqlite3.SQLITE_DENY
+    assert deny(sqlite3.SQLITE_PRAGMA, "TABLE_INFO", "contact", None, None) == sqlite3.SQLITE_OK
+    assert deny(sqlite3.SQLITE_UPDATE, "SQLITE_SEQUENCE", "seq", "main", None) == sqlite3.SQLITE_DENY
+    assert deny(sqlite3.SQLITE_READ, "sqlite_sequence", "seq", "main", None) == sqlite3.SQLITE_OK
+
+
+# --- 2. The six auto-post checks ------------------------------------------------------------------------------------
+
+def ai(env, *, on=1, limit=50000):
+    raw(env, "UPDATE ai_setting SET assistant_auto_post = ?, assistant_auto_post_limit_cents = ? WHERE id = 1",
+        (on, limit))
+
+
+def company(env, **values):
+    for name, value in values.items():
+        raw(env, f"UPDATE company_settings SET {name} = ? WHERE id = 1", (value,))
+
+
+def agent_draft(env, amount=24000, **kwargs):
+    kwargs.setdefault("entry_date", "2026-03-15")
+    entry_lines = kwargs.pop("entry_lines", None) or lines(env, amount)
+    return ledger.create_entry(agent(env), lines=entry_lines, **kwargs)
+
+
+def auto(env, entry_id, user=None, read_checks_passed=True):
+    return ledger.auto_post_entry(agent(env, user), entry_id, read_checks_passed=read_checks_passed)
+
+
+def refused(env, entry_id, sentence, user=None, error=AutoPostRefusedError, **kwargs):
+    with pytest.raises(error) as caught:
+        auto(env, entry_id, user, **kwargs)
+    if sentence is not None:
+        assert str(caught.value) == sentence
+    row = entry_row(env, entry_id)
+    assert row["is_posted"] == 0 and row["entry_number"] is None              # stays a draft
+    assert env.rows(CO, "SELECT last_number FROM entry_number_sequence")[0]["last_number"] == 0
+    waiting = ledger.assistant_review_list(person(env))["waiting"]
+    assert entry_id in [e["entry_id"] for e in waiting]                       # shows in the review list
+    return caught.value
+
+
+pytestmark_agent = pytest.mark.usefixtures("agent_may_create")
+
+
+@pytestmark_agent
+def test_a_240_entry_with_every_check_passing_posts_by_itself(env):
+    ai(env)
+    entry_id = agent_draft(env, 24000)
+    result = auto(env, entry_id)
+    row = entry_row(env, entry_id)
+    assert result["entry_number"] == 1 and row["is_posted"] == 1
+    assert row["origin"] == "Agent" and row["posted_by"] == env.user_id and row["approved_by"] is None
+    review = ledger.assistant_review_list(person(env))
+    assert [e["entry_id"] for e in review["posted"]] == [entry_id] and review["waiting"] == []
+    post = [r for r in audit_rows(env, "journal_entry") if r["action"] in ("Post", "Update")][-1]
+    assert post["origin"] == "Agent" and post["agent_run_id"] == 1 and post["user_id"] == env.user_id
+
+
+@pytestmark_agent
+def test_check_1_the_control_off_refuses(env):
+    ai(env, on=0)
+    refused(env, agent_draft(env), ledger.AUTO_CONTROL_OFF)
+
+
+@pytestmark_agent
+def test_check_2_a_read_with_something_to_check_refuses(env):
+    ai(env)
+    entry_id = agent_draft(env)
+    refused(env, entry_id, ledger.AUTO_READ_CHECKS, read_checks_passed=False)
+    refused(env, entry_id, ledger.AUTO_READ_CHECKS, read_checks_passed=1)        # exactly True, nothing else
+
+
+@pytestmark_agent
+def test_check_2_a_date_warning_refuses(env):
+    ai(env)
+    refused(env, agent_draft(env, entry_date="2026-06-15"), ledger.AUTO_DATE_CHECK)     # 87 days ahead (30 warn)
+
+
+@pytestmark_agent
+def test_check_2_a_line_to_a_controlled_account_refuses(env):
+    ai(env)
+    entry_lines = lines(env, 24000, debit="ar", debit_extra={"contact_id": env.customer})
+    refused(env, agent_draft(env, entry_lines=entry_lines), ledger.AUTO_CONTROLLED)
+
+
+@pytestmark_agent
+def test_check_2_an_approval_request_refuses(env):
+    ai(env)
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=None)
+    entry_id = agent_draft(env)
+    ledger.submit_entry_for_approval(agent(env), entry_id)
+    refused(env, entry_id, ledger.AUTO_REQUEST)
+
+
+@pytestmark_agent
+def test_check_3_a_closed_period_refuses(env):
+    ai(env)
+    entry_id = agent_draft(env)
+    period_id = entry_row(env, entry_id)["period_id"]
+    with env._company(CO) as c:
+        lh.set_period_closed(c, period_id, True)
+    refused(env, entry_id, None, error=PeriodClosedError)
+
+
+@pytestmark_agent
+@pytest.mark.parametrize("kind", ["Area", "Account"])
+def test_check_3_a_locked_area_or_account_refuses(env, kind):
+    ai(env)
+    entry_id = agent_draft(env)
+    period_id = entry_row(env, entry_id)["period_id"]
+    raw(env, "INSERT INTO period_lock (period_id, kind, area_code, account_id, locked_by, locked_at, lock_reason) "
+             "VALUES (?, ?, ?, ?, 1, ?, 'Locked for the audit')",
+        (period_id, kind, "journal_entries" if kind == "Area" else None, A(env, "cash") if kind == "Account" else None,
+         NOW))
+    refused(env, entry_id, ledger.AUTO_LOCKED)
+
+
+@pytestmark_agent
+def test_check_4_the_matrix_requiring_approval_refuses(env):
+    ai(env)
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=10000)
+    refused(env, agent_draft(env, 24000), ledger.AUTO_NEEDS_APPROVAL)            # $240 over a $100 threshold
+
+
+@pytestmark_agent
+def test_check_4_approvals_on_over_the_limit_refuses(env):
+    """Approvals on (threshold $1,000.00, so the matrix itself would not ask): the $500.00 per-entry limit applies."""
+    ai(env, limit=50000)
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=100000)
+    refused(env, agent_draft(env, 61000), ledger.AUTO_OVER_LIMIT)
+
+
+@pytestmark_agent
+def test_check_4_approvals_on_at_or_under_the_limit_posts(env):
+    ai(env, limit=50000)
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=100000)
+    assert auto(env, agent_draft(env, 50000))["entry_number"] == 1
+
+
+@pytestmark_agent
+def test_check_4_with_approvals_off_the_service_sets_no_dollar_limit(env):
+    """Owner 12/03 03:05 item 7: with approvals off, no dollar limit. The service's own checks pass a $610.00 entry
+    with the limit at $500.00. OWNER? item 1: the baseline trigger journal_entry_post_agent_over_limit still applies
+    the limit whatever the approvals, so the save itself is refused until the schema lane changes the trigger."""
+    ai(env, limit=50000)
+    entry_id = agent_draft(env, 61000)
+    conn = database.get_readonly_connection(env.path(CO))
+    try:
+        entry, _, rows, debits, overrides = ledger._postable(conn, entry_id)
+        assert ledger.auto_post_refusal(conn, entry, entry["period_id"], rows, debits, overrides,
+                                        today=TODAY) is None
+    finally:
+        conn.close()
+    refused(env, entry_id, None, error=SaveFailedError)                    # the baseline's limit (OWNER? item 1)
+
+
+@pytestmark_agent
+def test_check_4_with_approvals_off_a_large_entry_posts_once_the_trigger_allows_it(env):
+    ai(env, limit=10 ** 9)                         # the trigger's limit out of the way: the service adds none of its own
+    assert auto(env, agent_draft(env, 5_000_000))["entry_number"] == 1
+
+
+@pytestmark_agent
+@pytest.mark.parametrize("source", ["Payment", "Payroll", "Import"])
+def test_check_5_never_a_payment_pay_run_or_import(env, source):
+    ai(env)
+    entry_id = agent_draft(env)
+    conn = database.get_readonly_connection(env.path(CO))
+    try:
+        entry, _, rows, debits, overrides = ledger._postable(conn, entry_id)
+        entry = dict(entry, source=source)
+        assert ledger.auto_post_refusal(conn, entry, entry["period_id"], rows, debits, overrides,
+                                        today=TODAY) == ledger.AUTO_PAYMENT
+    finally:
+        conn.close()
+
+
+@pytestmark_agent
+def test_check_5_the_assistant_never_approves(env):
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=None)
+    entry_id = agent_draft(env)
+    request_id = ledger.submit_entry_for_approval(agent(env), entry_id)
+    with pytest.raises(PermissionDeniedError):
+        approvals.approve(agent(env), request_id)
+
+
+@pytestmark_agent
+def test_check_6_a_bank_or_card_line_refuses(env):
+    ai(env)
+    raw(env, "INSERT INTO bank_account (account_id, bank_name) VALUES (?, 'First Bank')", (A(env, "cash"),))
+    refused(env, agent_draft(env), ledger.AUTO_BANK)
+
+
+@pytestmark_agent
+def test_an_enabled_addon_refuses_since_addons_never_run_for_the_assistant(env):
+    ai(env)
+    raw(env, "INSERT INTO company_addon (addon_key, enabled) VALUES ('demo', 1)")
+    refused(env, agent_draft(env), ledger.AUTO_ADDON)
+
+
+@pytestmark_agent
+def test_the_person_must_hold_je_post_themselves(env):
+    ai(env)
+    env.role(CO, "DRAFTER", ["je.create", "ledger.view"])
+    drafter = env.user("drafter")
+    env.grant(drafter, CO, "DRAFTER")
+    entry_id = ledger.create_entry(agent(env, drafter), entry_date="2026-03-15", lines=lines(env, 24000))
+    with pytest.raises(PermissionDeniedError):
+        auto(env, entry_id, user=drafter)
+    assert entry_row(env, entry_id)["is_posted"] == 0
+
+
+@pytestmark_agent
+def test_a_person_cannot_use_the_auto_post_path(env):
+    ai(env)
+    entry_id = agent_draft(env)
+    with pytest.raises(ValidationError):
+        ledger.auto_post_entry(person(env), entry_id, read_checks_passed=True)
+
+
+def test_a_persons_own_entry_is_never_auto_posted(env):
+    ai(env)
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    with pytest.raises(AutoPostRefusedError, match="Only the assistant's own entry"):
+        auto(env, entry_id)
+
+
+def test_the_agent_still_cannot_call_the_persons_posting(env):
+    ai(env)
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    with pytest.raises(PermissionDeniedError):
+        ledger.post_journal_entry(agent(env), entry_id)
+
+
+def test_agent_auto_post_is_only_for_je_post_and_an_agent(env):
+    with pytest.raises(ValueError):
+        authorize(agent(env), "je.create", agent_auto_post=True)
+    with pytest.raises(ValueError):
+        authorize(person(env), "je.post", agent_auto_post=True)
+
+
+def test_only_the_posting_service_passes_agent_auto_post():
+    users = []
+    for path in sorted((ROOT / "modules").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.keyword) and node.arg == "agent_auto_post":
+                users.append(path.relative_to(ROOT).as_posix())
+    assert users == ["modules/services/ledger.py"]
+
+
+@pytestmark_agent
+def test_the_review_list_names_why_each_draft_waits(env):
+    ai(env, on=0)
+    entry_id = agent_draft(env)
+    waiting = ledger.assistant_review_list(person(env))["waiting"]
+    assert [(e["entry_id"], e["reason"]) for e in waiting] == [(entry_id, ledger.AUTO_CONTROL_OFF)]
+
+
+# --- 3. An assistant-started import stops at review ------------------------------------------------------------------
+
+ROWS = [{"txn_type": "Card purchase", "txn_date": "2026-03-10", "vendor_name": "Fuel Co", "amount_cents": 4210}]
+
+
+@pytest.fixture
+def reviewer(env):
+    env.role(CO, "IMPORTREVIEW", ["import.approve", "ledger.view"])
+    env.reviewer = env.user("reviewer")
+    env.grant(env.reviewer, CO, "IMPORTREVIEW")
+    env.grant_permission(CO, "POSTER", "import.run")
+    return env
+
+
+def test_the_assistant_stages_an_import_for_review_and_nothing_else(reviewer):
+    env = reviewer
+    batch_id = imports.stage_import(agent(env), "Card transactions", ROWS)
+    batch = env.rows(CO, "SELECT * FROM import_batch WHERE batch_id = ?", (batch_id,))[0]
+    rows = env.rows(CO, "SELECT * FROM staged_transaction WHERE batch_id = ?", (batch_id,))
+    assert batch["status"] == "In review" and batch["origin"] == "Agent" and batch["entry_id"] is None
+    assert [(r["status"], r["origin"], r["approved_by"]) for r in rows] == [("New", "Agent", None)]
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM journal_entry")[0]["n"] == 0
+
+
+def test_the_assistant_cannot_accept_its_import(reviewer):
+    env = reviewer
+    batch_id = imports.stage_import(agent(env), "Card transactions", ROWS)
+    events = len(env.events(CO))
+    with pytest.raises(PermissionDeniedError, match="Only a person can accept an import"):
+        imports.accept_import(agent(env, env.reviewer), batch_id)
+    assert env.rows(CO, "SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,))[0]["status"] == "In review"
+    assert len(env.events(CO)) == events + 1
+
+
+def test_the_accept_runs_as_the_person(reviewer):
+    env = reviewer
+    batch_id = imports.stage_import(agent(env), "Card transactions", ROWS)
+    assert imports.accept_import(ctx_of(env, env.reviewer), batch_id) == 1
+    batch = env.rows(CO, "SELECT * FROM import_batch WHERE batch_id = ?", (batch_id,))[0]
+    rows = env.rows(CO, "SELECT * FROM staged_transaction WHERE batch_id = ?", (batch_id,))
+    assert batch["status"] == "Approved"
+    assert [(r["status"], r["approved_by"], r["approved_at"]) for r in rows] == [("Approved", env.reviewer, NOW)]
+    accept = audit_rows(env, "import_batch")[-1]
+    assert (accept["origin"], accept["user_id"], accept["agent_run_id"]) == ("Human", env.reviewer, None)
+
+
+def test_a_person_without_the_import_approval_cannot_accept(reviewer):
+    env = reviewer
+    batch_id = imports.stage_import(agent(env), "Card transactions", ROWS)
+    with pytest.raises(PermissionDeniedError):
+        imports.accept_import(person(env), batch_id)
+    assert env.rows(CO, "SELECT status FROM import_batch WHERE batch_id = ?", (batch_id,))[0]["status"] == "In review"
+
+
+def test_an_accepted_import_is_not_accepted_twice(reviewer):
+    env = reviewer
+    batch_id = imports.stage_import(agent(env), "Card transactions", ROWS)
+    imports.accept_import(ctx_of(env, env.reviewer), batch_id)
+    with pytest.raises(ValidationError, match="not waiting for review"):
+        imports.accept_import(ctx_of(env, env.reviewer), batch_id)
+
+
+# --- 4. An approved bank-line change is applied by the approver -----------------------------------------------------
+
+@pytest.fixture
+def bank(env):
+    env.role(CO, "BANKAPPROVER", ["import.approve", "bank.import_edit", "ledger.view"])
+    env.limit(CO, "BANKAPPROVER", "Import batch", 10 ** 12)
+    env.approver = env.user("bankapprover")
+    env.grant(env.approver, CO, "BANKAPPROVER")
+    env.role(CO, "IMPORTONLY", ["import.approve", "ledger.view"])
+    env.limit(CO, "IMPORTONLY", "Import batch", 10 ** 12)
+    env.import_only = env.user("importonly")
+    env.grant(env.import_only, CO, "IMPORTONLY")
+    env.grant_permission(CO, "POSTER", "import.run")
+    raw(env, "INSERT INTO bank_account (account_id, bank_name) VALUES (?, 'First Bank')", (A(env, "cash"),))
+    bank_id = env.rows(CO, "SELECT bank_account_id FROM bank_account")[0]["bank_account_id"]
+    with tx.write_transaction(env.path(CO), person(env)) as conn:          # a line the person imported
+        env.line = conn.execute(
+            "INSERT INTO bank_statement_line (bank_account_id, source, posted_date, description, amount_cents, "
+            "fingerprint) VALUES (?, 'File', '2026-03-15', 'FUEL 1234', -1000, 'p1') RETURNING statement_line_id",
+            (bank_id,)).fetchone()[0]
+    return env
+
+
+def line(env):
+    return env.rows(CO, "SELECT * FROM bank_statement_line WHERE statement_line_id = ?", (env.line,))[0]
+
+
+def test_the_assistants_request_holds_old_and_new_and_changes_nothing(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    request = env.rows(CO, "SELECT * FROM approval_request WHERE request_id = ?", (request_id,))[0]
+    assert request["status"] == "Pending" and request["agent_run_id"] == 1
+    assert json.loads(request["change_json"]) == {"old": {"description": "FUEL 1234"},
+                                                  "new": {"description": "Fuel, truck 3"}}
+    assert line(env)["description"] == "FUEL 1234"
+
+
+def test_the_approvers_approval_applies_the_change_as_the_approver(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3",
+                                                                       "amount_cents": -1050})
+    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id) == "Approved"
+    assert (line(env)["description"], line(env)["amount_cents"]) == ("Fuel, truck 3", -1050)
+    change = audit_rows(env, "bank_statement_line")[-1]
+    assert (change["action"], change["origin"], change["user_id"], change["agent_run_id"]) == \
+        ("Update", "Human", env.approver, None)
+
+
+def test_the_assistant_cannot_apply_the_change(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    with pytest.raises(PermissionDeniedError, match="Only a person can approve a bank line change"):
+        bank_lines.approve_line_change(agent(env, env.approver), request_id)        # the service's own refusal
+    with pytest.raises(PermissionDeniedError):
+        approvals.approve(agent(env, env.approver), request_id)                     # and the approvals layer's
+    assert line(env)["description"] == "FUEL 1234"
+    assert env.rows(CO, "SELECT status FROM approval_request WHERE request_id = ?",
+                    (request_id,))[0]["status"] == "Pending"
+
+
+def test_an_approver_without_the_bank_line_code_cannot_apply_it(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    with pytest.raises(PermissionDeniedError):
+        bank_lines.approve_line_change(ctx_of(env, env.import_only), request_id)
+    assert line(env)["description"] == "FUEL 1234"
+
+
+def test_a_line_changed_since_the_request_is_not_overwritten(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    with tx.write_transaction(env.path(CO), person(env)) as conn:
+        conn.execute("UPDATE bank_statement_line SET description = 'FUEL 1234 STN' WHERE statement_line_id = ?",
+                     (env.line,))
+    with pytest.raises(ValidationError, match="changed after this request"):
+        bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)
+    assert line(env)["description"] == "FUEL 1234 STN"
+    assert env.rows(CO, "SELECT status FROM approval_request WHERE request_id = ?",
+                    (request_id,))[0]["status"] == "Pending"           # the approval rolled back with it
+
+
+def test_the_requests_change_and_run_stay_fixed_for_a_person_too(bank):
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    for sql in ("UPDATE approval_request SET change_json = '{\"old\":{},\"new\":{\"description\":\"x\"}}' "
+                "WHERE request_id = ?", "UPDATE approval_request SET agent_run_id = 2 WHERE request_id = ?"):
+        with pytest.raises(SaveFailedError):
+            with tx.write_transaction(env.path(CO), ctx_of(env, env.approver)) as conn:
+                conn.execute(sql, (request_id,))
+
+
+@pytest.mark.parametrize("new", [{}, {"status": "Posted"}, {"amount_cents": "10.50"}, {"bank_account_id": 2}])
+def test_only_the_editable_fields_can_be_asked_for(bank, new):
+    with pytest.raises(ValidationError):
+        bank_lines.request_line_change(agent(bank), bank.line, new)
+
+
+# --- 5. The delivery-ticket confirm runs as the person --------------------------------------------------------------
+
+@pytest.fixture
+def po(env):
+    env.job = env.project(CO)
+    env.role(CO, "FOREMAN", ["receiving.jobsite"], scope="Assigned")
+    env.foreman = env.user("foreman")
+    env.grant(env.foreman, CO, "FOREMAN")
+    env.assign(CO, env.foreman, env.job)
+    with env._company(CO) as c:
+        cost_code = c.execute("INSERT INTO cost_code (code, name, cost_type_label) VALUES ('100', 'Materials', 'Wire') "
+                              "RETURNING cost_code_id").fetchone()[0]
+        material = c.execute("INSERT INTO material_code (code, description, unit_id, cost_code_id) "
+                             "VALUES ('MAT-001', 'Wire 12 AWG', 2, ?) RETURNING material_id", (cost_code,)).fetchone()[0]
+        env.po = c.execute("INSERT INTO purchase_order (po_type, vendor_id, project_id, status) "
+                           "VALUES ('Materials', ?, ?, 'Sent') RETURNING po_id", (env.vendor, env.job)).fetchone()[0]
+        env.po_line = c.execute(
+            "INSERT INTO purchase_order_line (po_id, line_no, line_type, material_id, quantity, "
+            "unit_cost_hundredth_cents, amount_cents, project_id, cost_code_id, match_type) "
+            "VALUES (?, 1, 'Item', ?, 500, 3850, 19250, ?, ?, 'Three-way') RETURNING po_line_id",
+            (env.po, material, env.job, cost_code)).fetchone()[0]
+    return env
+
+
+def confirm(env, ctx, project=None):
+    return receiving.confirm_delivery_ticket(ctx, env.po, project_id=project or env.job, received_on="2026-03-18",
+                                             lines=[{"po_line_id": env.po_line, "quantity": 200}])
+
+
+def test_the_foreman_confirms_and_the_receipt_is_theirs(po):
+    env = po
+    receipt_id = confirm(env, ctx_of(env, env.foreman))
+    receipt = env.rows(CO, "SELECT * FROM goods_receipt WHERE receipt_id = ?", (receipt_id,))[0]
+    assert (receipt["kind"], receipt["received_by"], receipt["status"], receipt["project_id"]) == \
+        ("Job site", env.foreman, "Posted", env.job)
+    receipt_line = env.rows(CO, "SELECT * FROM goods_receipt_line WHERE receipt_id = ?", (receipt_id,))[0]
+    assert (receipt_line["unit_cost_hundredth_cents"], receipt_line["amount_cents"]) == (3850, 7700)  # 200 ft @ $0.385
+    made = audit_rows(env, "goods_receipt")[-1]
+    assert (made["origin"], made["user_id"], made["agent_run_id"]) == ("Human", env.foreman, None)
+
+
+def test_someone_without_the_receiving_code_cannot_confirm(po):
+    env = po
+    with pytest.raises(PermissionDeniedError):
+        confirm(env, person(env))
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM goods_receipt")[0]["n"] == 0
+
+
+def test_the_assistant_cannot_confirm_even_for_the_foreman(po):
+    env = po
+    with pytest.raises(PermissionDeniedError, match="Only a person can confirm"):
+        confirm(env, agent(env, env.foreman))
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM goods_receipt")[0]["n"] == 0
+
+
+def test_a_foreman_cannot_confirm_for_a_job_not_theirs(po):
+    env = po
+    other = env.project(CO)
+    with pytest.raises(PermissionDeniedError):
+        confirm(env, ctx_of(env, env.foreman), project=other)
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM goods_receipt")[0]["n"] == 0
+
+
+def test_a_line_from_another_po_is_refused_and_nothing_is_saved(po):
+    env = po
+    with pytest.raises(ValidationError):
+        receiving.confirm_delivery_ticket(ctx_of(env, env.foreman), env.po, project_id=env.job,
+                                          received_on="2026-03-18", lines=[{"po_line_id": 999, "quantity": 1}])
+    assert env.rows(CO, "SELECT COUNT(*) AS n FROM goods_receipt")[0]["n"] == 0
+
+
+# --- 6. Editing a draft whose request is Approved forces a cancel --------------------------------------------------
+
+@pytest.fixture
+def approving(env):
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=None, require_separate_approver=0)
+    env.role(CO, "JEAPPROVER", ["je.approve", "ledger.view"])
+    env.limit(CO, "JEAPPROVER", "Journal entry", 10 ** 12)
+    env.approver = env.user("jeapprover")
+    env.grant(env.approver, CO, "JEAPPROVER")
+    return env
+
+
+def test_editing_an_approved_draft_cancels_its_request_and_says_so(approving):
+    env = approving
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    request_id = ledger.submit_entry_for_approval(person(env), entry_id)
+    assert approvals.approve(ctx_of(env, env.approver), request_id) == "Approved"
+    result = ledger.update_entry(person(env), entry_id, lines=lines(env, 25000))
+    assert result == {"approval_cancelled": True, "message": ledger.APPROVAL_CANCELLED_BY_EDIT["Approved"]}
+    assert "approval was cancelled" in result["message"] and "Send it for approval again" in result["message"]
+    assert env.rows(CO, "SELECT status FROM approval_request WHERE request_id = ?",
+                    (request_id,))[0]["status"] == "Cancelled"
+    with pytest.raises(Exception, match="approval was cancelled because the entry was changed"):
+        ledger.post_journal_entry(person(env), entry_id, confirm=True)
+    new_request = ledger.submit_entry_for_approval(person(env), entry_id)       # the edited draft needs a new one
+    assert new_request != request_id
+
+
+def test_editing_a_pending_draft_cancels_it_with_its_own_message(approving):
+    env = approving
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    ledger.submit_entry_for_approval(person(env), entry_id)
+    result = ledger.update_entry(person(env), entry_id, description="Changed")
+    assert result == {"approval_cancelled": True, "message": ledger.APPROVAL_CANCELLED_BY_EDIT["Pending"]}
+
+
+def test_a_save_that_changes_nothing_keeps_the_approval(approving):
+    env = approving
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000), description="x")
+    request_id = ledger.submit_entry_for_approval(person(env), entry_id)
+    approvals.approve(ctx_of(env, env.approver), request_id)
+    assert ledger.update_entry(person(env), entry_id, description="x") == {"approval_cancelled": False,
+                                                                          "message": None}
+    assert env.rows(CO, "SELECT status FROM approval_request WHERE request_id = ?",
+                    (request_id,))[0]["status"] == "Approved"
+
+
+def test_an_edit_with_no_request_says_nothing(env):
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    assert ledger.update_entry(person(env), entry_id, description="y") == {"approval_cancelled": False,
+                                                                          "message": None}
+
+
+# --- 7. The Codex approval clear ------------------------------------------------------------------------------------
+
+def tick(env):
+    raw(env, "UPDATE ai_setting SET warning_acknowledged_by = ?, warning_acknowledged_at = ? WHERE id = 1",
+        (env.user_id, NOW))
+
+
+def ai_row(env):
+    return env.rows(CO, "SELECT * FROM ai_setting WHERE id = 1")[0]
+
+
+def test_the_assistants_gate_clears_the_codex_tick_through_the_service_logged(env):
+    env.grant_permission(CO, "POSTER", "ai.use")
+    tick(env)
+    assert ai_settings.clear_codex_approval(agent(env)) is True
+    row = ai_row(env)
+    assert (row["warning_acknowledged_by"], row["warning_acknowledged_at"]) == (None, None)
+    logged = audit_rows(env, "ai_setting")[-1]
+    assert (logged["action"], logged["origin"], logged["user_id"], logged["agent_run_id"]) == \
+        ("Update", "System", env.user_id, 1)
+    assert json.loads(logged["old_value"])["warning_acknowledged_by"] == env.user_id
+    assert json.loads(logged["new_value"])["warning_acknowledged_by"] is None
+
+
+def test_a_person_clears_it_the_same_way(env):
+    env.grant_permission(CO, "POSTER", "ai.use")
+    tick(env)
+    assert ai_settings.clear_codex_approval(person(env)) is True
+    assert ai_row(env)["warning_acknowledged_by"] is None
+    assert audit_rows(env, "ai_setting")[-1]["origin"] == "System"
+
+
+def test_with_no_tick_nothing_is_written(env):
+    env.grant_permission(CO, "POSTER", "ai.use")
+    before = audit_rows(env, "ai_setting")
+    assert ai_settings.clear_codex_approval(agent(env)) is False
+    assert audit_rows(env, "ai_setting") == before
+
+
+def test_the_clear_needs_the_ai_permission(env):
+    tick(env)
+    with pytest.raises(PermissionDeniedError):
+        ai_settings.clear_codex_approval(agent(env))
+    assert ai_row(env)["warning_acknowledged_by"] == env.user_id
+
+
+def test_the_assistant_still_cannot_write_ai_settings_directly(env):
+    tick(env)
+    with pytest.raises(SaveFailedError):
+        with agent_tx(env) as conn:
+            conn.execute("UPDATE ai_setting SET warning_acknowledged_by = NULL, warning_acknowledged_at = NULL")
+    assert ai_row(env)["warning_acknowledged_by"] == env.user_id
+
+
+def test_the_fail_safe_stamp_is_refused_for_system_and_import(env):
+    for origin in ("System", "Import"):
+        with pytest.raises(ValidationError):
+            ctx_of(env, env.user_id, origin).as_system_for_fail_safe()
+
+
+AI_SETTING_WRITE = ("UPDATE ai_setting", "INSERT INTO ai_setting", "DELETE FROM ai_setting", "warning_acknowledged",
+                    "as_system_for_fail_safe")
+
+
+def ai_setting_writers(text_by_file):
+    return sorted(name for name, text in text_by_file.items() for word in AI_SETTING_WRITE
+                  if word.lower() in text.lower())
+
+
+def test_only_the_ai_settings_service_writes_ai_setting_or_uses_the_fail_safe_stamp():
+    files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8")
+             for p in [*sorted((ROOT / "modules").rglob("*.py")), ROOT / "app_strata.pyw"]}
+    allowed = {"modules/services/ai_settings.py", "modules/services/context.py"}
+    assert set(ai_setting_writers(files)) - allowed == set()
+    assert "modules/services/ai_settings.py" in ai_setting_writers(files)
+
+
+def test_the_writer_scan_finds_a_direct_write():
+    assert ai_setting_writers({"modules/ai/ports.py": "conn.execute('update AI_SETTING set provider = NULL')"}) == \
+        ["modules/ai/ports.py"]
+
+
+# --- 8. CLAUDE.md --------------------------------------------------------------------------------------------------
+
+def test_claude_md_no_longer_says_every_agent_entry_needs_a_persons_ok():
+    text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "An agent-origin entry always needs one person's OK" not in text
+    assert "An agent-origin entry that does not auto-post (above) needs one person's OK" in text
+    assert len(text.splitlines()) <= 200
