@@ -1194,7 +1194,8 @@ def analyzed(env):
 
 @pytest.mark.parametrize("statement", [
     "INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES ('contact', NULL, '9')", "DELETE FROM sqlite_stat1",
-    "UPDATE sqlite_stat1 SET stat = '1'", "DELETE FROM main.SQLITE_STAT1", "INSERT INTO Sqlite_Stat1 VALUES ('a', 'b', '1')",
+    "UPDATE sqlite_stat1 SET stat = '1'", "DELETE FROM main.SQLITE_STAT1",
+    "INSERT INTO Sqlite_Stat1 VALUES ('a', 'b', '1')",
 ])
 def test_the_agent_never_writes_the_planner_statistics(env, statement):
     """Verifier P3: sqlite_stat1 (and every sqlite_stat* table) is never written by the Agent."""

@@ -126,7 +126,8 @@ def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
     if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE) \
             and (arg1 or "").lower() in AGENT_WRITE_DENIED_TABLES:
         return sqlite3.SQLITE_DENY      # the schema table and the AUTOINCREMENT counters are never written by name
-    if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)             and (arg1 or "").lower().startswith(AGENT_WRITE_DENIED_PREFIX):
+    if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE) \
+            and (arg1 or "").lower().startswith(AGENT_WRITE_DENIED_PREFIX):
         return sqlite3.SQLITE_DENY      # the planner statistics (sqlite_stat1, sqlite_stat4) are a person's ANALYZE's
     return sqlite3.SQLITE_OK
 
@@ -134,7 +135,8 @@ def _refuse_ddl_authorizer(action, arg1, arg2, db_name, source):
 def refuse_ddl(conn):
     """Lock the Agent's write connection from now on (a statement that tries raises sqlite3's "not authorized"):
     every CREATE, DROP and ALTER; ATTACH and DETACH; every PRAGMA not on the allowed lists above (names compared
-    without case); load_extension; and every write naming sqlite_master, sqlite_schema, sqlite_sequence or a sqlite_stat* table.
+    without case); load_extension; and every write naming sqlite_master, sqlite_schema, sqlite_sequence or a
+    sqlite_stat* table.
     tx.write_transaction does this for a connection stamped as the assistant, so no service function can do any of it
     as the assistant, whatever it runs. It replaces any authorizer on the connection."""
     conn.set_authorizer(_refuse_ddl_authorizer)
