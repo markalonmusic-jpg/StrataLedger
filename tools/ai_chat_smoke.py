@@ -58,7 +58,7 @@ from modules.services.context import ServiceContext  # noqa: E402
 from modules.services.errors import PermissionDeniedError  # noqa: E402
 from modules.services.permissions import AGENT_ALLOWED, PROJECT_SCOPED  # noqa: E402
 
-HELD = frozenset({"ai.use", "ap.view", "ar.view", "po.view", "ledger.view", "period.view", "project.view",
+HELD = frozenset({"ai.use", "playbook.view", "ap.view", "ar.view", "po.view", "ledger.view", "period.view", "project.view",
                   "report.financial", "report.job_cost"})
 USER_ID, COMPANY_ID, JOBS, JOB_NUMBERS = 1, 1, (101, 102), ("J-1001", "J-1002")
 NOW, TODAY = "2026-12-02T20:00:00+00:00", "2026-12-02"

@@ -27,7 +27,7 @@ grows (not a NetSuite clone). Source: docs/decisions_2026-11-11.md section 0, as
 - The audit log records every change and cannot be edited or deleted.
 - Nothing posts into a closed period (closing periods is optional).
 - Registered invoice series (Philippines add-on) stay gapless.
-- Permissions are enforced in the service layer (`authorize`); the AI never posts, approves or moves money.
+- Permissions are enforced in the service layer (`authorize`); the AI never approves or moves money. The AI never posts, except through the auto-post control: off by default, turned on by a person, and limited to entries that pass all six checks in the posting service.
 - An agent-origin entry always needs one person's OK on its preview; that OK is the human approval. Posting then follows the approval matrix; import-origin batches always need one human review.
 
 **Controls: configurable, OFF or permissive by default**, switched on in Company Settings > Controls by an

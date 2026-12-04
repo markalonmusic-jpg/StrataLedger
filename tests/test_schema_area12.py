@@ -518,7 +518,8 @@ def test_new_journal_sources_and_the_rule_origin(conn, source):
 def test_the_three_bank_permissions_are_seeded(conn):
     rows = {r[0]: (r[1], r[2]) for r in conn.execute(
         "SELECT permission_code, module, is_sensitive FROM permission WHERE permission_code LIKE 'bank.%'")}
-    assert rows == {"bank.feed": ("Banking", 0), "bank.reconcile": ("Banking", 0), "bank.unreconcile": ("Banking", 1)}
+    assert rows == {"bank.feed": ("Banking", 0), "bank.reconcile": ("Banking", 0), "bank.unreconcile": ("Banking", 1),
+                    "bank.rule_create": ("Banking", 0), "bank.import_edit": ("Banking", 0)}   # the last two: B1
     granted = {r[0] for r in conn.execute("SELECT permission_code FROM role_permission WHERE role_code = 'Admin' "
                                           "AND permission_code LIKE 'bank.%'")}
     assert granted == set(rows)

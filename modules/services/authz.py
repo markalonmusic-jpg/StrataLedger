@@ -216,6 +216,42 @@ def current_access(context):
         company.close()
 
 
+# Who a person sees in job lists (MR3, owner 2026-12-03 18:05): `limited` is True when every active role of the person
+# has project scope 'Assigned'; `project_ids` is then the sorted ids in user_project_scope. Not limited: ().
+JobScope = namedtuple("JobScope", "limited project_ids")
+
+
+def job_scope(context):
+    """The person's job scope now, read fresh, for any role, with or without project.view (the assistant's "only
+    their jobs" lists call it).
+
+    Limited when every active role the person holds is 'Assigned'; one active 'All' role, an Admin role or the Master
+    is not limited (the same union rule as authorize, MR3). Fails closed: a person with no access, an inactive user,
+    an archived company or a file that is not the registered one is limited to no jobs. The assistant's context gets
+    the person's own answer. A plain read: nothing is logged and nothing is raised for a denial.
+    """
+    try:
+        allowed, is_master, _ = _decide(context, None, None)
+    except _WrongCompanyFile:
+        return JobScope(True, ())
+    if not allowed:
+        return JobScope(True, ())
+    if is_master:
+        return JobScope(False, ())
+    access = current_access(context)
+    if access.is_admin or not access.role_codes:
+        return JobScope(not access.is_admin, ())
+    company = database.get_readonly_connection(context.company_db_path)
+    try:
+        roles = [r for r in _role_rows(company, access.role_codes) if r["is_active"] == 1]
+        if not roles or any(r["project_scope"] != "Assigned" for r in roles):
+            return JobScope(not roles, ())
+        return JobScope(True, tuple(r["project_id"] for r in company.execute(
+            "SELECT project_id FROM user_project_scope WHERE user_id = ? ORDER BY project_id", (context.user_id,))))
+    finally:
+        company.close()
+
+
 def granting_roles(context, permission):
     """The user's active role codes that hold the permission, sorted; Admin first when the user holds it (MR5)."""
     access = current_access(context)

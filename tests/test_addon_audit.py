@@ -41,8 +41,10 @@ def company_rows(company):
 
 
 def triggers(company, table):
+    """The table's audit triggers (its Agent guards are covered in tests/test_services_boundary.py)."""
     return sorted(r["name"] for r in company_rows(company)(
-        f"SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '{table}'"))
+        f"SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '{table}' "
+        "AND name NOT LIKE '%_agent_denied_%'"))
 
 
 # --- the migration runner makes the audit triggers -----------------------------------------------------------------

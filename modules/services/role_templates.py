@@ -17,7 +17,8 @@ MODULE_LEVELS = {
                        "Standard": ["customer.manage", "invoice.create", "invoice.send", "payment.receive",
                                     "credit_memo.create"],
                        "Full": ["invoice.void"]},
-    "Vendors / AP": {"View": ["ap.view"], "Standard": ["vendor.manage", "bill.create", "payment.make"],
+    "Vendors / AP": {"View": ["ap.view"],
+                     "Standard": ["vendor.manage", "bill.create", "payment.make", "waiver.save", "vendor_document.save"],
                      "Full": ["bill.void"]},
     "Purchasing": {"View": ["po.view"], "Standard": ["po.create", "receiving.stock"], "Full": ["receiving.jobsite"]},
     "Inventory": {"View": ["inventory.view"], "Standard": ["inventory.pull", "inventory.count"],
@@ -28,9 +29,11 @@ MODULE_LEVELS = {
     "Fixed assets": {"View": ["asset.view"], "Standard": ["asset.create", "depreciation.run"], "Full": ["asset.dispose"]},
     "Loans": {"View": ["loan.view"], "Standard": ["loan.manage"], "Full": []},
     "Time": {"View": [], "Standard": ["time.enter"], "Full": []},
-    "Imports": {"View": [], "Standard": ["import.run"], "Full": []},
+    "Imports": {"View": [], "Standard": ["import.run", "bank.import_edit"], "Full": []},
     "Reports": {"View": ["report.financial"], "Standard": ["report.job_cost"], "Full": ["report.export"]},
-    "AI": {"View": [], "Standard": ["ai.use"], "Full": ["ai.settings"]},
+    "AI": {"View": [], "Standard": ["ai.use", "playbook.view"], "Full": ["ai.settings"]},
+    # Owner 2026-11-14: money permissions default on for finance roles and off for sales, field, warehouse and viewer.
+    "Money": {"View": ["money.view"], "Standard": [], "Full": []},
 }
 MODULES = tuple(MODULE_LEVELS)
 
@@ -46,7 +49,8 @@ ROLES = {
     "Controller": {
         "levels": _row(company="Standard", periods="Standard", ledger="Full", customers_ar="Full", vendors_ap="Full",
                        purchasing="Standard", inventory="View", projects_crm="View", pay_applications="Standard",
-                       fixed_assets="Full", loans="Full", imports="Standard", reports="Full", ai="Standard"),
+                       fixed_assets="Full", loans="Full", imports="Standard", reports="Full", ai="Standard",
+                       money="View"),
         "extra": [],
         "sensitive": ["period.reopen", "year.reopen", "je.approve", "bill.approve", "bill.override_match",
                       "payment.approve", "payment.release_hold", "po.approve", "payapp.approve", "asset.approve",
@@ -57,19 +61,20 @@ ROLES = {
     "Accountant": {
         "levels": _row(periods="Standard", ledger="Full", customers_ar="Standard", vendors_ap="Standard",
                        purchasing="View", inventory="View", projects_crm="View", fixed_assets="Standard", loans="View",
-                       imports="Standard", reports="Standard", ai="Standard"),
+                       imports="Standard", reports="Standard", ai="Standard", money="View"),
         "extra": [],
         "sensitive": [],
         "scope": "All",
     },
     "AP Clerk": {
-        "levels": _row(),
-        "extra": ["vendor.manage", "bill.create", "ap.view", "po.create", "po.view"],
+        "levels": _row(money="View"),
+        "extra": ["vendor.manage", "bill.create", "ap.view", "po.create", "po.view", "waiver.save",
+                  "vendor_document.save"],
         "sensitive": [],
         "scope": "All",
     },
     "AR Clerk": {
-        "levels": _row(customers_ar="Standard"),
+        "levels": _row(customers_ar="Standard", money="View"),
         "extra": [],
         "sensitive": [],
         "scope": "All",
@@ -77,7 +82,7 @@ ROLES = {
     "General Manager": {
         "levels": _row(periods="View", ledger="View", customers_ar="View", vendors_ap="View", purchasing="Standard",
                        inventory="View", projects_crm="Full", pay_applications="Standard", reports="Standard",
-                       ai="Standard"),
+                       ai="Standard", money="View"),
         "extra": [],
         "sensitive": ["bill.approve", "po.approve", "subcontract.approve", "estimate.approve", "change_order.approve",
                       "contract.approve", "payapp.approve", "time.approve"],
@@ -86,7 +91,7 @@ ROLES = {
     },
     "Project Manager": {
         "levels": _row(vendors_ap="View", purchasing="Standard", inventory="View", projects_crm="Standard",
-                       pay_applications="Standard", time="Standard", reports="Standard"),
+                       pay_applications="Standard", time="Standard", reports="Standard", money="View"),
         "extra": ["project.manage", "project.create"],  # project.create: owner 2026-12-01 15:20
         "sensitive": ["bill.approve", "po.approve", "subcontract.approve", "change_order.approve", "time.approve"],
         "scope": "Assigned",
@@ -107,7 +112,8 @@ ROLES = {
         "construction_only": True,
     },
     "Payroll": {
-        "levels": _row(periods="View", ledger="View", time="Standard", imports="Standard", reports="View"),
+        "levels": _row(periods="View", ledger="View", time="Standard", imports="Standard", reports="View",
+                       money="View"),
         "extra": [],
         "sensitive": ["time.approve", "payroll.view", "payroll.import"],
         "scope": "All",
