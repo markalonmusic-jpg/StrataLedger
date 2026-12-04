@@ -186,6 +186,7 @@ def _validate(raw, type_hint, opts):
         values = _ssn_masked(values)
     if doc_type in F.WAVE1_CODES:
         _no_bank_numbers(values, F.DOCUMENT_TYPES[doc_type].fields, "fields")
+        values = _identifiers_masked(values, F.DOCUMENT_TYPES[doc_type].fields)   # after: a bank number still refuses
     return CheckedRead(doc_type, values, tuple(notes))
 
 
@@ -229,6 +230,53 @@ def _no_bank_numbers(values, entries, path):
         elif entry.kind not in _NUMERIC_KINDS and isinstance(item, CheckedValue):
             if _holds_a_bank_number(entry.name, item):
                 raise _Refused(sub, BANK_SHAPED)
+
+
+# A tax ID in a printed identifier (verify aiv9 P2; owner 12/04 06:48: mask only, never refuse). In a check, licence,
+# policy or application number: a number next to a tax label, an EIN-shaped number and a bare 9-digit number keep
+# their last four digits, every other digit becomes "*" and the separators stay (12-3456789 -> **-***6789).
+_TAX_LABEL = re.compile(r"\b(?:F?EIN|SSN|TIN|TAX[ ]?ID)\b[ ]*(?:(?:#|NO\.?|NUMBER)[ ]*)?:?[ ]*#?[ ]*"
+                        r"([0-9](?:[ -]?[0-9])*)(?![0-9])", re.IGNORECASE)
+_EIN_VALUE = re.compile(r"(?<![0-9])[0-9]{2}[ ]*-[ ]*[0-9]{7}(?![0-9])")
+_BARE_NINE_VALUE = re.compile(r"(?<![0-9A-Za-z])[0-9]{9}(?![0-9A-Za-z])")
+
+
+def _keep_last_four(text):
+    """Every digit but the last four as "*", separators kept."""
+    count = sum(c.isdigit() for c in text)
+    out, seen = [], 0
+    for c in text:
+        if c.isdigit():
+            seen += 1
+            out.append(c if seen > count - 4 else "*")
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _mask_identifier(text):
+    if not isinstance(text, str):
+        return text
+    text = _TAX_LABEL.sub(lambda m: m.group(0)[:m.start(1) - m.start(0)] + _keep_last_four(m.group(1)), text)
+    text = _EIN_VALUE.sub(lambda m: _keep_last_four(m.group(0)), text)
+    return _BARE_NINE_VALUE.sub(lambda m: _keep_last_four(m.group(0)), text)
+
+
+def _identifiers_masked(values, entries):
+    """A wave 1 read with any tax ID in its identifier fields masked (value, as_printed and alternatives), so the card
+    and the saved draft hold only the last four digits. Runs after _no_bank_numbers, which stays as it was."""
+    out = dict(values)
+    for entry in entries:
+        item = out.get(entry.name)
+        if isinstance(entry, F.ListField):
+            out[entry.name] = [_identifiers_masked(row, entry.item_fields) for row in item] if item else item
+        elif isinstance(entry, F.GroupField):
+            out[entry.name] = _identifiers_masked(item, entry.item_fields) if item is not None else item
+        elif entry.name in IDENTIFIER_FIELDS and isinstance(item, CheckedValue):
+            out[entry.name] = replace(item, value=_mask_identifier(item.value),
+                                      as_printed=_mask_identifier(item.as_printed),
+                                      alternatives=tuple(_mask_identifier(a) for a in item.alternatives))
+    return out
 
 
 def _as_hinted_type(fields, type_hint, opts, notes):

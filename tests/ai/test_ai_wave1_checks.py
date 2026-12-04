@@ -435,7 +435,7 @@ def test_a_card_click_runs_the_persons_own_code(monkeypatch):
     for name, button in (("waiver_01_conditional_progress", "Save waiver to the draw"),
                          ("coi_01_valid", "Save to the vendor's documents"), ("payapp_01_clean", "Save draft sub draw")):
         assert K.click(reviewed(name).card, button, Ctx(), FakeServices()).message == "No."
-    assert asked == ["bill.create", "vendor.manage", "bill.create"]
+    assert asked == ["waiver.save", "vendor_document.save", "waiver.save"]
 
 
 def test_a_proposed_wave1_card_takes_only_the_files_values():

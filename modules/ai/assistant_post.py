@@ -11,11 +11,13 @@ line):
     1. the record is a document read that becomes a bill (a vendor bill read as an invoice or a credit); never a
        bank line: the assistant's coding guesses on bank lines wait for a person (owner 11:50 PM). A receipt read
        type does not exist yet; when it does it joins here.
-    2. the company control "The assistant may post documents it read" is on (off by default, in every company);
-    3. the bill's total, as a positive amount, is at or under the per-entry limit (default $500.00);
-    4. every check passed: no "Check this" of any kind on the read, page notes included, and none from the books;
-    5. the period is open and not locked;
-    6. the approval matrix would not require approval.
+    2. the assistant add-on is on in the company (owner kept this refusal, 12/04);
+    3. the company control "The assistant may post documents it read" is on (off by default, in every company);
+    4. when Bill approval is on in the company, the bill's total, as a positive amount, is at or under the per-entry
+       limit (default $500.00); with Bill approval off there is no dollar limit (owner 12/04 01:15);
+    5. every check passed: no "Check this" of any kind on the read, page notes included, and none from the books;
+    6. the period is open and not locked;
+    7. the approval matrix would not require approval.
 Each fact about the books defaults to the answer that blocks.
 """
 from dataclasses import dataclass
@@ -30,8 +32,10 @@ DEFAULT_LIMIT_CENTS = 50_000          # $500.00
 
 @dataclass(frozen=True)
 class AssistantPostControl:
-    """The company control, from Company Settings > Controls when it exists. Off by default."""
+    """The company control, from Company Settings > Controls when it exists, and whether the assistant add-on is
+    on. Both off by default."""
     on: bool = False
+    addon_on: bool = False
     limit_cents: int = DEFAULT_LIMIT_CENTS
 
 
@@ -41,10 +45,12 @@ class AssistantPostBooks:
     period_open: bool = False
     period_locked: bool = True
     needs_approval: bool = True
+    bill_approval_on: bool = True      # the company's Bill approval setting; the dollar limit applies only when on
     book_checks_passed: bool = False   # the checks that need the books: vendor match, duplicate bill, PO, job
 
 
-NOT_A_DOCUMENT = "Only a bill the assistant read can be posted by the assistant."
+NOT_A_DOCUMENT = "Only bills and credits the assistant read can post automatically."      # owner 12/04 02:55
+ADDON_OFF = "The assistant can't post while the assistant add-on is off."
 BANK_LINE = "A bank line is never posted by the assistant; its coding waits for a person."
 CONTROL_OFF = "The assistant may not post documents in this company."
 NO_AMOUNT = "The bill's total could not be read."
@@ -60,12 +66,14 @@ def may_assistant_post(record, control, *, books):
     if not (isinstance(record, V.CheckedRead) and record.doc_type == F.VENDOR_BILL.code
             and _value(record, "document_kind") in F.BILL_KINDS_THAT_BECOME_A_BILL):
         return False, NOT_A_DOCUMENT
+    if not control.addon_on:
+        return False, ADDON_OFF
     if not control.on:
         return False, CONTROL_OFF
     total = _value(record, "total")
     if not isinstance(total, int) or isinstance(total, bool):
         return False, NO_AMOUNT
-    if abs(total) > control.limit_cents:
+    if books.bill_approval_on and abs(total) > control.limit_cents:
         return False, OVER_LIMIT
     if summary_for(record).count or not books.book_checks_passed:
         return False, CHECKS

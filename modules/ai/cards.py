@@ -112,20 +112,20 @@ CARDS = {card.name: card for card in (
               Field("date", DATE), Field("description", TEXT, max_length=200), Field("amount", MONEY)),
              {"Apply change": Action("bank.import_edit", "change_bank_line"), "Discard": DISCARD},
              required=("line", "action")),
-    # Build prompt 25: the wave 1 readers' drafts (wave1.py). The save is the person's, through their own code: a sub
-    # draw and its waiver are vendor bills (bill.create), a vendor's documents are the vendor's record (vendor.manage).
+    # Build prompt 25: the wave 1 readers' drafts (wave1.py). The save is the person's, through their own code (B1's
+    # registry): a waiver or a sub draw needs waiver.save, a vendor's documents need vendor_document.save.
     CardType("propose_waiver", "Lien waiver",
              _pick(LIEN_WAIVER, "waiver_type", "claimant_name", "customer_name", "owner_name", "job_location",
                    "through_date", "payment_amount", "disputed_amount", "maker_of_check", "check_number",
                    "signed_date", "signer_name", "signer_title"),
-             {"Save waiver to the draw": Action("bill.create", "save_waiver"),
+             {"Save waiver to the draw": Action("waiver.save", "save_waiver"),
               "Open in Sub draws and waivers": Action(opens="Sub draws and waivers"), "Discard": DISCARD},
              read_type="lien_waiver", target="sub draw"),
     CardType("propose_vendor_document", "Vendor documents",
              _pick(INSURANCE_CERTIFICATE, "document_kind", "insured_name", "certificate_holder", "additional_insured",
                    "waiver_of_subrogation", "license_number", "license_class", "license_state", "license_expiration",
                    "issue_date"),
-             {"Save to the vendor's documents": Action("vendor.manage", "save_vendor_document"),
+             {"Save to the vendor's documents": Action("vendor_document.save", "save_vendor_document"),
               "Open the vendor's documents": Action(opens="Vendor documents"), "Discard": DISCARD},
              read_type="insurance_certificate", rows="policies", target="vendor"),
     CardType("propose_sub_draw", "Sub draw",
@@ -133,7 +133,7 @@ CARDS = {card.name: card for card in (
                    "change_orders_total", "contract_sum_to_date", "completed_and_stored_to_date", "retainage_percent",
                    "retainage_amount", "total_earned_less_retainage", "previous_certificates",
                    "current_payment_due"),
-             {"Save draft sub draw": Action("bill.create", "save_sub_draw"),
+             {"Save draft sub draw": Action("waiver.save", "save_sub_draw"),
               "Open in Sub draws and waivers": Action(opens="Sub draws and waivers"), "Discard": DISCARD},
              read_type="sub_pay_application", target="subcontract"),
 )}

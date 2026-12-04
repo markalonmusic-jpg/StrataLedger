@@ -18,15 +18,15 @@ APEX = "Apex Electric, Inc."
 
 @pytest.mark.parametrize("kind, document, values, button, code, saved_as, target", [
     ("propose_waiver", "waiver_01_conditional_progress", {"claimant_name": APEX}, "Save waiver to the draw",
-     "bill.create", "waiver", "SD-104"),
+     "waiver.save", "waiver", "SD-104"),
     ("propose_vendor_document", "coi_01_valid", {"insured_name": APEX}, "Save to the vendor's documents",
-     "vendor.manage", "vendor document", "APEX"),
+     "vendor_document.save", "vendor document", "APEX"),
     ("propose_sub_draw", "payapp_01_clean", {"subcontractor_name": APEX}, "Save draft sub draw",
-     "bill.create", "sub draw draft", "SC-0001-002-01"),
+     "waiver.save", "sub draw draft", "SC-0001-002-01"),
 ])
 def test_each_step7_card_waits_on_a_refused_click_and_clears_on_the_click_that_saves(
         world, kind, document, values, button, code, saved_as, target):
-    desk = Desk(world, held=BOOKS)                                        # neither bill.create nor vendor.manage
+    desk = Desk(world, held=BOOKS)                                        # neither waiver.save nor vendor_document.save
     room, provider = chat(desk, propose(kind, **values), json.dumps({"answer": "Done."}))
     doc, fields = D.DOCUMENTS[document]
     (card,) = room.ask("Read this file", read=read_of(doc, fields), file_name=document + ".pdf").cards
