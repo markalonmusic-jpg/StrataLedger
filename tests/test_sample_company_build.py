@@ -148,7 +148,7 @@ def test_people_are_the_extracted_people(mockup):
         "SELECT u.username, a.role_code FROM user_company_access a JOIN app_user u ON u.user_id = a.user_id "
         "WHERE a.company_id = 1")}
     assert roles["csingh"] == "Admin" and roles["dreyes"] == "Admin"
-    assert "dortiz" in roles and roles["dortiz"] == "Accountant"                     # Dana Ortiz and Dana Reyes: two people
+    assert sample_roles(mockup, "dortiz")["WSB"] == ["Admin", "Controller"]          # Dana Ortiz and Dana Reyes: two people
 
 
 def test_approvals_and_the_audit_log_apply(mockup):
@@ -377,6 +377,68 @@ def test_each_merged_person_is_one_user_with_their_sign_in_role_and_their_ledger
     customer_maker, vendor_maker = mockup.result.users["h:sam"], mockup.result.users["h:lena"]
     assert contact_inserts[customer_maker] == mockup.result.counts["WSB"]["customers"]
     assert contact_inserts[vendor_maker] == mockup.result.counts["WSB"]["vendors"]
+
+
+# --- Persona roles: every co-data persona has its demo-bar roles (owner 12/04 20:45 and 21:22) -----------------------
+
+def sample_roles(built, username):
+    """A user's roles in each company, as authz reads them (MR2): the role rows when there are any, else the Grant
+    row's role_code. Company code -> sorted role codes; only companies with a Grant row."""
+    out = {}
+    for company_code, company in built.result.companies.items():
+        grant = built.master_rows("SELECT a.role_code FROM user_company_access a JOIN app_user u ON u.user_id = a.user_id "
+                                  "WHERE u.username = ? AND a.company_id = ? AND a.access_mode = 'Grant'",
+                                  (username, company["company_id"]))
+        if not grant:
+            continue
+        rows = built.master_rows("SELECT r.role_code FROM user_company_role r JOIN app_user u ON u.user_id = r.user_id "
+                                 "WHERE u.username = ? AND r.company_id = ?", (username, company["company_id"]))
+        out[company_code] = sorted(r["role_code"] for r in rows) or [grant[0]["role_code"]]
+    return out
+
+
+ALL = ("WSB", "WSBAZ", "WEQ")
+# Demo bar -> starter roles: Master -> Admin; "Operations" -> General Manager; "· View only" -> Viewer; "· Standard" and
+# "· Manager" -> the plain role; "+" and "," join roles. Written out here, not computed with the builder's map.
+PERSONA_ROLES = {
+    "dreyes": {c: ["Admin"] for c in ALL},                                    # "Dana Reyes, Master"
+    "bokoye": {"WSB": ["Admin"], "WSBAZ": ["Admin"], "WEQ": ["Accountant"]},  # WEQ "Accountant · Standard"
+    "csingh": {c: ["Admin"] for c in ALL},
+    "dortiz": {c: ["Admin", "Controller"] for c in ALL},                      # "Admin + Controller"
+    "ebrooks": {c: ["Sales"] for c in ALL},                                   # "Sales manager"
+    "gmarsh": {c: ["General Manager", "Sales", "Viewer"] for c in ALL},       # Operations · Manager + Sales rep · Manager + Accountant · View only
+    "lpark": {c: ["AP Clerk"] for c in ALL},
+    "mbell": {c: ["Sales"] for c in ALL},
+    "nhaddad": {},                                                            # no company access
+    "nwebb": {c: ["Controller"] for c in ALL},
+    "pshah": {c: ["Project Manager"] for c in ALL},
+    "sortiz": {c: ["AR Clerk"] for c in ALL},
+    "tokafor": {c: ["Project Manager"] for c in ALL},
+    "vnunez": {c: ["Accountant", "Sales", "Viewer"] for c in ALL},            # Accountant, Sales rep, Operations · View only
+}
+
+
+def test_every_persona_has_its_demo_bar_roles(mockup):
+    personas = {p["username"] for p in extracted("people") if p["source"] == "ui/co-data.js"}
+    assert set(PERSONA_ROLES) == personas
+    built = {username: sample_roles(mockup, username) for username in PERSONA_ROLES}
+    assert built == PERSONA_ROLES
+
+
+@pytest.mark.parametrize("text, roles", [
+    ("Accountant · View only", ["Viewer"]), ("Accountant · Standard", ["Accountant"]),
+    ("Operations · Manager", ["General Manager"]), ("Master", ["Admin"]),
+    ("Sales rep · Manager + Sales manager", ["Sales"]),
+])
+def test_a_demo_bar_role_gives_its_starter_roles(text, roles):
+    assert builder.roles_for_demo_bar(text) == roles
+
+
+@pytest.mark.parametrize("text, named", [("Estimator", "'Estimator'"), ("Accountant + Estimator · Manager", "'Estimator'"),
+                                         ("Accountant · Full", "'Full'")])
+def test_a_demo_bar_role_with_no_starter_role_stops_the_build(text, named):
+    with pytest.raises(builder.BuildError, match=named):
+        builder.roles_for_demo_bar(text)
 
 
 # --- the opening balances (owner 12/04 00:22) ------------------------------------------------------------------------

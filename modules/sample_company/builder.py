@@ -6,6 +6,7 @@ import dataclasses
 import io
 import secrets
 from datetime import date, datetime, timedelta
+from types import MappingProxyType
 
 from modules.sample_company import data_files, dates, survey
 from modules.services import accounts, auth, companies, contacts, ledger, periods, users
@@ -70,18 +71,36 @@ def _username_for(person):
     return (first[0] + last.replace(" ", "")).lower()
 
 
-def role_for_grant(text):
-    """The starter role for a co-data grant text such as 'Accountant · Manager' (approximate: the mockup's role
-    levels are not the services' starter roles)."""
-    if text.startswith("Admin"):
-        return "Admin"
-    if "+" in text:
-        return "General Manager"
-    if "View only" in text:
-        return "Viewer"
-    if text.startswith("Accountant"):
-        return "Accountant"
-    return "Viewer"
+# A demo-bar role (ui/co-data.js grant texts and the Master) to the starter role it gives (owner 12/04 20:45 and 21:22).
+# The demo-bar Master is a sample Admin: the installed Master is the only Master. "Operations" is General Manager until
+# patch 14 or the role review decides on an Operations role.
+DEMO_BAR_ROLES = MappingProxyType({
+    "Master": "Admin", "Admin": "Admin", "Controller": "Controller", "Accountant": "Accountant",
+    "Operations": "General Manager", "Sales rep": "Sales", "Sales manager": "Sales", "Accounts payable": "AP Clerk",
+    "Accounts receivable": "AR Clerk", "Project manager": "Project Manager"})
+# The demo-bar levels: "View only" gives Viewer whatever the role; "Standard" and "Manager" give the plain role.
+VIEW_ONLY_LEVEL = "View only"
+PLAIN_LEVELS = ("Standard", "Manager")
+
+
+def roles_for_demo_bar(text):
+    """The starter roles, in order and once each, for one demo-bar role text: 'Admin + Controller', 'Operations ·
+    Manager + Sales rep · Manager + Accountant · View only', 'Accountant, Sales rep, Operations · View only'. A role or
+    level with no starter role stops the build with an error naming it (never a fallback)."""
+    roles = []
+    for part in text.replace(",", "+").split("+"):
+        name, _, level = (s.strip() for s in part.partition("·"))
+        if name not in DEMO_BAR_ROLES:
+            raise BuildError(f"The demo-bar role {name!r} (in {text!r}) has no starter role")
+        if level == VIEW_ONLY_LEVEL:
+            role = "Viewer"
+        elif level in PLAIN_LEVELS or not level:
+            role = DEMO_BAR_ROLES[name]
+        else:
+            raise BuildError(f"The demo-bar level {level!r} (in {text!r}) has no starter role")
+        if role not in roles:
+            roles.append(role)
+    return roles
 
 
 # --- the builder -----------------------------------------------------------------------------------------------------
@@ -202,24 +221,23 @@ class Builder:
             if key == "p:cara":
                 continue                                    # Admin of all three through create_company
             grants = {}
-            if key.startswith("p:"):
-                if person["master_in_mockup"] and person["merged"]:
-                    # Dana Reyes: the mockups' Master and the ledger's Controller, here a sample Admin (owner 20:20)
-                    grants = {c: ROLE_FOR_TITLE[person["title"]] for c in mock_codes}
-                elif person["master_in_mockup"]:            # the mockups' Master, here a sample Accountant
-                    grants = {c: role_for_grant(person["role"]) for c in mock_codes}
-                elif person["merged"]:                      # the grant texts are the ledger's job titles (owner 20:20)
-                    grants = {c: ROLE_FOR_TITLE.get(r) or role_for_grant(r)
-                              for c, r in person["grants"].items() if c in mock_codes}
+            if key.startswith("p:"):                        # every co-data persona: its demo-bar roles (owner 21:22)
+                if person["master_in_mockup"]:              # the demo bar shows "<name>, Master" in every company
+                    grants = {c: roles_for_demo_bar("Master") for c in mock_codes}
                 else:
-                    grants = {c: role_for_grant(r) for c, r in person["grants"].items() if c in mock_codes}
+                    grants = {c: roles_for_demo_bar(r) for c, r in person["grants"].items() if c in mock_codes}
             else:
                 role = ROLE_FOR_TITLE.get(person["title"])
                 if role:
-                    grants = {"WSB": role}
-            for mock_code, role in grants.items():
+                    grants = {"WSB": [role]}
+            for mock_code, roles in grants.items():
                 company_id = self.result.companies[mock_code]["company_id"]
-                users.grant_access(self.master, self.result.users[key], company_id, role)
+                user_id = self.result.users[key]
+                # grant_access makes the Grant row with the first role (set_role needs that row to exist already);
+                # add_role gives the rest
+                users.grant_access(self.master, user_id, company_id, roles[0])
+                for role in roles[1:]:
+                    users.add_role(self.master, user_id, company_id, role)
                 self.result.count(self.result.companies[mock_code]["company_code"], "users")
 
     def open_wsb(self, key, when):
