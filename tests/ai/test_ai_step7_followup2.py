@@ -33,7 +33,8 @@ def reply_of(**over):
 # --- 1. Every dash and the non-breaking space separate digits (aiv10 P2) ---------------------------------------------
 
 SEPARATORS = {"en dash": "–", "em dash": "—", "figure dash": "‒", "minus sign": "−",
-              "non-breaking hyphen": "‑", "non-breaking space": " "}
+              "non-breaking hyphen": "‑", "non-breaking space": " ",
+              "narrow non-breaking space": " "}
 
 
 def test_the_verifiers_en_dash_case_is_masked_on_the_card_and_refused_in_signer_title():

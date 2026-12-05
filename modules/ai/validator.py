@@ -74,6 +74,9 @@ class CheckedValue:
     found: bool = False
     alternatives: tuple = ()
     issues: tuple = ()
+    # An identifier whose uncut text held a labelled bank number (verify aiv11 (b)): the refusal reads this, because
+    # the text kept is masked and cut. Not compared, not shown.
+    bank_number_uncut: bool = dc_field(default=False, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -192,15 +195,24 @@ def _validate(raw, type_hint, opts):
 
 # --- No bank account, routing or card number on a wave 1 read (build prompt 25, contract section 1 item 6) ----------
 
-# Separators between digits (verify aiv10 P2): the ASCII hyphen and space, every Unicode dash (hyphen, non-breaking
-# hyphen U+2011, figure dash, en and em dash, horizontal bar, minus sign U+2212, small and full-width hyphen-minus) and
-# the non-breaking spaces. Every digit shape below uses these, for masking and for the bank-number refusal alike.
-_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"
-_SPACES = "\u00a0\u2007\u202f"
-_DASH = f"[\\-{_DASHES}]"                             # one dash of any kind
-_GAP = f"[ {_SPACES}]"                                 # one space of any kind
+# Separators between digits (verify aiv10 P2; verify aiv11, owner 17:12): every character in the Unicode categories
+# Pd (dashes, the ASCII hyphen included) and Zs (spaces, the ASCII space and the non-breaking spaces included), plus
+# the hyphen bullet U+2043 and the katakana long mark U+30FC, which are not in Pd, and the minus sign U+2212 (Sm).
+# Every digit shape below uses these, for masking and for the bank-number refusal alike. Planes 0 and 1 hold every
+# Pd and Zs character (a test checks this against the whole range).
+def _characters_in(*categories):
+    return "".join(chr(c) for c in range(0x20000) if unicodedata.category(chr(c)) in categories)
+
+
+_DASH_CHARACTERS = _characters_in("Pd") + "\u2043\u2212\u30fc"
+_SPACE_CHARACTERS = _characters_in("Zs")
+SEPARATOR_CHARACTERS = _DASH_CHARACTERS + _SPACE_CHARACTERS
+_DASHES = "".join(re.escape(c) for c in _DASH_CHARACTERS)        # escaped for use inside a character class
+_SPACES = "".join(re.escape(c) for c in _SPACE_CHARACTERS)
+_DASH = f"[{_DASHES}]"                                 # one dash of any kind
+_GAP = f"[{_SPACES}]"                                  # one space of any kind
 _SEP = f"(?:{_GAP}*{_DASH}{_GAP}*|{_GAP}+)"           # a dash with or without spaces, or spaces alone
-_SEP1 = f"[ \\-{_DASHES}{_SPACES}]"                    # exactly one separator character
+_SEP1 = f"[{_DASHES}{_SPACES}]"                        # exactly one separator character
 
 # A run of 9 to 19 digits, spaces or dashes allowed between them: a routing number (9), an account or a card number.
 # A phone number (555-201-4400) or a ZIP+4 code (98402-1234) is not one. Money, quantities and rates are numbers, not
@@ -220,10 +232,17 @@ def looks_like_a_bank_number(text):
 
 
 def _holds_a_bank_number(name, item):
-    texts = (item.value, item.as_printed, *item.alternatives)
-    if not any(looks_like_a_bank_number(t) for t in texts):
+    if name in IDENTIFIER_FIELDS and item.bank_number_uncut:
+        return True
+    return _a_labelled_bank_number(name, item.value, item.as_printed, item.alternatives)
+
+
+def _a_labelled_bank_number(name, value, printed, alternatives):
+    """True when a text holds a bank-number shape; in an identifier field only when its printed text (a compact row's
+    value, which has none) also carries a bank label."""
+    if not any(looks_like_a_bank_number(t) for t in (value, printed, *alternatives)):
         return False
-    printed = item.as_printed if item.as_printed is not None else item.value   # a compact row's value is as printed
+    printed = printed if printed is not None else value      # a compact row's value is as printed
     return name not in IDENTIFIER_FIELDS or bool(isinstance(printed, str) and _BANK_LABEL.search(printed))
 
 
@@ -247,13 +266,21 @@ def _no_bank_numbers(values, entries, path):
 # policy or application number: a number after a tax label, and a 9-digit number on its own (grouped 9, 2-7, 3-2-4 or
 # 3-3-3), keep their last four digits; every other digit becomes "*" and the separators stay (12-3456789 ->
 # **-***6789). Labels may be dotted, hyphenated or spaced (E.I.N., S.S.N., Tax-ID, Tax ID No., Federal Tax ID
-# Number; verify aiv10). A number joined to letters, directly or by a dash (POL123456789, POL-123456789), is an
-# identifier of its own and is kept, unless a tax label comes before it.
+# Number; verify aiv10), and so may Taxpayer ID, Employer ID No., Tax I.D., E I N, SS# and S.S. No. (with "#", "No."
+# or "Number" after them only: a bare "SS" is not a label), Soc. Sec. No. and Social Security Number (verify aiv11).
+# The number after a label may use the spaced separators of the 9-digit shapes ("EIN 12 - 34567"), and dots and
+# slashes ("EIN 12.3456789", "SSN 123/45/6789"); dots and slashes count only after a label, so a date or an amount
+# elsewhere is untouched (owner 17:12). A number joined to letters, directly or by a dash (POL123456789,
+# POL-123456789), is an identifier of its own and is kept, unless a tax label comes before it.
+_LETTER = f"\\.?{_GAP}?"                               # between the letters of a label: "E.I.N.", "E I N", "E. I. N."
 _TAX_LABEL = re.compile(
     f"(?<![A-Za-z])(?:FEDERAL{_GAP}+)?(?:F\\.?{_GAP}?)?"
-    f"(?:E\\.?I\\.?N|S\\.?S\\.?N|T\\.?I\\.?N|TAX{_SEP1}?ID)\\.?(?![A-Za-z])"
+    f"(?:E{_LETTER}I{_LETTER}N|S{_LETTER}S{_LETTER}N|T{_LETTER}I{_LETTER}N"
+    f"|S{_LETTER}S(?=\\.?{_GAP}*(?:#|NO\\b|NUMBER))"
+    f"|SOC(?:IAL|\\.)?{_GAP}*SEC(?:URITY|\\.)?"
+    f"|(?:TAX(?:PAYER)?|EMPLOYER){_SEP1}?I{_LETTER}D)\\.?(?![A-Za-z])"
     f"(?:{_GAP}*(?:#|NO\\.?|NUMBER))?{_GAP}*(?:[:#.]|{_DASH})?{_GAP}*#?{_GAP}*"
-    f"([0-9](?:{_SEP1}?[0-9])*)(?![0-9])", re.IGNORECASE)
+    f"([0-9](?:(?:{_SEP}|[./])?[0-9])*)(?![0-9])", re.IGNORECASE)
 _NINE_GROUPINGS = (f"[0-9]{{9}}", f"[0-9]{{2}}{_SEP}[0-9]{{7}}", f"[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{4}}",
                    f"[0-9]{{3}}{_SEP}[0-9]{{3}}{_SEP}[0-9]{{3}}")
 _ON_ITS_OWN_BEFORE = f"(?<![0-9A-Za-z])(?<![A-Za-z]{_DASH})"
@@ -281,13 +308,19 @@ def _mask_identifier(text):
     return _NINE_VALUE.sub(lambda m: _keep_last_four(m.group(0)), text)
 
 
+def _uncut(text):
+    """An identifier's text cleaned but not cut, for the bank check and the mask (verify aiv11)."""
+    return _clean_text(text, len(text), []) if isinstance(text, str) else text
+
+
 def _identifier_text(text, max_length, issues):
-    """An identifier's text masked first and cut after (verify aiv10 P3-a), so a cut never leaves middle digits and
-    the last four always show: when the masked text is too long, whole words come off the front. Text that is a bank
-    number under a bank label is left for the refusal (_no_bank_numbers), which must still see it."""
-    text = _clean_text(text, F.AS_PRINTED_MAX, issues)
-    if text is None or (looks_like_a_bank_number(text) and _BANK_LABEL.search(text)):
-        return _clean_text(text, max_length, issues)
+    """An identifier's text masked first and cut after (verify aiv10 P3-a; verify aiv11: on every path, the printed
+    text and a text with a bank word included), so a cut never leaves middle digits and the last four always show:
+    when the masked text is too long, whole words come off the front. The bank refusal reads the uncut text instead
+    (CheckedValue.bank_number_uncut)."""
+    text = _uncut(text)
+    if text is None:
+        return None
     masked = _mask_identifier(text)
     if len(masked) <= max_length:
         return masked
@@ -333,7 +366,7 @@ def _as_hinted_type(fields, type_hint, opts, notes):
 _SSN_SHAPE = re.compile(f"(?<![0-9])[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}([0-9]{{4}})(?![0-9])")
 _EIN_SHAPE = re.compile(f"(?<![0-9])[0-9]{{2}}{_SEP}[0-9]{{3}}([0-9]{{4}})(?![0-9])")
 _BARE_NINE = re.compile(r"(?<![0-9])[0-9]{5}([0-9]{4})(?![0-9])")
-_TIN_SEPARATORS = f"[\\s\\-./{_DASHES}]*"
+_TIN_SEPARATORS = f"[\\s./{_DASHES}{_SPACES}]*"
 MIN_TIN_DIGITS_TO_MASK = 6
 
 
@@ -465,14 +498,18 @@ def _check_value(obj, field, path, opts):
 
     issues = []
     page = page_of(page, opts, issues)
-    printed = _clean_text(printed, F.AS_PRINTED_MAX, issues, field.multiline)
-    if field.name in IDENTIFIER_FIELDS:
+    bank = False
+    if field.name in IDENTIFIER_FIELDS:                # judged on the uncut text, then masked before any cut
+        bank = _a_labelled_bank_number(field.name, _uncut(value), _uncut(printed), [_uncut(a) for a in alternatives])
         printed = _identifier_text(printed, F.AS_PRINTED_MAX, issues)
+    else:
+        printed = _clean_text(printed, F.AS_PRINTED_MAX, issues, field.multiline)
     if value is None:
         return CheckedValue(None, _printed_for(field, printed), page, True, (),
-                            tuple(dict.fromkeys(issues + [UNREADABLE])))
+                            tuple(dict.fromkeys(issues + [UNREADABLE])), bank_number_uncut=bank)
     converted, alts = _convert(value, field, printed, alternatives, opts, issues)
-    return CheckedValue(converted, _printed_for(field, printed), page, True, alts, tuple(dict.fromkeys(issues)))
+    return CheckedValue(converted, _printed_for(field, printed), page, True, alts, tuple(dict.fromkeys(issues)),
+                        bank_number_uncut=bank)
 
 
 def _check_compact_row(row, entry, path, opts):
@@ -494,7 +531,9 @@ def _check_compact_row(row, entry, path, opts):
         converted, _ = _convert(value, field, None, [], opts, issues)
         if field.kind == F.ENUM and converted is None:     # a choice not on the list (build prompt 25): no value
             issues.append(UNREADABLE)
-        out[field.name] = CheckedValue(converted, None, page, True, (), tuple(dict.fromkeys(issues)))
+        bank = field.name in IDENTIFIER_FIELDS and _a_labelled_bank_number(field.name, _uncut(value), None, ())
+        out[field.name] = CheckedValue(converted, None, page, True, (), tuple(dict.fromkeys(issues)),
+                                       bank_number_uncut=bank)
     return out
 
 
