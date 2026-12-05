@@ -136,6 +136,48 @@ def _change_race(world, monkeypatch):
     return [CODE, won[0].recovery_code, NEW, LOSER, PASSWORD], []
 
 
+def _recovery_commits_after(monkeypatch, module, name, world):
+    """Patch module.name (a check run before a code write) so that, the first time it returns, a recovery with
+    CODE commits. Returns the list that will hold the recovery's result."""
+    real = getattr(module, name)
+    won = []
+
+    def checked_then_recovery_commits(*args):
+        result = real(*args)
+        if not won:
+            won.append(None)
+            won[0] = auth.recover_master(world.master, CODE, NEW, machine_wrap=FakeMachineWrap())
+        return result
+
+    monkeypatch.setattr(module, name, checked_then_recovery_commits)
+    return won
+
+
+def _issue_race(world, monkeypatch):
+    """Follow-up 2: a recovery commits between issue_recovery_code's password check and its write; refused."""
+    from modules.services import passwords
+    won = _recovery_commits_after(monkeypatch, passwords, "verify_password", world)
+    with pytest.raises(auth.SessionEndedError):
+        auth.issue_recovery_code(world.root, PASSWORD, machine_wrap=FakeMachineWrap())
+    return [CODE, won[0].recovery_code, NEW, PASSWORD], []
+
+
+def _replace_race(world, monkeypatch):
+    """Follow-up 2: the key is lost here and its recovery copy damaged; a recovery (which cannot restore the key)
+    commits between replace_installation_key's checks and its write; the replacement is refused."""
+    conn = sqlite3.connect(world.master)
+    conn.execute("UPDATE installation_key SET machine_blob = NULL, machine_wrapped_at = NULL, recovery_salt = ? "
+                 "WHERE is_active = 1", (bytes(range(16)),))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(key_wrap, "new_secret_key", lambda: REPLACEMENT)
+    won = _recovery_commits_after(monkeypatch, installation_keys, "_key_opens_here", world)
+    with pytest.raises(auth.SessionEndedError):
+        installation_keys.replace_installation_key(world.root, PASSWORD, confirm_text="NEW LEDGER KEY",
+                                                   machine_wrap=FakeMachineWrap())
+    return [CODE, won[0].recovery_code, NEW, PASSWORD], []
+
+
 def _change(world):
     result = auth.change_master_password(world.root, PASSWORD, CODE, NEW, machine_wrap=FakeMachineWrap())
     return [CODE, result.recovery_code, NEW, PASSWORD], []
@@ -196,7 +238,7 @@ def _replace_with_a_failure(world, monkeypatch, tmp_path):
     return secrets, [path]
 
 
-@pytest.mark.parametrize("flow", ["recover", "recover_race", "change", "change_race", "issue", "rotate", "key_lost", "replace", "replace_failing"])
+@pytest.mark.parametrize("flow", ["recover", "recover_race", "change", "change_race", "issue_race", "replace_race", "issue", "rotate", "key_lost", "replace", "replace_failing"])
 def test_no_secret_from_a_key_flow_reaches_a_log_an_audit_row_or_a_file(known, monkeypatch, caplog, log_file, flow,
                                                                          tmp_path):
     monkeypatch.setattr(key_store, "_test_new_company_key", None)
@@ -208,6 +250,9 @@ def test_no_secret_from_a_key_flow_reaches_a_log_an_audit_row_or_a_file(known, m
             secrets, company_files = _recover_race(known, monkeypatch)
         elif flow == "change_race":
             secrets, company_files = _change_race(known, monkeypatch)
+        elif flow in ("issue_race", "replace_race"):
+            secrets, company_files = {"issue_race": _issue_race, "replace_race": _replace_race}[flow](known,
+                                                                                                      monkeypatch)
         elif flow == "replace":
             secrets, company_files = _replace(known, monkeypatch)
         elif flow == "replace_failing":

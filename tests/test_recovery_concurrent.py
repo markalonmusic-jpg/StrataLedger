@@ -15,8 +15,10 @@ from threading import Barrier
 import pytest
 
 import modules.database as database
-from modules.services import auth, passwords
-from modules.services.errors import AuthenticationError
+from modules.services import auth, installation_keys, key_wrap, passwords
+from modules.services.errors import (AuthenticationError, LoginThrottledError, SessionEndedError,
+                                     ValidationError)
+from modules.services.keys import SecretKey
 from tests.authz_world import PASSWORD
 from tests.test_key_recovery import _events, _first, _master_session, _opens_with, _row, master_path  # noqa: F401
 from tests.test_key_store import FakeMachineWrap
@@ -254,3 +256,191 @@ def test_a_recovery_started_during_the_changes_code_check_waits_for_it_and_is_re
     assert _master_session(master_path, CHANGED).is_master
     with pytest.raises(AuthenticationError):
         _master_session(master_path, FIRST)
+
+
+# --- issue_recovery_code and replace_installation_key against a recovery (follow-up 2, owner 15:45) ---------
+
+def _denials(master_path):
+    """(user_id, permission_code) of every 'Denied' row."""
+    conn = sqlite3.connect(master_path)
+    try:
+        return list(conn.execute("SELECT user_id, permission_code FROM auth_event WHERE event_type = 'Denied' "
+                                 "ORDER BY event_id"))
+    finally:
+        conn.close()
+
+
+def _state(master_path):
+    """Everything a refused write must leave as it was: the code hash, the key row, the Master's password row,
+    and how many auth_event rows exist."""
+    conn = sqlite3.connect(master_path)
+    try:
+        user = conn.execute("SELECT * FROM app_user WHERE is_master = 1").fetchone()
+        keys_rows = list(conn.execute("SELECT * FROM installation_key ORDER BY id"))
+    finally:
+        conn.close()
+    return _code_hash(master_path), keys_rows, user, len(_events(master_path))
+
+
+def _recovery_after_the_password_check(monkeypatch, master_path, code):
+    """Patch the password check so that, the first time it passes, a recovery with `code` commits."""
+    verify_password = passwords.verify_password
+    recovered = {}
+
+    def password_checked_then_recovery_commits(candidate, stored):
+        result = verify_password(candidate, stored)
+        if not recovered:
+            recovered["result"] = None
+            recovered["result"] = auth.recover_master(master_path, code, FIRST, machine_wrap=FakeMachineWrap())
+            recovered["state"] = _state(master_path)
+        return result
+
+    monkeypatch.setattr(passwords, "verify_password", password_checked_then_recovery_commits)
+    return recovered
+
+
+def _lose_the_key_here(master_path, *, damage_recovery_copy=False):
+    """No DPAPI copy on this computer; optionally a recovery copy that no code opens (a different salt)."""
+    conn = sqlite3.connect(master_path)
+    conn.execute("UPDATE installation_key SET machine_blob = NULL, machine_wrapped_at = NULL WHERE is_active = 1")
+    if damage_recovery_copy:
+        conn.execute("UPDATE installation_key SET recovery_salt = ? WHERE is_active = 1", (bytes(range(16)),))
+    conn.commit()
+    conn.close()
+
+
+def test_a_normal_recovery_code_issue_still_works_and_is_audited(master_path):
+    code = _first(master_path).recovery_code
+    session = _master_session(master_path)
+    issued = auth.issue_recovery_code(session, PASSWORD, machine_wrap=FakeMachineWrap())
+    assert _events(master_path)[-2:] == ["Installation key rewrapped", "Recovery code issued"]
+    assert _denials(master_path) == []
+    assert passwords.verify_recovery_code(issued.recovery_code, _code_hash(master_path))
+    assert _opens_with(master_path, issued.recovery_code) and not _opens_with(master_path, code)
+
+
+def test_a_recovery_that_commits_after_the_issues_password_check_refuses_the_issue(master_path, monkeypatch):
+    """Deterministic: a recovery commits between issue_recovery_code's password check and its write. The issue is
+    refused (sign in again) with an audit row naming it; the recovered code still opens the key."""
+    code = _first(master_path).recovery_code
+    session = _master_session(master_path)
+    recovered = _recovery_after_the_password_check(monkeypatch, master_path, code)
+    with pytest.raises(SessionEndedError, match="Sign in again"):
+        auth.issue_recovery_code(session, PASSWORD, machine_wrap=FakeMachineWrap())
+    monkeypatch.undo()
+
+    code_hash, key_rows, user, events_before = recovered["state"]
+    assert _state(master_path)[:3] == (code_hash, key_rows, user)                   # nothing else changed
+    assert _events(master_path)[events_before:] == ["Denied"]
+    assert _denials(master_path) == [(session.user_id, "master.recovery_code")]
+    winner = recovered["result"]
+    assert passwords.verify_recovery_code(winner.recovery_code, _code_hash(master_path))
+    assert _opens_with(master_path, winner.recovery_code)                           # the recovered code works
+    assert _master_session(master_path, FIRST).is_master
+
+
+def _key_check_then_recovery_commits(monkeypatch, master_path, code):
+    """Patch replace_installation_key's own "is the key lost here?" check (outside its write) so that a recovery
+    with `code` commits right after it: between the replacement's checks and its write."""
+    opens_here = installation_keys._key_opens_here
+    recovered = {}
+
+    def checked_then_recovery_commits(path, machine_wrap):
+        result = opens_here(path, machine_wrap)
+        if not recovered:
+            recovered["result"] = auth.recover_master(master_path, code, FIRST, machine_wrap=FakeMachineWrap())
+            recovered["state"] = _state(master_path)
+        return result
+
+    monkeypatch.setattr(installation_keys, "_key_opens_here", checked_then_recovery_commits)
+    return recovered
+
+
+def test_a_recovery_that_restores_the_key_during_a_replacement_is_kept_by_the_key_lost_check(master_path,
+                                                                                               monkeypatch):
+    """Probe, item 2: the recovery copy opens, so the recovery re-wraps the key for this computer; the
+    replacement's in-transaction "key still lost" check refuses it and nothing it carried is written."""
+    code = _first(master_path).recovery_code
+    _lose_the_key_here(master_path)
+    session = _master_session(master_path)
+    recovered = _key_check_then_recovery_commits(monkeypatch, master_path, code)
+    with pytest.raises(ValidationError, match="not lost"):
+        installation_keys.replace_installation_key(session, PASSWORD, confirm_text=installation_keys.CONFIRM_PHRASE,
+                                                   machine_wrap=FakeMachineWrap())
+    monkeypatch.undo()
+
+    winner = recovered["result"]
+    assert winner.ledger_key_restored
+    code_hash, key_rows, user, events_before = recovered["state"]
+    assert _state(master_path) == (code_hash, key_rows, user, events_before)       # nothing at all written
+    assert passwords.verify_recovery_code(winner.recovery_code, _code_hash(master_path))
+    assert _opens_with(master_path, winner.recovery_code)
+
+
+def test_a_recovery_that_cannot_restore_the_key_during_a_replacement_refuses_the_replacement(master_path,
+                                                                                              monkeypatch):
+    """Probe, item 2: the recovery copy is damaged too, so the recovery resets the password and issues a new code
+    but cannot restore the key; the key is still lost, so only the replacement's own guard (password, epoch and
+    code hash re-read in the write) stops it from overwriting the recovered person's code."""
+    code = _first(master_path).recovery_code
+    monkeypatch.setattr(key_wrap, "new_secret_key", lambda: SecretKey(bytes(range(100, 132))))  # a new key
+    _lose_the_key_here(master_path, damage_recovery_copy=True)
+    session = _master_session(master_path)
+    recovered = _key_check_then_recovery_commits(monkeypatch, master_path, code)
+    with pytest.raises(SessionEndedError, match="Sign in again"):
+        installation_keys.replace_installation_key(session, PASSWORD, confirm_text=installation_keys.CONFIRM_PHRASE,
+                                                   machine_wrap=FakeMachineWrap())
+    monkeypatch.undo()
+
+    winner = recovered["result"]
+    assert not winner.ledger_key_restored
+    code_hash, key_rows, user, events_before = recovered["state"]
+    assert _state(master_path)[:3] == (code_hash, key_rows, user)                   # nothing else changed
+    assert _events(master_path)[events_before:] == ["Denied"]
+    assert _denials(master_path) == [(session.user_id, installation_keys.PERMISSION)]
+    assert passwords.verify_recovery_code(winner.recovery_code, _code_hash(master_path))
+    assert _master_session(master_path, FIRST).is_master
+
+
+def test_after_five_wrong_codes_in_a_master_password_change_even_the_right_code_waits(master_path):
+    """Item 4: the change's recovery throttle. Five wrong codes lock it; the right code is then refused with the
+    wait message and nothing changes."""
+    code = _first(master_path).recovery_code
+    session = _master_session(master_path)
+    for _ in range(auth.LOCK_AFTER):
+        with pytest.raises(AuthenticationError, match="recovery code"):
+            auth.change_master_password(session, PASSWORD, "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH", CHANGED,
+                                        machine_wrap=FakeMachineWrap())
+    before = _state(master_path)
+    with pytest.raises(LoginThrottledError, match="try again in"):
+        auth.change_master_password(session, PASSWORD, code, CHANGED, machine_wrap=FakeMachineWrap())
+    assert _state(master_path) == before
+    assert _opens_with(master_path, code)
+    assert _master_session(master_path).is_master
+
+
+def test_a_recovery_that_commits_just_before_the_issues_write_opens_refuses_the_issue(master_path, monkeypatch):
+    """The last window before the write: every check outside the transaction has passed, then a recovery commits,
+    then the issue's write transaction opens. Only the re-read inside the transaction can see it."""
+    code = _first(master_path).recovery_code
+    session = _master_session(master_path)
+    real_write_transaction = auth.write_transaction
+    recovered = {}
+
+    def recovery_commits_first(path, actor):
+        if not recovered:
+            recovered["result"] = None                  # the recovery's own write goes straight through
+            recovered["result"] = auth.recover_master(master_path, code, FIRST, machine_wrap=FakeMachineWrap())
+            recovered["state"] = _state(master_path)
+        return real_write_transaction(path, actor)
+
+    monkeypatch.setattr(auth, "write_transaction", recovery_commits_first)
+    with pytest.raises(SessionEndedError, match="Sign in again"):
+        auth.issue_recovery_code(session, PASSWORD, machine_wrap=FakeMachineWrap())
+    monkeypatch.setattr(auth, "write_transaction", real_write_transaction)
+
+    code_hash, key_rows, user, events_before = recovered["state"]
+    assert _state(master_path)[:3] == (code_hash, key_rows, user)
+    assert _events(master_path)[events_before:] == ["Denied"]
+    assert passwords.verify_recovery_code(recovered["result"].recovery_code, _code_hash(master_path))
+    assert _opens_with(master_path, recovered["result"].recovery_code)

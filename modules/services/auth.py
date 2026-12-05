@@ -360,24 +360,79 @@ def issue_recovery_code(session, password, *, machine_wrap=None):
     its recovery copy is re-wrapped with the new code. Refused while the key is locked here, because a new code
     must always open the key. Returns CodeIssued."""
     require_master(session, "master.recovery_code")
-    row = _verify_own_password(session, password)
+    checked = check_for_code_write(session, password)
     new_code = passwords.generate_recovery_code()
-    with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
-        key = key_store.open_with_machine_wrap(conn, machine_wrap)
-        if key is None:
-            raise KeyStoreLockedError(NEW_CODE_NEEDS_KEY)
-        key_store.rewrap_installation_key(conn, key, new_code, None, _iso(_now()))
-        _set_code_hash(conn, new_code)
-        _insert_event(conn, "Installation key rewrapped", user_id=session.user_id, actor_user_id=session.user_id)
-        _insert_event(conn, "Recovery code issued", username=row["username"], user_id=session.user_id,
-                      actor_user_id=session.user_id)
+    new_code_hash = passwords.hash_recovery_code(new_code)
+    try:
+        with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
+            write_checked_code(conn, checked, new_code_hash)
+            key = key_store.open_with_machine_wrap(conn, machine_wrap)
+            if key is None:
+                raise KeyStoreLockedError(NEW_CODE_NEEDS_KEY)
+            key_store.rewrap_installation_key(conn, key, new_code, None, _iso(_now()))
+            _insert_event(conn, "Installation key rewrapped", user_id=session.user_id,
+                          actor_user_id=session.user_id)
+            _insert_event(conn, "Recovery code issued", username=checked.username, user_id=session.user_id,
+                          actor_user_id=session.user_id)
+    except ChangedSinceCheckedError:
+        refuse_changed_since_checked(session, "master.recovery_code")
     _logger.warning("a new Master recovery code was issued: user=%s", session.user_id)
     return CodeIssued(new_code, True, None)
 
 
-def _set_code_hash(conn, new_code):
-    conn.execute("UPDATE master_recovery SET code_hash = ?, created_at = ? WHERE id = 1",
-                 (passwords.hash_recovery_code(new_code), _iso(_now())))
+class CheckedForCodeWrite(namedtuple("CheckedForCodeWrite", "user_id username password_hash session_epoch code_hash")):
+    """What a code write by a signed-in Master was checked against (check_for_code_write). Holds hashes: never
+    shown or logged."""
+
+    def __repr__(self):
+        return "CheckedForCodeWrite(user_id=%r, ...)" % (self.user_id,)
+
+
+class ChangedSinceCheckedError(Exception):
+    """Raised inside a code write's transaction (write_checked_code) when the Master's password, session epoch or
+    recovery code changed since the check, so the whole write rolls back; the caller then calls
+    refuse_changed_since_checked."""
+
+
+def check_for_code_write(session, password):
+    """For issue_recovery_code and installation_keys.replace_installation_key: the recovery code's hash as it is
+    now, read BEFORE the Master's password is checked (so a recovery that commits after this read is seen), then
+    the password check itself. Returns CheckedForCodeWrite for write_checked_code."""
+    conn = read_connection(session.master_db_path)
+    try:
+        stored = conn.execute("SELECT code_hash FROM master_recovery WHERE id = 1").fetchone()
+    finally:
+        conn.close()
+    row = _verify_own_password(session, password)
+    return CheckedForCodeWrite(session.user_id, row["username"], row["password_hash"], row["session_epoch"],
+                               stored["code_hash"] if stored else None)
+
+
+def write_checked_code(conn, checked, new_code_hash):
+    """Inside the caller's write transaction (BEGIN IMMEDIATE), before any other write: re-read the Master's
+    password hash, session epoch and the recovery code's hash; raise ChangedSinceCheckedError if any changed
+    since `checked`. Then store the new code's hash through the conditional update (row count checked), so no
+    code written since the check is ever overwritten."""
+    user = conn.execute("SELECT password_hash, session_epoch FROM app_user WHERE user_id = ?",
+                        (checked.user_id,)).fetchone()
+    stored = conn.execute("SELECT code_hash FROM master_recovery WHERE id = 1").fetchone()
+    same = (user is not None and stored is not None and checked.code_hash is not None
+            and hmac.compare_digest(user["password_hash"], checked.password_hash)
+            and user["session_epoch"] == checked.session_epoch
+            and hmac.compare_digest(stored["code_hash"], checked.code_hash))
+    if not same or not _use_up_code(conn, checked.code_hash, new_code_hash):
+        raise ChangedSinceCheckedError()
+
+
+def refuse_changed_since_checked(session, permission_code):
+    """After ChangedSinceCheckedError rolled the write back: an auth_event 'Denied' row naming the refused action
+    (`permission_code`) and the Master, then SessionEndedError (sign in again)."""
+    _auth_write(session.master_db_path, lambda conn: _insert_event(
+        conn, "Denied", username=session.username, user_id=session.user_id, actor_user_id=session.user_id,
+        permission_code=permission_code), session.user_id)
+    _logger.warning("refused, the password or recovery code changed since it was checked: user=%s permission=%s",
+                    session.user_id, permission_code)
+    raise SessionEndedError() from None
 
 
 class _CodeRefused(Exception):
@@ -415,8 +470,8 @@ def _verify_own_password(session, password):
     _check_throttle(session.master_db_path, session.username)
     conn = read_connection(session.master_db_path)
     try:
-        row = conn.execute("SELECT username, is_active, password_hash FROM app_user WHERE user_id = ?",
-                           (session.user_id,)).fetchone()
+        row = conn.execute("SELECT username, is_active, password_hash, session_epoch FROM app_user "
+                           "WHERE user_id = ?", (session.user_id,)).fetchone()
     finally:
         conn.close()
     verified = passwords.verify_password(password, row["password_hash"] if row else _dummy())
