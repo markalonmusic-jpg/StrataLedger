@@ -55,6 +55,9 @@ APPLIED_BY_ITS_SERVICE = MappingProxyType({
 
 Slot = namedtuple("Slot", "step_no role_code")
 _Plan = namedtuple("_Plan", "request chain slot stored_role self_approved privileged role_codes")
+# Read-only like every services table (B2 merge prompt, after svv6); namedtuple only writes it, never reads it.
+Slot._field_defaults = MappingProxyType(Slot._field_defaults)
+_Plan._field_defaults = MappingProxyType(_Plan._field_defaults)
 
 
 # --- The separate-approver rule (shared by approvals and later services) ---------------------

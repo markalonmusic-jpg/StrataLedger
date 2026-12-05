@@ -1618,6 +1618,9 @@ def test_no_module_rebinds_an_attribute_of_a_service_module():
     'from modules.services import bank_lines\nbank_lines.__dict__["_APPLY"] = noop',
     'from modules.services import bank_lines\nbank_lines.__dict__.update(_APPLY=noop)',
     'import modules.services.approvals as a\na.__dict__.setdefault("APPLIED_BY_ITS_SERVICE", {})',
+    # svv6 M6 (owner 12/04, B2 merge prompt): the two dunder methods the scan lists, each pinned by a case.
+    'from modules.services import approvals\napprovals.APPLIED_BY_ITS_SERVICE.__setitem__("x", noop)',
+    'from modules.services import approvals\napprovals.APPLIED_BY_ITS_SERVICE.__delitem__("bank_statement_line")',
 ])
 def test_the_rebinding_scan_finds_every_spelling(text):
     assert service_module_rebinders({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
@@ -1695,9 +1698,19 @@ def _mutable_parts(value, seen=()):
     return []
 
 
+def _own_classes(owner, module_name):
+    """The classes defined in module_name that owner (a module or a class) holds, nested classes included."""
+    for value in vars(owner).values():
+        if isinstance(value, type) and value.__module__ == module_name and value is not owner:
+            yield value
+            yield from _own_classes(value, module_name)
+
+
 def test_every_services_table_is_read_only():
     """Every module-level dict, set or list in modules/services, nested ones included, is read-only, apart from the
-    state tables listed above and the dunder names (__all__, __builtins__ and the like)."""
+    state tables listed above and the dunder names (__all__, __builtins__ and the like). The same holds for the class
+    attributes of every class defined there (B2 merge prompt, after svv6): auth's _DEFAULTS and each namedtuple's
+    _field_defaults included."""
     found = []
     for path in sorted((ROOT / "modules" / "services").glob("*.py")):
         module = importlib.import_module(f"modules.services.{path.stem}")
@@ -1709,7 +1722,25 @@ def test_every_services_table_is_read_only():
                 continue
             if _mutable_parts(value):
                 found.append(f"{path.stem}.{attr}")
+        for cls in _own_classes(module, module.__name__):
+            for attr, value in vars(cls).items():
+                if not (attr.startswith("__") and attr.endswith("__")) and _mutable_parts(value):
+                    found.append(f"{path.stem}.{cls.__qualname__}.{attr}")
     assert found == []
+
+
+def test_the_auth_result_defaults_are_read_only_and_unchanged():
+    """The _DEFAULTS of auth's result classes are read-only and still fill the same values."""
+    from modules.services import auth
+    for cls in (auth._HoldsACode, auth.FirstMaster, auth.CodeIssued):
+        with pytest.raises(TypeError):
+            cls._DEFAULTS["session"] = "x"
+    assert dict(auth.FirstMaster._DEFAULTS) == {"ledger_key_locked": False}
+    assert dict(auth.CodeIssued._DEFAULTS) == {"session": None}
+    assert auth.FirstMaster(1, "code").ledger_key_locked is False
+    assert auth.CodeIssued("code", True, "").session is None
+    with pytest.raises(TypeError, match="needs a value for 'recovery_code'"):
+        auth.FirstMaster(user_id=1)
 
 
 def test_the_default_chain_is_still_saved_on_a_request(env):

@@ -9,6 +9,8 @@ from collections import namedtuple
 from types import MappingProxyType
 
 Permission = namedtuple("Permission", "module description is_sensitive")
+# Read-only like every services table (B2 merge prompt, after svv6); namedtuple only writes it, never reads it.
+Permission._field_defaults = MappingProxyType(Permission._field_defaults)
 
 PERMISSIONS = MappingProxyType({
     # Company

@@ -7,6 +7,7 @@ every problem with its row number and column in plain language. A formula-lookin
 import csv
 import io
 from collections import namedtuple
+from types import MappingProxyType
 
 from modules.services.errors import ValidationError
 
@@ -14,6 +15,9 @@ DEFAULT_MAX_ROWS = 50000
 
 RowError = namedtuple("RowError", "row column message")
 Table = namedtuple("Table", "columns rows row_numbers")
+# Read-only like every services table (B2 merge prompt, after svv6); namedtuple only writes it, never reads it.
+RowError._field_defaults = MappingProxyType(RowError._field_defaults)
+Table._field_defaults = MappingProxyType(Table._field_defaults)
 
 
 class CsvError(ValidationError):

@@ -230,6 +230,8 @@ def current_access(context):
 # Who a person sees in job lists (MR3, owner 2026-12-03 18:05): `limited` is True when every active role of the person
 # has project scope 'Assigned'; `project_ids` is then the sorted ids in user_project_scope. Not limited: ().
 JobScope = namedtuple("JobScope", "limited project_ids")
+# Read-only like every services table (B2 merge prompt, after svv6); namedtuple only writes it, never reads it.
+JobScope._field_defaults = MappingProxyType(JobScope._field_defaults)
 
 
 def job_scope(context):
