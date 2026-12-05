@@ -333,8 +333,9 @@ Planned schema work, in build order (names only):
 - AQ1: the desktop edition is single-machine SQLite (master file plus one file per standalone company, or a
   parent file holding its subsidiaries as entities); the hosted edition is PostgreSQL on Azure, running the
   same services (rule 15).
-- AQ2: one HTML/CSS/JS front end. On the desktop `pywebview` (WebView2) shows it over a local `127.0.0.1`
-  Python API bridge; the hosted edition serves the same pages. Services never import UI or HTTP frameworks.
+- AQ2: one HTML/CSS/JS front end. On the desktop `pywebview` (WebView2) shows it, and the pages reach the API layer
+  through its JS bridge: no network port, one method, `call(action, payload)`. The hosted edition serves the same
+  pages with HTTPS in front of the same API layer. Services never import UI or HTTP frameworks.
   Screens move from CustomTkinter as Phase 3 rebuilds them; the bridge, its sign-in token and the theme tokens
   are designed with the first rebuilt screen (docs/design.md section 11, question 5).
 - Order: (1) one consolidated pre-release update of `001_company.sql` and `001_master.sql`, with failing schema

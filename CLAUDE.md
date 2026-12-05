@@ -74,8 +74,8 @@ Paths are defined once in `config.py`: `RESOURCE_DIR` (read-only: migrations, fo
   build status and has the longer notes on individual modules.
 - `archive/` - old baselines and prompts. Do not read, search or copy from it unless the task names it or
   docs/roadmap.md or the decisions file cites a file in `archive/design_drafts_2026-11/`; never apply it.
-- UI (AQ2): CustomTkinter screens move to one HTML/CSS/JS front end in `pywebview` (WebView2) over a local
-  `127.0.0.1` Python API; hosted serves the same front end. Services never import UI or HTTP frameworks.
+- UI (AQ2): CustomTkinter screens move to one HTML/CSS/JS front end in `pywebview` (WebView2); its JS bridge opens no network
+  port and has one method, `call`; hosted puts HTTPS in front of the same API layer. Services never import UI or HTTP frameworks.
 - `.claude/agents/` - subagents. `.claude/rules/` - rules that load only for matching files.
 - `.db` files, `fonts/`, `Backups/` and `Logs/` are not tracked by git.
 
