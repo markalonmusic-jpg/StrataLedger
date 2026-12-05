@@ -241,6 +241,41 @@ def set_role(session, target_user_id, company_id, role_code, *, confirm_removal=
     return {"removed_roles": removed}
 
 
+def add_role(session, target_user_id, company_id, role_code):
+    """Give a user one more role in a company where they already have a Grant row (owner 12/04 21:22). The same
+    permission, refusals and ceiling as set_role: company.users.manage in the target company, never the Master,
+    an unknown or inactive role refused, the Admin role only from the Master, a non-Admin only a role its own roles
+    cover; an archived company is refused by authorize. Adding a role the user already has is a no-op.
+
+    The user's roles are their user_company_role rows when there are any, else the Grant row's role_code (MR2), so
+    the first added role also writes that role_code as a row (the user keeps it); the audit trigger logs every row
+    written. Returns {'added_roles'}: [role_code], or [] for the no-op."""
+    actor = active_user(session)
+    context = _company_context(session, company_id)
+    authorize(context, USERS_MANAGE, record_type="app_user", record_id=target_user_id)
+    target = _target(session, target_user_id)
+    if target["is_master"] == 1:
+        raise ValidationError("The Master has access to every company and needs no access rows")
+    if _grant_row(session.master_db_path, target_user_id, company_id) is None:
+        raise NotFoundError("That user has no access row in this company; use grant access")
+    _check_assignable(actor, context, role_code)
+    with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
+        row = conn.execute("SELECT role_code FROM user_company_access WHERE user_id = ? AND company_id = ? "
+                           "AND access_mode = 'Grant'", (target_user_id, company_id)).fetchone()
+        if row is None:                                   # denied or removed since the check above
+            raise NotFoundError("That user has no access row in this company; use grant access")
+        rows =[r["role_code"] for r in conn.execute(
+            "SELECT role_code FROM user_company_role WHERE user_id = ? AND company_id = ?",
+            (target_user_id, company_id))]
+        held = rows or ([row["role_code"]] if row["role_code"] is not None else [])
+        if role_code in held:
+            return {"added_roles": []}
+        for code in sorted({*held, role_code} - set(rows)):
+            conn.execute("INSERT INTO user_company_role (user_id, company_id, role_code, granted_by, granted_at) "
+                         "VALUES (?, ?, ?, ?, ?)", (target_user_id, company_id, code, session.user_id, context.now))
+    return {"added_roles": [role_code]}
+
+
 def deny_access(session, target_user_id, company_id, *, confirm_removal=False):
     """Deny a user this company (also narrows access inherited from a parent); clears its role rows (MR8), confirmed
     as in grant_access. Returns {'removed_roles'}."""
@@ -275,6 +310,15 @@ def _remove_role_rows(conn, user_id, company_id, *, keep):
         conn.execute("DELETE FROM user_company_role WHERE user_id = ? AND company_id = ? AND role_code = ?",
                      (user_id, company_id, role_code))
     return removed
+
+
+def _grant_row(master_db_path, user_id, company_id):
+    conn = read_connection(master_db_path)
+    try:
+        return conn.execute("SELECT role_code FROM user_company_access WHERE user_id = ? AND company_id = ? "
+                            "AND access_mode = 'Grant'", (user_id, company_id)).fetchone()
+    finally:
+        conn.close()
 
 
 def _confirm_removal(removed, confirmed):

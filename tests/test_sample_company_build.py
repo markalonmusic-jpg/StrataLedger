@@ -93,12 +93,13 @@ def test_vendors_match_the_extracted_vendors_apart_from_one_gap_in_the_mockup_nu
     mock = extracted("vendors")
     rows = mockup.rows("WSB", "SELECT vendor_code, name FROM contact WHERE is_vendor = 1 AND name NOT IN (?, ?) ORDER BY contact_id",
                       tuple(builder.PLACEHOLDER_NAMES.values()))
-    assert len(rows) == len(mock) == mockup.result.counts["WSB"]["vendors"] == 13
+    assert len(rows) == len(mock) == mockup.result.counts["WSB"]["vendors"] == 14
     assert [r["name"] for r in rows] == [v["Vendor"].split(" | ")[0] for v in sorted(mock, key=lambda v: int(v["code"][3:]))]
-    # The mockup numbers its vendors 1 to 12 and 14. The service assigns the number and takes none, so the last one
-    # is 13: the id map names it, and every other vendor and customer keeps the mockup's own code.
+    # The mockup numbers its vendors 1 to 12 and gives 14 twice (Cascade Ready-Mix VCA0014, then Shell VSH0014). The
+    # service assigns the number and takes none, so Cascade is 13 and Shell keeps 14: the id map names Cascade, and every
+    # other vendor and customer keeps the mockup's own code (owner 20:45; patch 14 renumbers Cascade in the mockups).
     id_map = extracted("_id_map")
-    assert id_map == {"VSH0014": "VSH0013"} == mockup.result.id_map
+    assert id_map == {"VCA0014": "VCA0013"} == mockup.result.id_map
     expected = [id_map.get(v["code"], v["code"]) for v in sorted(mock, key=lambda v: int(v["code"][3:]))]
     assert [r["vendor_code"] for r in rows] == expected
 
@@ -141,13 +142,13 @@ def test_people_are_the_extracted_people(mockup):
     names = {(f"{r['first_name']} {r['last_name']}") for r in mockup.master_rows("SELECT first_name, last_name FROM app_user WHERE is_master = 0")}
     wanted = {p["name"] for p in people}
     assert names == wanted
-    ana = mockup.master_rows("SELECT is_master FROM app_user WHERE username = 'aruiz'")[0]
-    assert ana["is_master"] == 0                                                     # a sample Accountant, not a Master
+    dana = mockup.master_rows("SELECT is_master FROM app_user WHERE username = 'dreyes'")[0]
+    assert dana["is_master"] == 0                                                    # the mockups' Master, a sample Admin
     roles = {r["username"]: r["role_code"] for r in mockup.master_rows(
         "SELECT u.username, a.role_code FROM user_company_access a JOIN app_user u ON u.user_id = a.user_id "
         "WHERE a.company_id = 1")}
-    assert roles["aruiz"] == "Accountant" and roles["csingh"] == "Admin" and roles["dreyes"] == "Admin"
-    assert "dortiz" in roles and roles["dortiz"] == "Accountant"                     # Dana Ortiz and Dana Reyes: two people
+    assert roles["csingh"] == "Admin" and roles["dreyes"] == "Admin"
+    assert sample_roles(mockup, "dortiz")["WSB"] == ["Admin", "Controller"]          # Dana Ortiz and Dana Reyes: two people
 
 
 def test_approvals_and_the_audit_log_apply(mockup):
@@ -238,7 +239,8 @@ def test_two_builds_with_the_same_as_of_are_identical(mockup, mockup_again):
 
 def test_no_sample_user_can_sign_in(mockup):
     usernames = [r["username"] for r in mockup.master_rows("SELECT username FROM app_user WHERE is_master = 0")]
-    assert len(usernames) == len(extracted("people"))
+    # One user per distinct user name: a persona and a ledger actor with the same name are one person (owner 20:20, 20:45).
+    assert len(usernames) == len({builder._username_for(p) for p in extracted("people")}) == 17
     # Four wrong tries per person: a fifth would lock the account (throttle), which is a different refusal.
     for username in usernames:
         for guess in ("", username, "password", MASTER_PASSWORD):
@@ -322,11 +324,121 @@ def test_each_sample_user_password_comes_from_secrets(monkeypatch):
                 and "random" in ast.unparse(n).split()]
 
 
-def test_ana_ruiz_is_one_person_and_the_mockups_master_is_not_the_master():
+def _history_actors(built):
+    """Every user who made WSB history: created, posted or approved an entry, made a contact or closed a period. (The
+    Master's own rows are the company setup: roles, the chart, the periods and the settings.)"""
+    who = set()
+    for r in built.rows("WSB", "SELECT created_by, posted_by, approved_by FROM journal_entry"):
+        who |= {r["created_by"], r["posted_by"], r["approved_by"]}
+    who |= {r["user_id"] for r in built.rows("WSB", "SELECT DISTINCT user_id FROM audit_log WHERE table_name IN "
+                                                    "('journal_entry', 'contact') OR (table_name = 'fiscal_period' AND "
+                                                    "action = 'Update')")}
+    return who - {None}
+
+
+def test_dana_reyes_is_one_person_and_the_mockups_master_is_not_the_master(mockup):
+    """The mockups' Master persona (co-data 'one'), the ledger's Dana Reyes and its "Dana Reyes (Master)" label are one
+    person, a sample Admin. The Master is whoever installs the sample, and posted none of the history (owner 20:20)."""
+    danas = mockup.master_rows("SELECT user_id, is_master FROM app_user WHERE first_name = 'Dana' AND last_name = 'Reyes'")
+    assert len(danas) == 1
+    master = mockup.master_rows("SELECT user_id FROM app_user WHERE username = ?", (MASTER_USER,))[0]["user_id"]
+    assert danas[0]["is_master"] == 0 and danas[0]["user_id"] != master
+    assert master not in _history_actors(mockup)
+
+
+MERGED_PEOPLE = {"Dana Reyes": "Admin", "Sam Ortiz": "AR Clerk", "Elena Brooks": "Sales", "Lena Park": "AP Clerk",
+                 "Marcus Bell": "Sales", "Priya Shah": "Project Manager", "Tomas Okafor": "Project Manager"}
+
+
+def test_each_merged_person_is_one_user_with_their_sign_in_role_and_their_ledger_postings(mockup):
+    """A co-data sign-in persona and a ledger actor with the same name are one user (owner 20:20): one app_user row, the
+    persona's role in each company it is granted, and every built posting the ledger gives that actor."""
     people = extracted("people")
-    assert [p["name"] for p in people].count("Ana Ruiz") == 1
-    assert next(p for p in people if p["name"] == "Ana Ruiz")["aliases"] == ["one"]
-    assert {p["name"] for p in people if p["name"].startswith("Dana")} == {"Dana Ortiz", "Dana Reyes"}
+    entries = {e["no"]: e for e in extracted("journal_entries")}
+    by_entry = {r["entry_id"]: r for r in mockup.rows("WSB", "SELECT entry_id, created_by, posted_by FROM journal_entry")}
+    contact_inserts = Counter(r["user_id"] for r in mockup.rows(
+        "WSB", "SELECT user_id FROM audit_log WHERE table_name = 'contact' AND action = 'Insert'"))
+    for name, role in MERGED_PEOPLE.items():
+        persona = next(p for p in people if p["name"] == name and p["source"] == "ui/co-data.js")
+        actor = next(p for p in people if p["name"] == name and p["source"] != "ui/co-data.js")
+        rows = mockup.master_rows("SELECT user_id FROM app_user WHERE first_name = ? AND last_name = ?", tuple(name.split(" ")))
+        assert len(rows) == 1, name
+        user = rows[0]["user_id"]
+        assert mockup.result.users["p:" + persona["key"]] == mockup.result.users["h:" + actor["key"]] == user, name
+        granted = {r["company_id"]: r["role_code"] for r in mockup.master_rows(
+            "SELECT company_id, role_code FROM user_company_access WHERE user_id = ?", (user,))}
+        companies_named = persona["grants"] or {c: None for c in ("WSB", "WSBAZ", "WEQ")}   # the Master persona: all three
+        assert granted == {mockup.result.companies[c]["company_id"]: role for c in companies_named}, name
+        theirs = [no for no in mockup.result.built_entries if entries[no]["posted"] == actor["key"]]
+        assert all(by_entry[mockup.result.built_entries[no]]["posted_by"] == user for no in theirs), name
+        if actor["key"] == "dana":
+            assert len(theirs) == 9 and by_entry[mockup.result.opening_entry_id]["posted_by"] == user
+            assert mockup.result.users["h:mark"] == user                    # the ledger's "Dana Reyes (Master)" label
+    customer_maker, vendor_maker = mockup.result.users["h:sam"], mockup.result.users["h:lena"]
+    assert contact_inserts[customer_maker] == mockup.result.counts["WSB"]["customers"]
+    assert contact_inserts[vendor_maker] == mockup.result.counts["WSB"]["vendors"]
+
+
+# --- Persona roles: every co-data persona has its demo-bar roles (owner 12/04 20:45 and 21:22) -----------------------
+
+def sample_roles(built, username):
+    """A user's roles in each company, as authz reads them (MR2): the role rows when there are any, else the Grant
+    row's role_code. Company code -> sorted role codes; only companies with a Grant row."""
+    out = {}
+    for company_code, company in built.result.companies.items():
+        grant = built.master_rows("SELECT a.role_code FROM user_company_access a JOIN app_user u ON u.user_id = a.user_id "
+                                  "WHERE u.username = ? AND a.company_id = ? AND a.access_mode = 'Grant'",
+                                  (username, company["company_id"]))
+        if not grant:
+            continue
+        rows = built.master_rows("SELECT r.role_code FROM user_company_role r JOIN app_user u ON u.user_id = r.user_id "
+                                 "WHERE u.username = ? AND r.company_id = ?", (username, company["company_id"]))
+        out[company_code] = sorted(r["role_code"] for r in rows) or [grant[0]["role_code"]]
+    return out
+
+
+ALL = ("WSB", "WSBAZ", "WEQ")
+# Demo bar -> starter roles: Master -> Admin; "Operations" -> General Manager; "· View only" -> Viewer; "· Standard" and
+# "· Manager" -> the plain role; "+" and "," join roles. Written out here, not computed with the builder's map.
+PERSONA_ROLES = {
+    "dreyes": {c: ["Admin"] for c in ALL},                                    # "Dana Reyes, Master"
+    "bokoye": {"WSB": ["Admin"], "WSBAZ": ["Admin"], "WEQ": ["Accountant"]},  # WEQ "Accountant · Standard"
+    "csingh": {c: ["Admin"] for c in ALL},
+    "dortiz": {c: ["Admin", "Controller"] for c in ALL},                      # "Admin + Controller"
+    "ebrooks": {c: ["Sales"] for c in ALL},                                   # "Sales manager"
+    "gmarsh": {c: ["General Manager", "Sales", "Viewer"] for c in ALL},       # Operations · Manager + Sales rep · Manager + Accountant · View only
+    "lpark": {c: ["AP Clerk"] for c in ALL},
+    "mbell": {c: ["Sales"] for c in ALL},
+    "nhaddad": {},                                                            # no company access
+    "nwebb": {c: ["Controller"] for c in ALL},
+    "pshah": {c: ["Project Manager"] for c in ALL},
+    "sortiz": {c: ["AR Clerk"] for c in ALL},
+    "tokafor": {c: ["Project Manager"] for c in ALL},
+    "vnunez": {c: ["Accountant", "Sales", "Viewer"] for c in ALL},            # Accountant, Sales rep, Operations · View only
+}
+
+
+def test_every_persona_has_its_demo_bar_roles(mockup):
+    personas = {p["username"] for p in extracted("people") if p["source"] == "ui/co-data.js"}
+    assert set(PERSONA_ROLES) == personas
+    built = {username: sample_roles(mockup, username) for username in PERSONA_ROLES}
+    assert built == PERSONA_ROLES
+
+
+@pytest.mark.parametrize("text, roles", [
+    ("Accountant · View only", ["Viewer"]), ("Accountant · Standard", ["Accountant"]),
+    ("Operations · Manager", ["General Manager"]), ("Master", ["Admin"]),
+    ("Sales rep · Manager + Sales manager", ["Sales"]),
+])
+def test_a_demo_bar_role_gives_its_starter_roles(text, roles):
+    assert builder.roles_for_demo_bar(text) == roles
+
+
+@pytest.mark.parametrize("text, named", [("Estimator", "'Estimator'"), ("Accountant + Estimator · Manager", "'Estimator'"),
+                                         ("Accountant · Full", "'Full'")])
+def test_a_demo_bar_role_with_no_starter_role_stops_the_build(text, named):
+    with pytest.raises(builder.BuildError, match=named):
+        builder.roles_for_demo_bar(text)
 
 
 # --- the opening balances (owner 12/04 00:22) ------------------------------------------------------------------------

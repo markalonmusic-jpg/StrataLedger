@@ -6,6 +6,7 @@ import dataclasses
 import io
 import secrets
 from datetime import date, datetime, timedelta
+from types import MappingProxyType
 
 from modules.sample_company import data_files, dates, survey
 from modules.services import accounts, auth, companies, contacts, ledger, periods, users
@@ -21,6 +22,9 @@ MANUAL_SOURCES = ("Manual", "Adjustment", "Depreciation", "Loan")   # the mockup
 OPENING_REFERENCE = "OPENING"
 PLACEHOLDER_NAMES = {"AR": "Opening balance (unassigned customer)", "AP": "Opening balance (unassigned vendor)"}
 CREATOR_OF_MASTER_DATA = {"customers": "sam", "vendors": "lena"}
+# The ledger's "Dana Reyes (Master)" label (ledger_people 'mark') is the merged Dana Reyes, an Admin; the Master is whoever
+# installs the sample and posted none of the history (owner 20:20).
+LEDGER_MASTER_LABEL = ("mark", "dana")
 
 
 class BuildError(Exception):
@@ -67,18 +71,36 @@ def _username_for(person):
     return (first[0] + last.replace(" ", "")).lower()
 
 
-def role_for_grant(text):
-    """The starter role for a co-data grant text such as 'Accountant · Manager' (approximate: the mockup's role
-    levels are not the services' starter roles)."""
-    if text.startswith("Admin"):
-        return "Admin"
-    if "+" in text:
-        return "General Manager"
-    if "View only" in text:
-        return "Viewer"
-    if text.startswith("Accountant"):
-        return "Accountant"
-    return "Viewer"
+# A demo-bar role (ui/co-data.js grant texts and the Master) to the starter role it gives (owner 12/04 20:45 and 21:22).
+# The demo-bar Master is a sample Admin: the installed Master is the only Master. "Operations" is General Manager until
+# patch 14 or the role review decides on an Operations role.
+DEMO_BAR_ROLES = MappingProxyType({
+    "Master": "Admin", "Admin": "Admin", "Controller": "Controller", "Accountant": "Accountant",
+    "Operations": "General Manager", "Sales rep": "Sales", "Sales manager": "Sales", "Accounts payable": "AP Clerk",
+    "Accounts receivable": "AR Clerk", "Project manager": "Project Manager"})
+# The demo-bar levels: "View only" gives Viewer whatever the role; "Standard" and "Manager" give the plain role.
+VIEW_ONLY_LEVEL = "View only"
+PLAIN_LEVELS = ("Standard", "Manager")
+
+
+def roles_for_demo_bar(text):
+    """The starter roles, in order and once each, for one demo-bar role text: 'Admin + Controller', 'Operations ·
+    Manager + Sales rep · Manager + Accountant · View only', 'Accountant, Sales rep, Operations · View only'. A role or
+    level with no starter role stops the build with an error naming it (never a fallback)."""
+    roles = []
+    for part in text.replace(",", "+").split("+"):
+        name, _, level = (s.strip() for s in part.partition("·"))
+        if name not in DEMO_BAR_ROLES:
+            raise BuildError(f"The demo-bar role {name!r} (in {text!r}) has no starter role")
+        if level == VIEW_ONLY_LEVEL:
+            role = "Viewer"
+        elif level in PLAIN_LEVELS or not level:
+            role = DEMO_BAR_ROLES[name]
+        else:
+            raise BuildError(f"The demo-bar level {level!r} (in {text!r}) has no starter role")
+        if role not in roles:
+            roles.append(role)
+    return roles
 
 
 # --- the builder -----------------------------------------------------------------------------------------------------
@@ -100,17 +122,30 @@ class Builder:
 
     # -- the people -----------------------------------------------------------------------------------------------
     def _people(self):
-        people, seen = {}, set()
+        """One entry per user. A ui/co-data.js persona and a ledger actor (ui/users.js, ui/sl-lists.js) with the same
+        user name are one person (owner 20:20): the persona's entry keeps its grants and gains the actor's title, and the
+        actor's 'h:' key becomes an alias of it, so every posting keeps its user. Any other shared user name is refused."""
+        people, by_username, self.aliases = {}, {}, {}
         for person in data_files.load("people"):
             username = _username_for(person)
-            if username in seen:
-                continue                                   # the 'one' persona is Ana Ruiz again
-            seen.add(username)
-            key = person["key"] if not person["source"] == "ui/co-data.js" else "p:" + person["key"]
-            if person["source"] != "ui/co-data.js":
-                key = "h:" + person["key"]                 # history actors: h:dana is Dana Reyes, the ledger's 'dana'
-            people[key] = dict(person, username=username)
+            persona = person["source"] == "ui/co-data.js"
+            key = ("p:" if persona else "h:") + person["key"]   # h:dana is Dana Reyes, the ledger's 'dana'
+            first = by_username.get(username)
+            if first is None:
+                by_username[username] = key
+                people[key] = dict(person, username=username, merged=False)
+            elif first.startswith("p:") and not persona:
+                people[first].update(title=person["title"], merged=True)
+                self.aliases[key] = first
+            else:
+                raise BuildError(f"{first} and {key} would share the user name {username!r}")
+        master_label, actor = LEDGER_MASTER_LABEL
+        if "h:" + actor in by_username.values() or "h:" + actor in self.aliases:
+            self.aliases["h:" + master_label] = self.aliases.get("h:" + actor, "h:" + actor)
         return people
+
+    def _key(self, key):
+        return self.aliases.get(key, key)
 
     def _at(self, day, hour=9):
         return dates.iso_utc(datetime.combine(dates.shift_date(day, self.as_of), datetime.min.time()).replace(hour=hour))
@@ -125,6 +160,7 @@ class Builder:
     def _context(self, key, company_code, when):
         """The person's context in the company. `today` is the business day the mockup history gives (shifted); `now`
         stays the real clock, so audit and creation times are never backdated (owner 12/04 00:22)."""
+        key = self._key(key)
         sessions_key = (key, company_code)
         if sessions_key not in self.contexts:
             company_id = self.result.companies[company_code]["company_id"]
@@ -139,6 +175,8 @@ class Builder:
             user_id = users.create_user(self.master, person["username"], _unknown_password(), first, last,
                                         f"{person['username']}@westline.example")
             self.result.users[key] = user_id
+        for alias, key in self.aliases.items():             # a merged ledger actor answers to the same user
+            self.result.users[alias] = self.result.users[key]
 
     def chart_csv(self):
         supp = self.supplements
@@ -183,18 +221,23 @@ class Builder:
             if key == "p:cara":
                 continue                                    # Admin of all three through create_company
             grants = {}
-            if key.startswith("p:"):
-                if person["master_in_mockup"]:              # Ana Ruiz: the mockups' Master, here a sample Accountant
-                    grants = {c: role_for_grant(person["role"]) for c in mock_codes}
+            if key.startswith("p:"):                        # every co-data persona: its demo-bar roles (owner 21:22)
+                if person["master_in_mockup"]:              # the demo bar shows "<name>, Master" in every company
+                    grants = {c: roles_for_demo_bar("Master") for c in mock_codes}
                 else:
-                    grants = {c: role_for_grant(r) for c, r in person["grants"].items() if c in mock_codes}
+                    grants = {c: roles_for_demo_bar(r) for c, r in person["grants"].items() if c in mock_codes}
             else:
                 role = ROLE_FOR_TITLE.get(person["title"])
                 if role:
-                    grants = {"WSB": role}
-            for mock_code, role in grants.items():
+                    grants = {"WSB": [role]}
+            for mock_code, roles in grants.items():
                 company_id = self.result.companies[mock_code]["company_id"]
-                users.grant_access(self.master, self.result.users[key], company_id, role)
+                user_id = self.result.users[key]
+                # grant_access makes the Grant row with the first role (set_role needs that row to exist already);
+                # add_role gives the rest
+                users.grant_access(self.master, user_id, company_id, roles[0])
+                for role in roles[1:]:
+                    users.add_role(self.master, user_id, company_id, role)
                 self.result.count(self.result.companies[mock_code]["company_code"], "users")
 
     def open_wsb(self, key, when):

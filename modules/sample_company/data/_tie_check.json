@@ -21,16 +21,16 @@
     "2010": -26134000,
     "2060": -38124946,
     "2120": -4023000,
-    "2300": -421530,
+    "2200": -421530,
     "2360": 0,
-    "2400": -8932027,
+    "2400": -8785104,
     "2410": -1860000,
     "2450": -4120000,
     "2500": -8430000,
     "2510": -6500000,
     "3000": -5000000,
     "3900": -35501045,
-    "4100": -383576781,
+    "4100": -383723704,
     "4200": -28640000,
     "4300": -4895000,
     "5100": 133153978,
@@ -64,16 +64,16 @@
     "2010": -28794000,
     "2060": -38124946,
     "2120": -4023000,
-    "2300": -421530,
+    "2200": -421530,
     "2360": 0,
-    "2400": -8932027,
+    "2400": -8785104,
     "2410": -1860000,
     "2450": -4120000,
     "2500": -8430000,
     "2510": -6500000,
     "3000": -5000000,
     "3900": -35501045,
-    "4100": -385721781,
+    "4100": -385868704,
     "4200": -28640000,
     "4300": -4895000,
     "5100": 133153978,
@@ -109,14 +109,14 @@
   },
   "GL 2400 overbilling at 10/31/2026 (WIP, JE-000407)": {
    "expected": -8431000,
-   "got": -8932027,
+   "got": -8785104,
    "ok": false
   },
   "JE-000407 change to 1200": {
    "got": 52487808
   },
   "JE-000407 change to 2400": {
-   "got": 2308973
+   "got": 2455896
   },
   "Open customer invoices (customer-data.js) against GL 1110 at 11/12/2026": {
    "got": 34560000,
@@ -126,7 +126,7 @@
  },
  "gaps": [
   "GL 1200 underbilling at 10/31/2026 (WIP, JE-000407): the mockup text says 6577500 cents, the extracted ledger gives 53525308",
-  "GL 2400 overbilling at 10/31/2026 (WIP, JE-000407): the mockup text says -8431000 cents, the extracted ledger gives -8932027",
+  "GL 2400 overbilling at 10/31/2026 (WIP, JE-000407): the mockup text says -8431000 cents, the extracted ledger gives -8785104",
   "Open customer invoices in customer-data.js total 34560000 cents; GL 1110 at 11/12/2026 is 41211000 cents",
   "Customer RI0001 billed is 20831850 cents; its invoice list adds to 21579850 cents",
   "Customer TA0010 billed is 0 cents; its invoice list adds to 420000 cents",

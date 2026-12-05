@@ -9,7 +9,7 @@
   "Open bills": "2",
   "Balance": "$60,100.00",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VSU0001",
   "_amt": "6010000",
   "code": "VSU0001"
@@ -24,7 +24,7 @@
   "Open bills": "0",
   "Balance": "$0.00",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VCA0002",
   "_amt": "0",
   "code": "VCA0002"
@@ -39,7 +39,7 @@
   "Open bills": "2",
   "Balance": "$23,440.00",
   "Status": "Active",
-  "_status": "all t1099 docs",
+  "_status": "active t1099 docs",
   "_href": "vendor-detail.html?v=VCA0003",
   "_amt": "2344000",
   "code": "VCA0003"
@@ -54,7 +54,7 @@
   "Open bills": "2",
   "Balance": "$43,510.00",
   "Status": "Active",
-  "_status": "all t1099",
+  "_status": "active t1099",
   "_href": "vendor-detail.html?v=VNO0004",
   "_amt": "4351000",
   "code": "VNO0004"
@@ -69,7 +69,7 @@
   "Open bills": "2",
   "Balance": "$11,020.00",
   "Status": "Active",
-  "_status": "all t1099 docs",
+  "_status": "active t1099 docs",
   "_href": "vendor-detail.html?v=VAL0005",
   "_amt": "1102000",
   "code": "VAL0005"
@@ -84,7 +84,7 @@
   "Open bills": "1",
   "Balance": "$4,400.00",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VHA0006",
   "_amt": "440000",
   "code": "VHA0006"
@@ -99,7 +99,7 @@
   "Open bills": "0",
   "Balance": "$0.00",
   "Status": "Active",
-  "_status": "all t1099 docs",
+  "_status": "active t1099 docs",
   "_href": "vendor-detail.html?v=VPI0007",
   "_amt": "0",
   "code": "VPI0007"
@@ -114,7 +114,7 @@
   "Open bills": "0",
   "Balance": "$0.00",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VDE0008",
   "_amt": "0",
   "code": "VDE0008"
@@ -129,7 +129,7 @@
   "Open bills": "0",
   "Balance": "$0.00",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VME0009",
   "_amt": "0",
   "code": "VME0009"
@@ -144,7 +144,7 @@
   "Open bills": "0",
   "Balance": "($212.50) | Vendor owes us; | refund requested",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VVA0010",
   "_amt": "0",
   "code": "VVA0010"
@@ -159,10 +159,25 @@
   "Open bills": "1",
   "Balance": "$14,200.00",
   "Status": "Active",
-  "_status": "all t1099",
+  "_status": "active t1099",
   "_href": "vendor-detail.html?v=VBR0012",
   "_amt": "1420000",
   "code": "VBR0012"
+ },
+ {
+  "Vendor": "Cascade Ready-Mix",
+  "Terms": "Net 15",
+  "Default account": "5200 Materials",
+  "1099": "No",
+  "Insurance": "Not required",
+  "Pays by": "Check",
+  "Open bills": "0",
+  "Balance": "$0.00",
+  "Status": "Active",
+  "_status": "active",
+  "_href": "vendor-detail.html?v=VCA0014",
+  "_amt": "0",
+  "code": "VCA0014"
  },
  {
   "Vendor": "Shell",
@@ -174,7 +189,7 @@
   "Open bills": "0",
   "Balance": "$0.00",
   "Status": "Active",
-  "_status": "all",
+  "_status": "active",
   "_href": "vendor-detail.html?v=VSH0014",
   "_amt": "0",
   "code": "VSH0014"

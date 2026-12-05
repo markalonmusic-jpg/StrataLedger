@@ -85,7 +85,7 @@
   "ctl": null
  },
  {
-  "no": "2300",
+  "no": "2200",
   "name": "Sales tax payable",
   "type": "Liability",
   "ctl": "Sales tax payable"
