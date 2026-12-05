@@ -23,6 +23,7 @@ SENSITIVE = {
     "user.reset_password",                                                 # PW3: Admin and the Master only
     "bank.unreconcile",                                                    # Area 12 (B10)
     "fields.manage",                                                       # STOP C: Admin and the Master only
+    "period.lock", "je.reclassify",                                        # patch 14 (owner 12/05 01:50)
 }
 
 NEW_TABLES = {

@@ -68,8 +68,9 @@ ROLES = _read_only({
                        purchasing="Standard", inventory="View", projects_crm="View", pay_applications="Standard",
                        fixed_assets="Full", loans="Full", imports="Standard", reports="Full", ai="Standard",
                        money="View", banking="Standard"),
-        "extra": [],
-        "sensitive": ["period.reopen", "year.reopen", "je.approve", "bill.approve", "bill.override_match",
+        "extra": ["payapp.subcontractor.view"],     # patch 14 (owner 12/04 06:35)
+        # period.lock and je.reclassify: patch 14, sensitive (owner 12/05 01:50)
+        "sensitive": ["period.reopen", "year.reopen", "period.lock", "je.approve", "je.reclassify", "bill.approve", "bill.override_match",
                       "payment.approve", "payment.release_hold", "po.approve", "payapp.approve", "asset.approve",
                       "import.approve", "payroll.view", "view.tax_ids", "view.bank_details", "audit.view",
                       "ledger.verify", "bank.unreconcile"],
@@ -80,13 +81,13 @@ ROLES = _read_only({
                        purchasing="View", inventory="View", projects_crm="View", fixed_assets="Standard", loans="View",
                        imports="Standard", reports="Standard", ai="Standard", money="View", banking="Standard"),
         "extra": [],
-        "sensitive": [],
+        "sensitive": ["je.reclassify"],     # patch 14, sensitive (owner 12/05 01:50)
         "scope": "All",
     },
     "AP Clerk": {
         "levels": _row(money="View"),
         "extra": ["vendor.manage", "bill.create", "ap.view", "po.create", "po.view", "waiver.save",
-                  "vendor_document.save"],
+                  "vendor_document.save", "payapp.subcontractor.view"],     # payapp.subcontractor.view: patch 14
         "sensitive": [],
         "scope": "All",
     },
@@ -109,7 +110,8 @@ ROLES = _read_only({
     "Project Manager": {
         "levels": _row(vendors_ap="View", purchasing="Standard", inventory="View", projects_crm="Standard",
                        pay_applications="Standard", time="Standard", reports="Standard", money="View"),
-        "extra": ["project.manage", "project.create"],  # project.create: owner 2026-12-01 15:20
+        "extra": ["project.manage", "project.create", "payapp.subcontractor.view"],  # project.create: owner 2026-12-01
+        # 15:20; payapp.subcontractor.view: patch 14 (owner 12/04 06:35)
         "sensitive": ["bill.approve", "po.approve", "subcontract.approve", "change_order.approve", "time.approve"],
         "scope": "Assigned",
         "construction_only": True,
