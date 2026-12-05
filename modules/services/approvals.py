@@ -23,6 +23,7 @@ services do that at post time, after is_approved().
 import json
 import sqlite3
 from collections import namedtuple
+from types import MappingProxyType
 
 from modules.services import authz, permissions
 from modules.services.authz import authorize, check_approval_limit
@@ -30,22 +31,33 @@ from modules.services.errors import NotFoundError, ValidationError
 from modules.services.tx import read_connection, write_transaction
 
 _NO_UPPER_BOUND = 2 ** 63 - 1
-DEFAULT_CHAIN = [{"step_no": 1, "role_code": None, "required_count": 1}]
-ALLOWED_STATUS_CHANGES = {
-    "Pending": {"Approved", "Rejected", "Cancelled"},
-    "Approved": {"Cancelled"},
-    "Rejected": set(),
-    "Cancelled": set(),
-}
+# B2 follow-up 5 (owner 12/04 17:20): the tables below are read-only, built once at import, so no other module can
+# change them in place.
+DEFAULT_CHAIN = (MappingProxyType({"step_no": 1, "role_code": None, "required_count": 1}),)
+ALLOWED_STATUS_CHANGES = MappingProxyType({
+    "Pending": frozenset({"Approved", "Rejected", "Cancelled"}),
+    "Approved": frozenset({"Cancelled"}),
+    "Rejected": frozenset(),
+    "Cancelled": frozenset(),
+})
 _CANCELLABLE = ("Pending", "Approved")
 ONLY_A_PERSON = "Only a person can approve or reject; sign in and do it yourself."
 REASON_NEEDED = "Give a reason for rejecting it, so the preparer knows what to fix."
 ROLES_CHANGED = "Your roles changed while you were approving; try again."
 ALREADY_ACTED = "You have already acted on this approval request; another approver completes the open step."
-_NOUN = {"journal_entry": "entry"}    # how a refusal names the record; "document" otherwise
+_NOUN = MappingProxyType({"journal_entry": "entry"})    # how a refusal names the record; "document" otherwise
+# Requests whose approval also applies a change, so only their own service approves them (B2 follow-up 2, verifier P2,
+# owner 12/04 01:55): approving one here would leave it Approved with its change never applied.
+APPLIED_BY_ITS_SERVICE = MappingProxyType({
+    "bank_statement_line": "Approve this bank line change from Bank lines, where approving it also applies the change; "
+                           "nothing was approved here.",
+})
 
 Slot = namedtuple("Slot", "step_no role_code")
 _Plan = namedtuple("_Plan", "request chain slot stored_role self_approved privileged role_codes")
+# Read-only like every services table (B2 merge prompt, after svv6); namedtuple only writes it, never reads it.
+Slot._field_defaults = MappingProxyType(Slot._field_defaults)
+_Plan._field_defaults = MappingProxyType(_Plan._field_defaults)
 
 
 # --- The separate-approver rule (shared by approvals and later services) ---------------------
@@ -150,7 +162,7 @@ def authorize_submit(context, document_type, project_id=None, *, record_type=Non
 
 
 def submit_in_transaction(conn, context, document_type, record_type, record_id, amount_cents, *, created_by,
-                          project_id=None, document_digest=None):
+                          project_id=None, document_digest=None, change_json=None):
     """Inside the caller's write transaction: create the Pending request. The caller has called authorize_submit.
 
     A document service uses this so that it reads the document and submits it in one transaction (the digest
@@ -168,11 +180,12 @@ def submit_in_transaction(conn, context, document_type, record_type, record_id, 
     try:
         return conn.execute(
             "INSERT INTO approval_request (document_type, record_type, record_id, amount_cents, policy_id, "
-            "created_by, project_id, chain_json, status, submitted_by, submitted_at, document_digest, agent_run_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?) RETURNING request_id",
+            "created_by, project_id, chain_json, status, submitted_by, submitted_at, document_digest, agent_run_id, "
+            "change_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?) RETURNING request_id",
             (document_type, record_type, record_id, amount_cents, policy_id, created_by, project_id,
              json.dumps(chain), context.user_id, context.now, document_digest,
-             context.agent_run_id if context.origin == "Agent" else None),   # an assistant names its run (G2)
+             context.agent_run_id if context.origin == "Agent" else None,   # an assistant names its run (G2)
+             change_json),
         ).fetchone()[0]
     except sqlite3.IntegrityError as error:
         if "approval_request.record_type" in str(error):
@@ -186,15 +199,52 @@ def reason_text(reason):
 
 
 def approve(context, request_id):
-    """Fill this user's slot in the request's open step. Returns the new status."""
+    """Fill this user's slot in the request's open step. Returns the new status. A request whose approval applies a
+    change (APPLIED_BY_ITS_SERVICE: a bank line change) is refused here and approved through its own service."""
     _require_person(context, request_id)
     request = _load_request(context, request_id)
+    if request["record_type"] in APPLIED_BY_ITS_SERVICE:
+        raise ValidationError(APPLIED_BY_ITS_SERVICE[request["record_type"]])
     check_approval_limit(context, request["document_type"], request["amount_cents"], request["project_id"],
                          record_type="approval_request", record_id=request_id,
                          not_counted=_not_counted(context, request))
     plan = _plan(context, request)
     with write_transaction(context.company_db_path, context) as conn:
         return _record(conn, context, plan, "Approve", None)
+
+
+def _own_applier(record_type):
+    """The one function that applies an approved change of this record type, or None. Imported here because
+    bank_lines imports approvals. bank_lines._APPLY is its apply function as captured at import (B2 follow-up 4), so
+    rebinding bank_lines.apply_approved_change later changes nothing here."""
+    from modules.services import bank_lines
+    return {"bank_statement_line": bank_lines._APPLY}.get(record_type)
+
+
+def approve_and_apply(context, request_id, *, on_approved, note=None, apply_args=None):
+    """For a service whose approval applies a change (bank_lines.approve_line_change only; a static test fixes the
+    caller). Like approve, and on_approved(conn, request_row, **apply_args) runs inside the same write transaction, as
+    the approving person, only once the request's final status is Approved (after the last approver; never on a
+    partial approval). If it raises, the approval is rolled back with it. note: what the approver was told, kept on
+    their approval action (and so in its audit row).
+    on_approved must be the record type's own apply function itself (B2 follow-up 3, O1: compared with `is`, not by
+    name), so no other module can approve a request with a do-nothing function and leave it Approved but never
+    applied; anything else is refused before anything is recorded."""
+    _require_person(context, request_id)
+    request = _load_request(context, request_id)
+    if request["record_type"] not in APPLIED_BY_ITS_SERVICE or on_approved is None \
+            or on_approved is not _own_applier(request["record_type"]):
+        raise ValueError("approve_and_apply is only for a request its own service applies, with its own function")
+    check_approval_limit(context, request["document_type"], request["amount_cents"], request["project_id"],
+                         record_type="approval_request", record_id=request_id,
+                         not_counted=_not_counted(context, request))
+    plan = _plan(context, request)
+    with write_transaction(context.company_db_path, context) as conn:
+        status = _record(conn, context, plan, "Approve", note)
+        row = conn.execute("SELECT * FROM approval_request WHERE request_id = ?", (request_id,)).fetchone()
+        if row["status"] == "Approved":                 # the final status, after the last approver (verifier M5)
+            on_approved(conn, row, **(apply_args or {}))
+        return status
 
 
 def reject(context, request_id, reason):
@@ -441,7 +491,7 @@ def _chain_for(conn, document_type, amount_cents):
     if len(matches) > 1:
         raise ValidationError("More than one active approval policy covers this amount; fix the overlapping bands")
     if not matches:
-        return None, DEFAULT_CHAIN
+        return None, [dict(step) for step in DEFAULT_CHAIN]      # a plain copy: the chain is saved as JSON
     policy_id = matches[0]["policy_id"]
     chain = [dict(step_no=r["step_no"], role_code=r["role_code"], required_count=r["required_count"])
              for r in conn.execute(

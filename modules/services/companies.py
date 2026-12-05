@@ -83,9 +83,9 @@ def _company_timezone(path):
 # --- Company codes (S1) ---------------------------------------------------------------------------
 
 _CODE_PATTERN = re.compile(r"^[A-Z0-9]{3,10}$")
-_RESERVED_FILE_NAMES = ({"CON", "PRN", "AUX", "NUL"} | {f"COM{n}" for n in range(1, 10)}
-                        | {f"LPT{n}" for n in range(1, 10)})
-_NOISE_WORDS = {"THE", "LLC", "LLP", "INC", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "LIMITED"}
+_RESERVED_FILE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"COM{n}" for n in range(1, 10)}
+                                  | {f"LPT{n}" for n in range(1, 10)})
+_NOISE_WORDS = frozenset({"THE", "LLC", "LLP", "INC", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "LIMITED"})
 
 
 def company_code_from_name(name):

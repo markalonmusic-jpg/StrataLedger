@@ -25,6 +25,7 @@ import math
 import re
 import unicodedata
 from datetime import date
+from types import MappingProxyType
 
 import config
 from modules.services import permissions
@@ -42,8 +43,8 @@ LABEL_MAX = 80
 TEXT_MAX = 2000
 INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1      # a 64-bit INTEGER column (SQLite and PostgreSQL BIGINT)
 VALUE_COLUMNS = ("value_text", "value_number", "value_cents", "value_date", "value_bool")
-_COLUMN = {"Text": "value_text", "Choice": "value_text", "Number": "value_number", "Money": "value_cents",
-           "Date": "value_date", "Yes/No": "value_bool"}
+_COLUMN = MappingProxyType({"Text": "value_text", "Choice": "value_text", "Number": "value_number",
+                            "Money": "value_cents", "Date": "value_date", "Yes/No": "value_bool"})
 
 ESTIMATE_REFUSED = f"Custom fields on estimates are not available yet in {config.APP_NAME}."
 BANK_REFUSED = (f"{config.APP_NAME} does not keep bank account numbers in custom fields; add the contact's bank "
@@ -52,12 +53,12 @@ AGENT_CANNOT_SET = "The AI assistant cannot change custom field values; a person
 
 # What may read a record's values, and what may set them (owner 2026-11-18). Order matters: the first code is
 # the one a denial names.
-_READ = {"Invoice": ("ar.view",), "Bill": ("ap.view",), "Project": ("project.view",)}
-_CONTACT_READ = {(True, False): ("ar.view", "customer.manage", "vendor.manage"),
-                 (False, True): ("ap.view", "customer.manage", "vendor.manage")}
+_READ = MappingProxyType({"Invoice": ("ar.view",), "Bill": ("ap.view",), "Project": ("project.view",)})
+_CONTACT_READ = MappingProxyType({(True, False): ("ar.view", "customer.manage", "vendor.manage"),
+                                  (False, True): ("ap.view", "customer.manage", "vendor.manage")})
 _CONTACT_READ_ANY = ("ar.view", "ap.view", "customer.manage", "vendor.manage")
-_WRITE = {"Contact": ("customer.manage", "vendor.manage"), "Invoice": ("invoice.create",),
-          "Bill": ("bill.create",), "Project": ("project.manage",)}
+_WRITE = MappingProxyType({"Contact": ("customer.manage", "vendor.manage"), "Invoice": ("invoice.create",),
+                           "Bill": ("bill.create",), "Project": ("project.manage",)})
 # The only codes the Agent reads through (owner answer 2), whatever else AGENT_ALLOWED holds.
 _AGENT_READ = ("ar.view", "ap.view", "project.view")
 _EVERY_CONTACT_KIND = (("ar.view", "ap.view"), ("customer.manage",), ("vendor.manage",))

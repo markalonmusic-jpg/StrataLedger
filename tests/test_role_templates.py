@@ -111,7 +111,7 @@ def test_admin_holds_every_code_as_the_doc_says():
 def test_a_project_manager_creates_jobs_within_its_assigned_scope():
     """Owner 2026-12-01 15:20: project.create is an exact extra code beside project.manage; the scope stays Assigned."""
     pm = rt.ROLES["Project Manager"]
-    assert pm["extra"] == ["project.manage", "project.create"]
+    assert pm["extra"] == ("project.manage", "project.create")    # read-only (B2 follow-up 5)
     assert pm["levels"]["Projects / CRM"] == "Standard"  # the extra code, not a Full level
     assert pm["scope"] == "Assigned"
     assert "project.create" in rt.permissions_for("Project Manager")

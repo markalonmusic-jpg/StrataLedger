@@ -6,9 +6,24 @@ scope. tests/test_role_templates.py checks this file against the doc's tables, s
 Admin is not here: it is fixed and seeded by the baseline with every code. No approval limits are set
 (decision 5 of the review): the Controls page asks for them when a company turns approvals on.
 """
+from types import MappingProxyType
+
 LEVELS = ("None", "View", "Standard", "Full")
 
-MODULE_LEVELS = {
+
+def _read_only(value):
+    """The value with every dict, list and set in it made read-only (B2 follow-up 5, owner 12/04 17:20): built once at
+    import, so no other module can change a role or a level's codes in place."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _read_only(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_read_only(item) for item in value)
+    if isinstance(value, set):
+        return frozenset(value)
+    return value
+
+
+MODULE_LEVELS = _read_only({
     "Company": {"View": [], "Standard": ["company.backup"],
                 "Full": ["company.settings", "company.users.manage", "company.roles.manage", "company.create"]},
     "Periods": {"View": ["period.view"], "Standard": ["period.close"], "Full": []},
@@ -36,7 +51,7 @@ MODULE_LEVELS = {
     "Banking": {"View": [], "Standard": ["bank.feed", "bank.reconcile", "bank.rule_create", "bank.import_edit"], "Full": []},
     # Owner 2026-11-14: money permissions default on for finance roles and off for sales, field, warehouse and viewer.
     "Money": {"View": ["money.view"], "Standard": [], "Full": []},
-}
+})
 MODULES = tuple(MODULE_LEVELS)
 
 
@@ -47,7 +62,7 @@ def _row(**levels):
 
 
 # Order is the order in the doc.
-ROLES = {
+ROLES = _read_only({
     "Controller": {
         "levels": _row(company="Standard", periods="Standard", ledger="Full", customers_ar="Full", vendors_ap="Full",
                        purchasing="Standard", inventory="View", projects_crm="View", pay_applications="Standard",
@@ -133,7 +148,7 @@ ROLES = {
         "sensitive": [],
         "scope": "All",
     },
-}
+})
 
 
 def codes_for_level(module, level):

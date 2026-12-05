@@ -11,6 +11,8 @@
 Every change is audit-logged by the baseline triggers. Writers authorize before opening their
 transaction (rule 10).
 """
+from types import MappingProxyType
+
 from modules.services import chart_templates
 from modules.services.authz import authorize
 from modules.services.errors import NotFoundError, ValidationError
@@ -20,8 +22,8 @@ MANAGE = "account.manage"
 VIEW = "ledger.view"
 RENUMBER_ALSO = "company.settings"        # C3: numbers are editable by an Admin
 MAX_LEVELS = chart_templates.MAX_LEVELS
-TYPE_BASE = {"Asset": 1000, "Liability": 2000, "Equity": 3000, "Revenue": 4000, "Expense": 5000}
-NORMAL_BALANCE = {"Asset": "D", "Liability": "C", "Equity": "C", "Revenue": "C", "Expense": "D"}
+TYPE_BASE = MappingProxyType({"Asset": 1000, "Liability": 2000, "Equity": 3000, "Revenue": 4000, "Expense": 5000})
+NORMAL_BALANCE = MappingProxyType({"Asset": "D", "Liability": "C", "Equity": "C", "Revenue": "C", "Expense": "D"})
 
 
 # --- Helpers -------------------------------------------------------------------------------------

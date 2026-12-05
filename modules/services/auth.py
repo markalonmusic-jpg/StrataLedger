@@ -38,6 +38,7 @@ import sqlite3
 from collections import namedtuple
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
 
 import modules.database as database
 from modules.services import authz, key_store, passwords
@@ -93,7 +94,7 @@ class _HoldsACode:
     A subclass lists `_FIELDS` (in order), optional `_DEFAULTS`, and `__slots__` = each field with a leading "_"."""
     __slots__ = ()
     _FIELDS = ()
-    _DEFAULTS = {}
+    _DEFAULTS = MappingProxyType({})     # read-only, like every services table (B2 merge prompt, after svv6)
     _SECRET_FIELDS = ("recovery_code",)
 
     def __init_subclass__(cls, **kwargs):
@@ -148,7 +149,7 @@ class _HoldsACode:
 class FirstMaster(_HoldsACode):
     """The first Master: its user id, the recovery code (shown once) and whether the ledger key is locked here."""
     _FIELDS = ("user_id", "recovery_code", "ledger_key_locked")
-    _DEFAULTS = {"ledger_key_locked": False}
+    _DEFAULTS = MappingProxyType({"ledger_key_locked": False})
     __slots__ = ("_user_id", "_recovery_code", "_ledger_key_locked")
 
 
@@ -157,7 +158,7 @@ class CodeIssued(_HoldsACode):
     `ledger_key_restored` is False when the installation key could not be re-wrapped for this computer; `message`
     then says why."""
     _FIELDS = ("recovery_code", "ledger_key_restored", "message", "session")
-    _DEFAULTS = {"session": None}   # change_master_password: the Master's Session under the new epoch
+    _DEFAULTS = MappingProxyType({"session": None})   # change_master_password: the Master's Session under the new epoch
     __slots__ = ("_recovery_code", "_ledger_key_restored", "_message", "_session")
 
 LEDGER_KEY_NOT_RESTORED = ("The new recovery code is saved, but the ledger key could not be restored: neither its "
