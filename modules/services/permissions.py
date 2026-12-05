@@ -28,6 +28,8 @@ PERMISSIONS = MappingProxyType({
     "period.reopen": Permission("Periods", "Reopen a closed fiscal period (reason required)", True),
     "year.reopen": Permission("Periods", "Reopen a period in a closed fiscal year (reason required)", True),
     "period.view": Permission("Periods", "View fiscal periods", False),
+    # Patch 14 (owner 12/04 06:35); sensitive, so never the assistant's and a person's own sign-in (owner 12/05 01:50)
+    "period.lock": Permission("Periods", "Lock a period ahead of its close", True),
     # Banking (Area 12)
     "bank.feed": Permission("Banking", "Import statements, match, categorize, exclude and unmatch bank lines", False),
     "bank.reconcile": Permission("Banking", "Reconcile a bank or card account", False),
@@ -41,6 +43,8 @@ PERMISSIONS = MappingProxyType({
     "je.post": Permission("Ledger", "Post journal entries", False),
     "je.approve": Permission("Ledger", "Approve journal entries", True),
     "je.reverse": Permission("Ledger", "Reverse posted journal entries", False),
+    # Patch 14 (owner 12/04 06:35); sensitive (owner 12/05 01:50)
+    "je.reclassify": Permission("Ledger", "Reclassify posted lines to another job, account or dimension", True),
     "account.manage": Permission("Ledger", "Create and edit accounts", False),
     "ledger.view": Permission("Ledger", "View the general ledger", False),
     # Customers / AR
@@ -88,6 +92,8 @@ PERMISSIONS = MappingProxyType({
     "payapp.create": Permission("Pay applications", "Create pay applications", False),
     "payapp.approve": Permission("Pay applications", "Approve pay applications", True),
     "retainage.release": Permission("Pay applications", "Release retainage", False),
+    # Patch 14 (owner 12/04 06:35, Q-W9): the Subcontractor tab on Pay apps; not sensitive (owner 12/05 01:50)
+    "payapp.subcontractor.view": Permission("Pay applications", "View subcontractor pay applications", False),
     # Fixed assets
     "asset.create": Permission("Fixed assets", "Create fixed assets", False),
     "asset.dispose": Permission("Fixed assets", "Dispose of fixed assets", False),
@@ -137,7 +143,7 @@ AGENT_ALLOWED = frozenset({
     # every *.view code that is not sensitive (no payroll.view, audit.view,
     # view.tax_ids, view.bank_details: no code with is_sensitive is agent-allowed)
     "period.view", "ledger.view", "ar.view", "ap.view", "po.view", "inventory.view", "project.view",
-    "asset.view", "loan.view",
+    "asset.view", "loan.view", "payapp.subcontractor.view",
     # every report.* code except report.export
     "report.financial", "report.job_cost",
     # the assistant reads money fields and Playbook pages only when the person it runs as may (B1)
