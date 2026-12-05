@@ -12,7 +12,7 @@ from modules.ai import banklines as B
 from modules.ai.reader import summary_for
 from tests.ai.test_ai_test_set_fixes import bill_fields, bill_line, nf, read, reply, ticket_fields, v
 
-ON = AP.AssistantPostControl(on=True)
+ON = AP.AssistantPostControl(on=True, addon_on=True)
 CLEAR = AP.AssistantPostBooks(period_open=True, period_locked=False, needs_approval=False, book_checks_passed=True)
 
 
@@ -37,10 +37,11 @@ def test_the_owners_examples():
 
 def test_the_defaults_block():
     control, books = AP.AssistantPostControl(), AP.AssistantPostBooks()
-    assert (control.on, control.limit_cents) == (False, 50_000)
+    assert (control.on, control.addon_on, control.limit_cents) == (False, False, 50_000)
     assert (books.period_open, books.period_locked, books.needs_approval, books.book_checks_passed) == \
         (False, True, True, False)
-    assert AP.may_assistant_post(bill(), control, books=CLEAR) == (False, AP.CONTROL_OFF)
+    assert AP.may_assistant_post(bill(), control, books=CLEAR) == (False, AP.ADDON_OFF)
+    assert AP.may_assistant_post(bill(), replace(control, addon_on=True), books=CLEAR) == (False, AP.CONTROL_OFF)
     assert AP.may_assistant_post(bill(), ON, books=books)[0] is False
 
 

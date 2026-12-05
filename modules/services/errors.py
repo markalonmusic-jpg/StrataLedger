@@ -35,6 +35,11 @@ class PostingError(ServiceError):
     """A ledger posting was refused (unbalanced, not postable, already posted...)."""
 
 
+class AutoPostRefusedError(PostingError):
+    """The assistant's entry did not pass the six auto-post checks (B2 item 2). Nothing was posted: the entry stays a
+    draft and shows in the assistant review list for a person. The message is the first reason, in plain words."""
+
+
 class KeyUnavailableError(PostingError):
     """The ledger chain key cannot be had on this computer, so nothing can be posted (decision K3).
 

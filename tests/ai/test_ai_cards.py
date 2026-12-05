@@ -116,7 +116,8 @@ def test_there_is_no_card_for_anything_else(desk, name):
 
 def test_the_card_list_is_the_contracts():
     assert set(K.CARDS) == {"propose_bill", "propose_receipt", "propose_vendor", "propose_send_to_capture_inbox",
-                            "propose_rule", "propose_open_form", "propose_bank_line_change"}
+                            "propose_rule", "propose_open_form", "propose_bank_line_change",
+                            "propose_waiver", "propose_vendor_document", "propose_sub_draw"}      # prompt 25
     words = ("post", "approve", "reject", "pay", "void", "export", "setting", "user", "key")
     assert not [b for c in K.CARDS.values() for b in c.actions if any(w in b.casefold() for w in words)]
 

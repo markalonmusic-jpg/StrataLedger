@@ -16,6 +16,7 @@ it carry the same id, so a group that nets to zero is settled.
 """
 import re
 from datetime import date
+from types import MappingProxyType
 
 from modules.services import authz, ledger, money, periods
 from modules.services.authz import authorize
@@ -23,11 +24,11 @@ from modules.services.errors import NotFoundError, PeriodClosedError, Validation
 from modules.services.tx import read_connection, write_transaction
 
 # R56: the receive and pay permissions cover applying payments and credits on their side.
-SIDE_PERMISSION = {"Sales": "payment.receive", "Purchase": "payment.make"}
-CONTROL_TYPE = {"Sales": "AR", "Purchase": "AP"}
-LOCK_AREA = {"Sales": "payments_received", "Purchase": "bill_payments"}
-TARGET_TYPE = {"Sales": "Invoice", "Purchase": "Bill"}
-OPEN_WORD = {"Sales": "receivable", "Purchase": "payable"}
+SIDE_PERMISSION = MappingProxyType({"Sales": "payment.receive", "Purchase": "payment.make"})
+CONTROL_TYPE = MappingProxyType({"Sales": "AR", "Purchase": "AP"})
+LOCK_AREA = MappingProxyType({"Sales": "payments_received", "Purchase": "bill_payments"})
+TARGET_TYPE = MappingProxyType({"Sales": "Invoice", "Purchase": "Bill"})
+OPEN_WORD = MappingProxyType({"Sales": "receivable", "Purchase": "payable"})
 ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d")
 
 
@@ -173,6 +174,8 @@ def _plan(conn, source, target, amount_cents, applied_date):
     if amount_cents > tgt["open_cents"]:
         raise ValidationError(f"Only {money.text(tgt['open_cents'])} is open on {tgt['label']}; apply that much or "
                               "less")
+    # INV-AP1 (owner 2026-11-28, 2026-12-04): the application date, never the payment's or credit's own date, is
+    # what may not fall before the bill; all three are strict ISO dates, so the string compare is a date compare.
     for document, name in ((src, src["label"]), (tgt, tgt["label"])):
         if applied_date < document["date"]:
             raise ValidationError(f"The applied date is before the date of {name} ({document['date']}); choose "
@@ -246,12 +249,12 @@ CANNOT_APPLY = ("Your role does not allow you to apply payments or credits; ask 
                 "making payments to your role.")
 # LOW-A (owner, 2026-11-17): for someone holding one payment right, a missing id and an id on the other side get
 # the same sentence (keyed by the right they hold), so neither tells them whether the id exists.
-ONE_SIDE_ONLY = {
+ONE_SIDE_ONLY = MappingProxyType({
     "payment.receive": "Choose a customer payment or credit memo; your role cannot apply vendor payments or credits, "
                        "so ask an Admin if you need to.",
     "payment.make": "Choose a vendor payment or credit; your role cannot apply customer payments or credit memos, "
                     "so ask an Admin if you need to.",
-}
+})
 
 
 def allocate(context, *, source, target, amount_cents, applied_date):

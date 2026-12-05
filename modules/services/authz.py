@@ -39,6 +39,7 @@ import logging
 import re
 import sqlite3
 from collections import namedtuple
+from types import MappingProxyType
 
 import modules.database as database
 from modules.services import money, permissions
@@ -77,7 +78,7 @@ DENIAL_REASONS = frozenset({AGENT, ROLE, PROJECT, NO_PROJECT, NO_ACCESS, ROLE_IN
 
 AGENT_CANNOT_POST = "The AI assistant cannot post entries; a person posts the entry after it is approved."
 USER_INACTIVE_MESSAGE = "Your user account is inactive; ask an Admin or the Master to reactivate it."
-_FIXED_MESSAGES = {
+_FIXED_MESSAGES = MappingProxyType({
     NO_ACCESS: "You do not have access to this company; ask an Admin to give you access.",
     ROLE_INACTIVE: "Your role in this company is inactive; ask an Admin to reactivate it or give you another role.",
     USER_INACTIVE: USER_INACTIVE_MESSAGE,
@@ -86,7 +87,7 @@ _FIXED_MESSAGES = {
     ARCHIVED_MASTER: "This company is archived; restore it from the company list first, then try again.",
     WRONG_FILE: "This company file is not the one registered for the company; close it and open the company "
                 "from the company list.",
-}
+})
 
 
 def denial_message(origin, permission, reason):
@@ -125,11 +126,21 @@ class _WrongCompanyFile(Exception):
         self.no_access = no_access
 
 
-def authorize(context, permission, project_id=None, *, record_type=None, record_id=None):
-    """Return None if allowed; otherwise log the denial and raise PermissionDeniedError."""
+AUTO_POST_PERMISSION = "je.post"
+
+
+def authorize(context, permission, project_id=None, *, record_type=None, record_id=None, agent_auto_post=False):
+    """Return None if allowed; otherwise log the denial and raise PermissionDeniedError.
+
+    agent_auto_post (B2 item 2; owner 12/01 20:40, 12/02 14:40 answer 4): only ledger.auto_post_entry passes it (a
+    static test), only with je.post and an Agent context. The assistant then posts as the person it runs as, so the
+    person's own roles must hold je.post; the six auto-post checks follow inside the posting service. Nothing else
+    in AGENT_ALLOWED changes."""
     if permission not in permissions.PERMISSIONS:
         raise ValueError(f"Unknown permission code: {permission!r}")
-    if context.origin == "Agent" and permission not in permissions.AGENT_ALLOWED:
+    if agent_auto_post and (permission != AUTO_POST_PERMISSION or context.origin != "Agent"):
+        raise ValueError("agent_auto_post is only for the assistant posting its own entry (je.post)")
+    if context.origin == "Agent" and permission not in permissions.AGENT_ALLOWED and not agent_auto_post:
         _deny(context, permission, "Agent", record_type, record_id, denial_message(context.origin, permission, AGENT))
     allowed, is_master, reason = _checked_decide(context, permission, project_id)
     if not allowed:
@@ -219,6 +230,8 @@ def current_access(context):
 # Who a person sees in job lists (MR3, owner 2026-12-03 18:05): `limited` is True when every active role of the person
 # has project scope 'Assigned'; `project_ids` is then the sorted ids in user_project_scope. Not limited: ().
 JobScope = namedtuple("JobScope", "limited project_ids")
+# Read-only like every services table (B2 merge prompt, after svv6); namedtuple only writes it, never reads it.
+JobScope._field_defaults = MappingProxyType(JobScope._field_defaults)
 
 
 def job_scope(context):

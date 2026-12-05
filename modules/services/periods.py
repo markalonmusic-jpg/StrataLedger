@@ -15,6 +15,7 @@
 import re
 import sqlite3
 from datetime import date, timedelta
+from types import MappingProxyType
 
 from modules.services import ledger_verify
 from modules.services.authz import authorize
@@ -24,7 +25,7 @@ from modules.services.tx import read_connection, write_transaction
 # ledger_integrity runs a full ledger verification once per close action (ledger_verify.integrity_check).
 CHECK_CODES = ("draft_entries", "earlier_period_open", "pending_approvals", "control_overrides", "ledger_integrity")
 CHECK_MODES = ("warn", "block")
-BASES = {"pre_adjustment": 12, "gaap": 13, "tax": 14}
+BASES = MappingProxyType({"pre_adjustment": 12, "gaap": 13, "tax": 14})
 CREATE_AHEAD_DAYS = 60
 _ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d")
 

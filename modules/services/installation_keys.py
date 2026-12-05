@@ -104,23 +104,30 @@ def replace_installation_key(session, password, *, confirm_text, machine_wrap):
     auth.require_master(session, PERMISSION)
     if not isinstance(confirm_text, str) or confirm_text != CONFIRM_PHRASE:
         raise ValidationError(WRONG_PHRASE)
-    row = auth._verify_own_password(session, password)
+    checked = auth.check_for_code_write(session, password)
     opens = _key_opens_here(session.master_db_path, machine_wrap)
     if opens is None:
         raise ValidationError(NO_INSTALLATION_KEY)
     if opens:
         raise ValidationError(KEY_NOT_LOST)
     new_code = passwords.generate_recovery_code()
+    new_code_hash = passwords.hash_recovery_code(new_code)
     actor = auth._Actor(session.user_id)
-    with write_transaction(session.master_db_path, actor) as conn:
-        if key_store.open_with_machine_wrap(conn, machine_wrap) is not None:     # re-checked inside the write
-            raise ValidationError(KEY_NOT_LOST)
-        if key_store.replace_installation_key(conn, new_code, machine_wrap, actor.now):
-            raise KeyStoreLockedError(NEW_KEY_NOT_PROTECTED)                  # rolls the whole change back
-        auth._set_code_hash(conn, new_code)
-        auth._insert_event(conn, "Installation key replaced", user_id=session.user_id, actor_user_id=session.user_id)
-        auth._insert_event(conn, "Recovery code issued", username=row["username"], user_id=session.user_id,
-                           actor_user_id=session.user_id)
+    try:
+        with write_transaction(session.master_db_path, actor) as conn:
+            if key_store.open_with_machine_wrap(conn, machine_wrap) is not None:     # re-checked inside the write
+                raise ValidationError(KEY_NOT_LOST)
+            # A recovery that committed since the checks (and could not restore the key) must keep its new code:
+            # the password, session epoch and code are re-read here and the code written only if unchanged.
+            auth.write_checked_code(conn, checked, new_code_hash)
+            if key_store.replace_installation_key(conn, new_code, machine_wrap, actor.now):
+                raise KeyStoreLockedError(NEW_KEY_NOT_PROTECTED)                  # rolls the whole change back
+            auth._insert_event(conn, "Installation key replaced", user_id=session.user_id,
+                               actor_user_id=session.user_id)
+            auth._insert_event(conn, "Recovery code issued", username=checked.username, user_id=session.user_id,
+                               actor_user_id=session.user_id)
+    except auth.ChangedSinceCheckedError:
+        auth.refuse_changed_since_checked(session, PERMISSION)
     _logger.warning("the installation key was replaced: user=%s", session.user_id)
     # The new key and code have committed, so from here on nothing may raise: the result is the only copy of the
     # new recovery code (review of Step 1d). A failure leaves the companies not reached as 'failed'.

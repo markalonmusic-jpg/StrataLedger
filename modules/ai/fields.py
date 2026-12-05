@@ -156,9 +156,117 @@ VENDOR_INTAKE = DocumentType("vendor_intake", "W-9 or vendor intake form", (
     Field("requested_terms_text", TEXT, max_length=100),
 ))
 
-DOCUMENT_TYPES = {doc.code: doc for doc in (VENDOR_BILL, DELIVERY_TICKET, VENDOR_INTAKE)}
+# --- Wave 1 readers (ai_contracts_wave1_readers_2026-12-03, build prompt 25) -----------------------------------
+# Read only when the drop place names the type (the hint picks the shape; the reply may still be `other`). A reply
+# with no hint names only the batch 1 types, so the unhinted schema keeps its probed size. No field is for a bank
+# account, routing or card number; a reply value shaped like one is refused whole (validator, BANK_SHAPED).
+
+WAIVER_TYPES = ("conditional_progress", "unconditional_progress", "conditional_final", "unconditional_final", "other")
+FINAL_WAIVERS = ("conditional_final", "unconditional_final")
+CONDITIONAL_WAIVERS = ("conditional_progress", "conditional_final")
+
+LIEN_WAIVER = DocumentType("lien_waiver", "Lien waiver", (                       # contract A.1
+    Field("waiver_type", ENUM, choices=WAIVER_TYPES, required=True),
+    Field("claimant_name", TEXT, required=True),
+    Field("customer_name", TEXT),
+    Field("owner_name", TEXT),
+    Field("job_location", TEXT, max_length=300, multiline=True),
+    Field("through_date", DATE),               # required on a progress waiver only (a final one has none): A.3 checks
+    Field("payment_amount", MONEY, required=True),
+    Field("disputed_amount", MONEY),
+    Field("maker_of_check", TEXT),
+    Field("check_number", TEXT, max_length=30),
+    Field("signed", YES_NO, required=True),
+    Field("signed_date", DATE),
+    Field("signer_name", TEXT),
+    Field("signer_title", TEXT, max_length=100),
+))
+
+CERTIFICATE_KINDS = ("insurance_certificate", "contractor_license", "other")
+COVERAGES = ("general_liability", "auto", "umbrella", "workers_compensation", "professional", "other")
+SHOWN = ("yes", "no", "not_shown")
+
+INSURANCE_CERTIFICATE = DocumentType("insurance_certificate", "Insurance certificate or licence", (   # contract B.1
+    Field("document_kind", ENUM, choices=CERTIFICATE_KINDS, required=True),
+    Field("insured_name", TEXT, required=True),
+    Field("certificate_holder", TEXT),
+    ListField("policies", (
+        Field("coverage", ENUM, choices=COVERAGES),
+        Field("insurer", TEXT),
+        Field("policy_number", TEXT, max_length=60),
+        Field("effective_date", DATE),
+        Field("expiration_date", DATE),
+        Field("each_occurrence_limit", MONEY),
+        Field("aggregate_limit", MONEY),
+    ), max_items=20, compact=True),
+    Field("additional_insured", ENUM, choices=SHOWN),
+    Field("waiver_of_subrogation", ENUM, choices=SHOWN),
+    Field("license_number", TEXT, max_length=60),
+    Field("license_class", TEXT, max_length=100),
+    Field("license_state", TEXT, max_length=40),
+    Field("license_expiration", DATE),
+    Field("issue_date", DATE),
+))
+
+SUB_PAY_APPLICATION = DocumentType("sub_pay_application", "Sub pay application", (       # contract C.1
+    Field("subcontractor_name", TEXT, required=True),
+    Field("application_number", TEXT, max_length=30, required=True),
+    Field("period_to", DATE, required=True),
+    Field("contract_sum", MONEY),
+    Field("change_orders_total", MONEY),
+    Field("contract_sum_to_date", MONEY),
+    Field("completed_and_stored_to_date", MONEY),
+    Field("retainage_percent", NUMBER),
+    Field("retainage_amount", MONEY),
+    Field("total_earned_less_retainage", MONEY),
+    Field("previous_certificates", MONEY),
+    Field("current_payment_due", MONEY, required=True),
+    ListField("lines", (
+        Field("item_number", TEXT, max_length=20),
+        Field("description", TEXT, max_length=500, multiline=True),
+        Field("scheduled_value", MONEY),
+        Field("previous", MONEY),
+        Field("this_period", MONEY),
+        Field("materials_stored", MONEY),
+        Field("total_to_date", MONEY),
+        Field("percent_complete", NUMBER),
+        Field("balance_to_finish", MONEY),
+        Field("retainage", MONEY),
+    ), compact=True),
+))
+
+STATEMENT_ITEM_KINDS = ("invoice", "credit", "payment", "finance_charge", "other")
+
+VENDOR_STATEMENT = DocumentType("vendor_statement", "Vendor statement", (                 # contract D.1
+    Field("vendor_name", TEXT, required=True),
+    Field("statement_date", DATE, required=True),
+    # The contract's `account_number_at_vendor`: the company's customer number at the vendor, never a bank account.
+    # Renamed because no field name may hold "account" (test_ai_fields, contract section 1 item 6).
+    Field("customer_number_at_vendor", TEXT, max_length=60),
+    Field("opening_balance", MONEY),
+    Field("closing_balance", MONEY, required=True),
+    GroupField("aging", (
+        Field("current", MONEY),
+        Field("days_1_30", MONEY),
+        Field("days_31_60", MONEY),
+        Field("days_61_90", MONEY),
+        Field("over_90", MONEY),
+    )),
+    ListField("items", (
+        Field("date", DATE),
+        Field("reference", TEXT, max_length=60),
+        Field("kind", ENUM, choices=STATEMENT_ITEM_KINDS),
+        Field("amount", MONEY),
+        Field("balance", MONEY),
+    ), compact=True),
+))
+
+BATCH1_TYPES = (VENDOR_BILL, DELIVERY_TICKET, VENDOR_INTAKE)
+WAVE1_TYPES = (LIEN_WAIVER, INSURANCE_CERTIFICATE, SUB_PAY_APPLICATION, VENDOR_STATEMENT)
+WAVE1_CODES = tuple(doc.code for doc in WAVE1_TYPES)
+DOCUMENT_TYPES = {doc.code: doc for doc in BATCH1_TYPES + WAVE1_TYPES}
 OTHER = "other"
-REPLY_TYPES = tuple(DOCUMENT_TYPES) + (OTHER,)
+REPLY_TYPES = tuple(doc.code for doc in BATCH1_TYPES) + (OTHER,)       # what a reply with no hint may name
 
 
 # --- The tax ID holder ---------------------------------------------------------------------------------------
@@ -264,7 +372,7 @@ def type_schema(code):
 
 def allowed_types(type_hint=None):
     """The types a reply may name. A hint from the drop place narrows it to that type, and `other` is always
-    accepted (contract section 1 item 3)."""
+    accepted (contract section 1 item 3). A wave 1 type is named only under its own hint."""
     if type_hint is None:
         return REPLY_TYPES
     if type_hint not in DOCUMENT_TYPES:

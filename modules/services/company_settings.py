@@ -4,6 +4,8 @@ Every control defaults to permissive/off (section 0). Every change goes through 
 baseline audit triggers log who changed what, and needs `company.settings`. Facts fixed at setup (company
 name, country, currency, fiscal year start) are not changed here.
 """
+from types import MappingProxyType
+
 from modules.services import chart_templates
 from modules.services.authz import authorize
 from modules.services.errors import NotFoundError, ValidationError
@@ -20,15 +22,15 @@ COUNTS = ("warn_future_days", "warn_past_days")
 # Journal entries use manual_entry_approval as their switch, so they have no row in document_approval_setting.
 APPROVAL_DOCUMENT_TYPES = tuple(t for t in DOCUMENT_TYPES if t != "Journal entry")
 
-COUNTRIES = {
-    "US": {"currency": "USD", "timezone": "America/Los_Angeles", "date_format": "MM/DD/YYYY"},
-    "PH": {"currency": "PHP", "timezone": "Asia/Manila", "date_format": "MM/DD/YYYY"},
-}
-TIMEZONES = {
-    "US": ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles",
-           "America/Anchorage", "Pacific/Honolulu", "America/Puerto_Rico"],
-    "PH": ["Asia/Manila"],
-}
+COUNTRIES = MappingProxyType({
+    "US": MappingProxyType({"currency": "USD", "timezone": "America/Los_Angeles", "date_format": "MM/DD/YYYY"}),
+    "PH": MappingProxyType({"currency": "PHP", "timezone": "Asia/Manila", "date_format": "MM/DD/YYYY"}),
+})
+TIMEZONES = MappingProxyType({
+    "US": ("America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles",
+           "America/Anchorage", "Pacific/Honolulu", "America/Puerto_Rico"),
+    "PH": ("Asia/Manila",),
+})
 
 
 def country_defaults(country):

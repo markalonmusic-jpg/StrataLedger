@@ -14,6 +14,7 @@ contacts and employees need either. Tax IDs are masked unless the user holds vie
 """
 import re
 import unicodedata
+from types import MappingProxyType
 
 from modules.services.authz import authorize, is_allowed
 from modules.services.errors import DuplicateContactError, NotFoundError, ValidationError
@@ -25,13 +26,13 @@ __all__ = ["DuplicateContactError", "code_prefix", "format_code", "create_contac
 CUSTOMER_PERMISSION = "customer.manage"
 VENDOR_PERMISSION = "vendor.manage"
 RECEIVABLES_VIEW = "ar.view"
-ARTICLES = {"the", "a", "an"}
+ARTICLES = frozenset({"the", "a", "an"})
 EDITABLE_FIELDS = ("name", "bir_registered_name", "entity_type", "email", "phone", "address", "tax_id",
                    "mailing_street", "mailing_city", "mailing_state", "mailing_zip", "is_employee")
 # Letters that do not decompose into a base letter plus an accent.
-_SPECIAL_LETTERS = str.maketrans({"Ø": "O", "ø": "o", "Æ": "AE", "æ": "ae",
-                                  "Œ": "OE", "œ": "oe", "Ł": "L", "ł": "l",
-                                  "Đ": "D", "đ": "d", "ß": "ss"})
+_SPECIAL_LETTERS = MappingProxyType(str.maketrans({"Ø": "O", "ø": "o", "Æ": "AE", "æ": "ae",
+                                                   "Œ": "OE", "œ": "oe", "Ł": "L", "ł": "l",
+                                                   "Đ": "D", "đ": "d", "ß": "ss"}))
 
 
 # --- Code building (pure) -----------------------------------------------------------------

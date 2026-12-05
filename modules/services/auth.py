@@ -38,6 +38,7 @@ import sqlite3
 from collections import namedtuple
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
 
 import modules.database as database
 from modules.services import authz, key_store, passwords
@@ -93,7 +94,7 @@ class _HoldsACode:
     A subclass lists `_FIELDS` (in order), optional `_DEFAULTS`, and `__slots__` = each field with a leading "_"."""
     __slots__ = ()
     _FIELDS = ()
-    _DEFAULTS = {}
+    _DEFAULTS = MappingProxyType({})     # read-only, like every services table (B2 merge prompt, after svv6)
     _SECRET_FIELDS = ("recovery_code",)
 
     def __init_subclass__(cls, **kwargs):
@@ -148,7 +149,7 @@ class _HoldsACode:
 class FirstMaster(_HoldsACode):
     """The first Master: its user id, the recovery code (shown once) and whether the ledger key is locked here."""
     _FIELDS = ("user_id", "recovery_code", "ledger_key_locked")
-    _DEFAULTS = {"ledger_key_locked": False}
+    _DEFAULTS = MappingProxyType({"ledger_key_locked": False})
     __slots__ = ("_user_id", "_recovery_code", "_ledger_key_locked")
 
 
@@ -157,7 +158,7 @@ class CodeIssued(_HoldsACode):
     `ledger_key_restored` is False when the installation key could not be re-wrapped for this computer; `message`
     then says why."""
     _FIELDS = ("recovery_code", "ledger_key_restored", "message", "session")
-    _DEFAULTS = {"session": None}   # change_master_password: the Master's Session under the new epoch
+    _DEFAULTS = MappingProxyType({"session": None})   # change_master_password: the Master's Session under the new epoch
     __slots__ = ("_recovery_code", "_ledger_key_restored", "_message", "_session")
 
 LEDGER_KEY_NOT_RESTORED = ("The new recovery code is saved, but the ledger key could not be restored: neither its "
@@ -287,13 +288,24 @@ def recover_master(master_db_path, code, new_password, *, machine_wrap=None):
         _record_failure(master_db_path, "Recovery failed", recovery=True)
         raise AuthenticationError("The recovery code is not valid")
     new_code = passwords.generate_recovery_code()
-    with write_transaction(master_db_path, _Actor(master["user_id"])) as conn:
-        apply_new_password(conn, master["user_id"], passwords.hash_password(new_password))
-        opened, here = _replace_code(conn, master["user_id"], code, new_code, machine_wrap)
-        conn.execute("DELETE FROM login_throttle WHERE throttle_key = ?", (RECOVERY_KEY,))
-        clear_throttle(conn, master["username"])
-        _insert_event(conn, "Master recovered", username=master["username"], user_id=master["user_id"],
-                      actor_user_id=master["user_id"])
+    new_code_hash = passwords.hash_recovery_code(new_code)
+    password_hash = passwords.hash_password(new_password)
+    try:
+        with write_transaction(master_db_path, _Actor(master["user_id"])) as conn:
+            # Use the code up first, in this transaction: only the hash that was verified above may be replaced.
+            # Another recovery that committed since then changed it, so this one matches no row and is refused
+            # with everything rolled back (Codex review 2026-12-04, P1).
+            if not _use_up_code(conn, stored["code_hash"], new_code_hash):
+                raise _CodeRefused()
+            apply_new_password(conn, master["user_id"], password_hash)
+            opened, here = _replace_code(conn, master["user_id"], code, new_code, machine_wrap)
+            conn.execute("DELETE FROM login_throttle WHERE throttle_key = ?", (RECOVERY_KEY,))
+            clear_throttle(conn, master["username"])
+            _insert_event(conn, "Master recovered", username=master["username"], user_id=master["user_id"],
+                          actor_user_id=master["user_id"])
+    except _CodeRefused:
+        _record_failure(master_db_path, "Recovery failed", recovery=True)
+        raise AuthenticationError("The recovery code is not valid") from None
     _logger.warning("Master password recovered with the recovery code: user=%s", master["user_id"])
     if not opened:
         return CodeIssued(new_code, False, LEDGER_KEY_NOT_RESTORED)
@@ -311,15 +323,33 @@ def change_master_password(session, current_password, code, new_password, *, mac
     row = _verify_own_password(session, current_password)
     if current_password == new_password:
         raise ValidationError("Choose a password different from the current one")
-    _verify_master_code(session.master_db_path, code)
+    # During the installation-wide pause (PW8) the code is refused first, so a wrong code writes nothing and
+    # cannot start a second pause; a wrong code is throttled under RECOVERY_KEY.
+    check_recovery_not_paused(session.master_db_path)
+    _check_throttle(session.master_db_path, recovery=True)
     new_code = passwords.generate_recovery_code()
-    with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
-        epoch = apply_new_password(conn, session.user_id, passwords.hash_password(new_password))
-        opened, _here = _replace_code(conn, session.user_id, code, new_code, machine_wrap)
-        _insert_event(conn, "Recovery code issued", username=row["username"], user_id=session.user_id,
-                      actor_user_id=session.user_id)
-        _insert_event(conn, "Master password changed", username=row["username"], user_id=session.user_id,
-                      actor_user_id=session.user_id)
+    new_code_hash = passwords.hash_recovery_code(new_code)
+    password_hash = passwords.hash_password(new_password)
+    try:
+        with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
+            # The code is checked and used up in this one transaction (BEGIN IMMEDIATE), so a recovery cannot
+            # replace it in between; the update still matches only the hash just verified (P1 follow-up).
+            stored = conn.execute("SELECT code_hash FROM master_recovery WHERE id = 1").fetchone()
+            valid = passwords.verify_recovery_code(code, stored["code_hash"] if stored else _dummy())
+            if not (valid and stored):
+                raise _CodeRefused()
+            if not _use_up_code(conn, stored["code_hash"], new_code_hash):
+                raise _CodeRefused()
+            epoch = apply_new_password(conn, session.user_id, password_hash)
+            opened, _here = _replace_code(conn, session.user_id, code, new_code, machine_wrap)
+            _insert_event(conn, "Recovery code issued", username=row["username"], user_id=session.user_id,
+                          actor_user_id=session.user_id)
+            _insert_event(conn, "Master password changed", username=row["username"], user_id=session.user_id,
+                          actor_user_id=session.user_id)
+    except _CodeRefused:
+        _record_failure(session.master_db_path, "Recovery failed", recovery=True, user_id=session.user_id,
+                        permission_code="master.change_password")
+        raise AuthenticationError("The recovery code is not valid") from None
     carried = replace(session, must_change_password=False, session_epoch=epoch)
     return (CodeIssued(new_code, True, None, carried) if opened
             else CodeIssued(new_code, False, LEDGER_KEY_NOT_RESTORED, carried))
@@ -331,30 +361,97 @@ def issue_recovery_code(session, password, *, machine_wrap=None):
     its recovery copy is re-wrapped with the new code. Refused while the key is locked here, because a new code
     must always open the key. Returns CodeIssued."""
     require_master(session, "master.recovery_code")
-    row = _verify_own_password(session, password)
+    checked = check_for_code_write(session, password)
     new_code = passwords.generate_recovery_code()
-    with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
-        key = key_store.open_with_machine_wrap(conn, machine_wrap)
-        if key is None:
-            raise KeyStoreLockedError(NEW_CODE_NEEDS_KEY)
-        key_store.rewrap_installation_key(conn, key, new_code, None, _iso(_now()))
-        _set_code_hash(conn, new_code)
-        _insert_event(conn, "Installation key rewrapped", user_id=session.user_id, actor_user_id=session.user_id)
-        _insert_event(conn, "Recovery code issued", username=row["username"], user_id=session.user_id,
-                      actor_user_id=session.user_id)
+    new_code_hash = passwords.hash_recovery_code(new_code)
+    try:
+        with write_transaction(session.master_db_path, _Actor(session.user_id)) as conn:
+            write_checked_code(conn, checked, new_code_hash)
+            key = key_store.open_with_machine_wrap(conn, machine_wrap)
+            if key is None:
+                raise KeyStoreLockedError(NEW_CODE_NEEDS_KEY)
+            key_store.rewrap_installation_key(conn, key, new_code, None, _iso(_now()))
+            _insert_event(conn, "Installation key rewrapped", user_id=session.user_id,
+                          actor_user_id=session.user_id)
+            _insert_event(conn, "Recovery code issued", username=checked.username, user_id=session.user_id,
+                          actor_user_id=session.user_id)
+    except ChangedSinceCheckedError:
+        refuse_changed_since_checked(session, "master.recovery_code")
     _logger.warning("a new Master recovery code was issued: user=%s", session.user_id)
     return CodeIssued(new_code, True, None)
 
 
-def _set_code_hash(conn, new_code):
-    conn.execute("UPDATE master_recovery SET code_hash = ?, created_at = ? WHERE id = 1",
-                 (passwords.hash_recovery_code(new_code), _iso(_now())))
+class CheckedForCodeWrite(namedtuple("CheckedForCodeWrite", "user_id username password_hash session_epoch code_hash")):
+    """What a code write by a signed-in Master was checked against (check_for_code_write). Holds hashes: never
+    shown or logged."""
+
+    def __repr__(self):
+        return "CheckedForCodeWrite(user_id=%r, ...)" % (self.user_id,)
+
+
+class ChangedSinceCheckedError(Exception):
+    """Raised inside a code write's transaction (write_checked_code) when the Master's password, session epoch or
+    recovery code changed since the check, so the whole write rolls back; the caller then calls
+    refuse_changed_since_checked."""
+
+
+def check_for_code_write(session, password):
+    """For issue_recovery_code and installation_keys.replace_installation_key: the recovery code's hash as it is
+    now, read BEFORE the Master's password is checked (so a recovery that commits after this read is seen), then
+    the password check itself. Returns CheckedForCodeWrite for write_checked_code."""
+    conn = read_connection(session.master_db_path)
+    try:
+        stored = conn.execute("SELECT code_hash FROM master_recovery WHERE id = 1").fetchone()
+    finally:
+        conn.close()
+    row = _verify_own_password(session, password)
+    return CheckedForCodeWrite(session.user_id, row["username"], row["password_hash"], row["session_epoch"],
+                               stored["code_hash"] if stored else None)
+
+
+def write_checked_code(conn, checked, new_code_hash):
+    """Inside the caller's write transaction (BEGIN IMMEDIATE), before any other write: re-read the Master's
+    password hash, session epoch and the recovery code's hash; raise ChangedSinceCheckedError if any changed
+    since `checked`. Then store the new code's hash through the conditional update (row count checked), so no
+    code written since the check is ever overwritten."""
+    user = conn.execute("SELECT password_hash, session_epoch FROM app_user WHERE user_id = ?",
+                        (checked.user_id,)).fetchone()
+    stored = conn.execute("SELECT code_hash FROM master_recovery WHERE id = 1").fetchone()
+    same = (user is not None and stored is not None and checked.code_hash is not None
+            and hmac.compare_digest(user["password_hash"], checked.password_hash)
+            and user["session_epoch"] == checked.session_epoch
+            and hmac.compare_digest(stored["code_hash"], checked.code_hash))
+    if not same or not _use_up_code(conn, checked.code_hash, new_code_hash):
+        raise ChangedSinceCheckedError()
+
+
+def refuse_changed_since_checked(session, permission_code):
+    """After ChangedSinceCheckedError rolled the write back: an auth_event 'Denied' row naming the refused action
+    (`permission_code`) and the Master, then SessionEndedError (sign in again)."""
+    _auth_write(session.master_db_path, lambda conn: _insert_event(
+        conn, "Denied", username=session.username, user_id=session.user_id, actor_user_id=session.user_id,
+        permission_code=permission_code), session.user_id)
+    _logger.warning("refused, the password or recovery code changed since it was checked: user=%s permission=%s",
+                    session.user_id, permission_code)
+    raise SessionEndedError() from None
+
+
+class _CodeRefused(Exception):
+    """recover_master, change_master_password: the code is not valid in the write transaction, or was replaced
+    after it was verified. Raised inside the transaction so everything rolls back; the caller then records it."""
+
+
+def _use_up_code(conn, verified_hash, new_code_hash):
+    """Inside the caller's master transaction: replace the recovery code's hash, but only while it is still the
+    hash the caller verified. False (nothing changed) if another recovery or change replaced it first."""
+    return conn.execute("UPDATE master_recovery SET code_hash = ?, created_at = ? WHERE id = 1 AND code_hash = ?",
+                        (new_code_hash, _iso(_now()), verified_hash)).rowcount == 1
 
 
 def _replace_code(conn, user_id, old_code, new_code, machine_wrap):
-    """Inside the caller's master transaction: open the installation key with the old code (or, if that copy is
-    damaged, with this computer's DPAPI copy through `machine_wrap`), re-wrap it with the new code (and for this
-    computer when `machine_wrap` is given), and store the new code's hash. Returns (opened, protected_here)."""
+    """Inside the caller's master transaction, after _use_up_code: open the installation key with the old code
+    (or, if that copy is damaged, with this computer's DPAPI copy through `machine_wrap`) and re-wrap it with the
+    new code (and for this computer when `machine_wrap` is given). Returns (opened, protected_here)."""
     key = key_store.open_with_recovery_code(conn, old_code)
     if key is None:
         key = key_store.open_with_machine_wrap(conn, machine_wrap)
@@ -366,7 +463,6 @@ def _replace_code(conn, user_id, old_code, new_code, machine_wrap):
         _insert_event(conn, "Installation key rewrapped", user_id=user_id, actor_user_id=user_id)
     else:
         _logger.error("the Master recovery code is valid but neither copy of the ledger key opened")
-    _set_code_hash(conn, new_code)
     return key is not None, here
 
 
@@ -375,8 +471,8 @@ def _verify_own_password(session, password):
     _check_throttle(session.master_db_path, session.username)
     conn = read_connection(session.master_db_path)
     try:
-        row = conn.execute("SELECT username, is_active, password_hash FROM app_user WHERE user_id = ?",
-                           (session.user_id,)).fetchone()
+        row = conn.execute("SELECT username, is_active, password_hash, session_epoch FROM app_user "
+                           "WHERE user_id = ?", (session.user_id,)).fetchone()
     finally:
         conn.close()
     verified = passwords.verify_password(password, row["password_hash"] if row else _dummy())
@@ -384,23 +480,6 @@ def _verify_own_password(session, password):
         _record_failure(session.master_db_path, "Login failed", name=session.username, user_id=session.user_id)
         raise AuthenticationError("The current password is not correct")
     return row
-
-
-def _verify_master_code(master_db_path, code):
-    """Check the Master recovery code (throttled under RECOVERY_KEY); AuthenticationError if it is not valid.
-    During the installation-wide pause (PW8) it is refused first, so a wrong code writes nothing and cannot
-    start a second pause."""
-    check_recovery_not_paused(master_db_path)
-    _check_throttle(master_db_path, recovery=True)
-    conn = read_connection(master_db_path)
-    try:
-        stored = conn.execute("SELECT code_hash FROM master_recovery WHERE id = 1").fetchone()
-    finally:
-        conn.close()
-    valid = passwords.verify_recovery_code(code, stored["code_hash"] if stored else _dummy())
-    if not (valid and stored):
-        _record_failure(master_db_path, "Recovery failed", recovery=True)
-        raise AuthenticationError("The recovery code is not valid")
 
 
 # --- Login and password change ----------------------------------------------------------------
@@ -684,8 +763,9 @@ def _pause_if_spraying(conn, now):
         _logger.warning("password recovery paused for everyone after %d failed attempts", failures)
 
 
-def _record_failure(master_db_path, event_type, *, name=None, recovery=False, user_id=None):
-    """Count a failure under the name's key. auth_event and the log name the user id, never the typed name (R32)."""
+def _record_failure(master_db_path, event_type, *, name=None, recovery=False, user_id=None, permission_code=None):
+    """Count a failure under the name's key. auth_event and the log name the user id, never the typed name (R32).
+    `permission_code` names the refused action in auth_event (change_master_password: master.change_password)."""
     if recovery:
         who = "recovery code"
     else:
@@ -705,7 +785,7 @@ def _record_failure(master_db_path, event_type, *, name=None, recovery=False, us
             "last_failed_at = excluded.last_failed_at, locked_until = excluded.locked_until",
             (key, failures, _iso(now), locked_until),
         )
-        _insert_event(conn, event_type, user_id=user_id)
+        _insert_event(conn, event_type, user_id=user_id, permission_code=permission_code)
         if seconds:
             _insert_event(conn, "Locked", user_id=user_id)
         if event_type in RECOVERY_FAILURES:

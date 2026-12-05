@@ -219,7 +219,7 @@ def test_each_failure_kind_has_its_fixed_sentence(raw, note):
 
 def test_the_fixed_list():
     assert sorted(V.RETRY_NOTES) == sorted(["type", "unknown_key", "missing_key", "repeated_key", "not_json",
-                                            "too_long", "shape"])
+                                            "too_long", "shape", "bank_number"])     # bank_number: prompt 25
     assert all(n.startswith("Your reply ") and n.endswith(".") for n in V.RETRY_NOTES.values())
 
 

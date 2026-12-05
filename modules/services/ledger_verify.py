@@ -32,6 +32,7 @@
 """
 import hmac
 import logging
+from types import MappingProxyType
 
 import config
 from modules.services import auth, keys, ledger_chain
@@ -45,7 +46,7 @@ MODES = ("incremental", "full")
 OK, BROKEN, UNAVAILABLE = "OK", "Broken", "Unavailable"
 LINK, HASH, GAP, VOID, KEY, TRUNCATED, MARKER = (
     "Link", "Hash", "Gap", "Void mismatch", "Key fingerprint", "Truncated", "Marker")
-REASON_TEXT = {
+REASON_TEXT = MappingProxyType({
     LINK: "it does not link to the entry before it",
     HASH: "it no longer matches the seal recorded when it was posted, so it may have been changed outside "
           f"{config.APP_NAME}",
@@ -54,7 +55,7 @@ REASON_TEXT = {
     KEY: "the key that sealed it does not match this company's key record",
     TRUNCATED: "it and any entries after it are missing from the end of the ledger",
     MARKER: "the record of an earlier verification no longer matches its signature",
-}
+})
 KEY_LOST = "Key lost"
 UNAVAILABLE_MESSAGE = ("The ledger could not be checked on this computer because its key is not available; this "
                        "is not a sign of tampering. Ask the Master to sign in and restore the ledger key with the "
@@ -471,13 +472,13 @@ def record_key_checkpoint(context, verification, *, old_key_id):
     return result
 
 
-CLOSE_KINDS = {"Period close": "fiscal_period", "Year close": "fiscal_year"}
+CLOSE_KINDS = MappingProxyType({"Period close": "fiscal_period", "Year close": "fiscal_year"})
 CHECKPOINT_NOT_SAVED = ("The close is done, but its ledger checkpoint could not be saved. Run a ledger check to "
                         "record one.")
 CHECKPOINT_PARTLY_SAVED = ("The close is done and its ledger checkpoint is saved in the company file, but not in "
                            "this computer's copy. Run a ledger check to record one.")
-_CLOSED_SQL = {"Period close": "SELECT is_closed AS closed FROM fiscal_period WHERE period_id = ?",
-               "Year close": "SELECT is_year_closed AS closed FROM fiscal_year WHERE year_id = ?"}
+_CLOSED_SQL = MappingProxyType({"Period close": "SELECT is_closed AS closed FROM fiscal_period WHERE period_id = ?",
+                                "Year close": "SELECT is_year_closed AS closed FROM fiscal_year WHERE year_id = ?"})
 # Why no checkpoint was signed: every result whose recorded_in is empty carries one of these, never nothing.
 NO_CHECKPOINT_KEY_UNAVAILABLE = ("No ledger checkpoint was signed: the ledger key is not available on this "
                                  "computer.")
