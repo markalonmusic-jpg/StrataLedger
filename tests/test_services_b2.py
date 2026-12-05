@@ -10,20 +10,22 @@
 6. Editing a draft whose request is Approved cancels it, with a message (ledger.update_entry).
 7. The Codex approval clear goes through the AI settings service, audit-logged (ai_settings.py).
 8. The CLAUDE.md section 0 bullet.
-9 to 11. Follow-ups 2 to 4: verifier findings and owner answers (12/04 01:55 to 15:12).
+9 to 12. Follow-ups 2 to 5: verifier findings and owner answers (12/04 01:55 to 17:20).
 """
 import ast
 import dataclasses
+import importlib
 import json
 import re
 import sqlite3
+import types
 from pathlib import Path
 
 import pytest
 
 import modules.database as database
 from modules.services import (
-    ai_settings, approvals, bank_lines, imports, ledger, periods, receiving, tx,
+    ai_settings, approvals, bank_lines, imports, ledger, periods, permissions, receiving, role_templates, tx,
 )
 from modules.services.authz import authorize
 from modules.services.errors import (
@@ -1487,13 +1489,18 @@ def test_the_rebound_function_is_refused_by_approve_and_apply(bank, monkeypatch)
     assert request_status(env, request_id) == "Pending" and line(env)["description"] == "FUEL 1234"
 
 
-# The scan below flags a store, del or setattr on an attribute of a modules.services module (or of a name imported
-# from one) from any other module: plain and augmented assignment, del, setattr/delattr and __setattr__/__delattr__,
-# with the module reached by import, from-import, an alias, a dotted path or a relative import. Out of scope (owner
-# 12/04 15:12, planning reading): vars(m) or m.__dict__ writes, sys.modules and importlib lookups, a module object
-# passed in as an argument, and mutating a module-level dict or list in place. Like the scans above, it is a review aid.
+# The scan below flags, from any other module, a change to a modules.services module or a name imported from one:
+# a store, del or setattr on its attribute (plain and augmented assignment, del, setattr/delattr and
+# __setattr__/__delattr__); and (B2 follow-up 5, owner 12/04 17:20) a subscript store or del on one of its tables, a
+# mutating method call on one (update, setdefault, pop, popitem, clear, append, extend, insert, remove, discard, add),
+# and a write through vars(m) or m.__dict__. The module may be reached by import, from-import, an alias, a dotted
+# path or a relative import. Out of scope by planning reading (12/04 17:20, under 06:40): sys.modules and importlib
+# lookups, and a module passed in as an argument. Those are deliberate evasion, and the read-only tables (below) cover
+# their effect on the tables. Like the scans above, it is a review aid.
 
 SERVICES = "modules.services"
+TABLE_MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "append", "extend", "insert", "remove",
+                            "discard", "add", "__setitem__", "__delitem__"})
 
 
 def _dotted_module(path):
@@ -1526,7 +1533,7 @@ def service_module_rebinders(text_by_file):
         def dotted(node):
             if isinstance(node, ast.Name):
                 return aliases.get(node.id)
-            if isinstance(node, ast.Attribute):
+            if isinstance(node, ast.Attribute) and node.attr != "__dict__":     # m.__dict__: the namespace rule
                 head = dotted(node.value)
                 return head and f"{head}.{node.attr}"
             return None
@@ -1536,10 +1543,36 @@ def service_module_rebinders(text_by_file):
             return path is not None and (path == SERVICES or path.startswith(SERVICES + ".")) \
                 and path != own and not path.startswith(own + ".")
 
+        def table_of(node):
+            """The object a subscript chain starts from: m.TABLE["a"]["b"] -> m.TABLE."""
+            while isinstance(node, ast.Subscript):
+                node = node.value
+            return node
+
+        def is_namespace(node):
+            """vars(m) or m.__dict__, for a services module m other than this one."""
+            node = table_of(node)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "vars" \
+                    and len(node.args) == 1:
+                return is_other_service(node.args[0])
+            return isinstance(node, ast.Attribute) and node.attr == "__dict__" and is_other_service(node.value)
+
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)) \
                     and is_other_service(node.value):
                 found.add(name)
+            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)) \
+                    and is_other_service(table_of(node)):                         # m.TABLE["x"] = ..., del ...
+                found.add(name)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr in TABLE_MUTATORS and is_other_service(table_of(node.func.value)):
+                found.add(name)                                                    # m.TABLE.update(...)
+            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)) \
+                    and is_namespace(node.value):                                  # vars(m)["x"] = ...
+                found.add(name)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr in TABLE_MUTATORS and is_namespace(node.func.value):
+                found.add(name)                                                    # m.__dict__.update(...)
             elif isinstance(node, ast.Call) and node.args and (
                     (isinstance(node.func, ast.Name) and node.func.id in ("setattr", "delattr")
                      and is_other_service(node.args[0]))
@@ -1568,6 +1601,23 @@ def test_no_module_rebinds_an_attribute_of_a_service_module():
     "from modules.services import approvals\napprovals.APPLIED_BY_ITS_SERVICE = {}",
     "from modules.services import money\nmoney.LIMIT += 1",
     "from modules.services.bank_lines import approve_line_change\napprove_line_change.__wrapped__ = noop",
+    # B2 follow-up 5 (owner 12/04 17:20): a table changed in place, and writes through vars() and __dict__.
+    'from modules.services import approvals\napprovals.APPLIED_BY_ITS_SERVICE["x"] = "noop"',
+    'from modules.services import approvals\ndel approvals.APPLIED_BY_ITS_SERVICE["bank_statement_line"]',
+    'import modules.services.role_templates as rt\nrt.ROLES["Viewer"]["sensitive"] = ("je.approve",)',
+    'from modules.services.permissions import APPROVE_PERMISSION\nAPPROVE_PERMISSION["Bill"] = "ai.use"',
+    *[f"from modules.services import approvals\napprovals.APPLIED_BY_ITS_SERVICE.{call}"
+      for call in ('update(x=1)', 'setdefault("x", 1)', 'pop("bank_statement_line")', "popitem()", "clear()")],
+    *[f"from modules.services import permissions as p\np.AGENT_ALLOWED.{call}"
+      for call in ('add("je.post")', 'discard("ai.use")', 'remove("ai.use")')],
+    *[f"from modules.services import role_templates\nrole_templates.ROLES['Viewer']['extra'].{call}"
+      for call in ('append("je.post")', 'extend(["je.post"])', 'insert(0, "je.post")')],
+    'from modules.services import bank_lines\nvars(bank_lines)["_APPLY"] = noop',
+    'from modules.services import bank_lines\ndel vars(bank_lines)["_APPLY"]',
+    'from modules.services import bank_lines\nvars(bank_lines).update(_APPLY=noop)',
+    'from modules.services import bank_lines\nbank_lines.__dict__["_APPLY"] = noop',
+    'from modules.services import bank_lines\nbank_lines.__dict__.update(_APPLY=noop)',
+    'import modules.services.approvals as a\na.__dict__.setdefault("APPLIED_BY_ITS_SERVICE", {})',
 ])
 def test_the_rebinding_scan_finds_every_spelling(text):
     assert service_module_rebinders({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
@@ -1583,9 +1633,92 @@ def test_the_rebinding_scan_finds_a_relative_import_inside_the_services():
     'from modules.services import bank_lines\nf = getattr(bank_lines, "_APPLY")',
     "from modules.services import bank_lines\nrow = {}\nrow.x = bank_lines._APPLY",
     "import os\nos.environ_copy = 1",
+    'from modules.services import approvals\nmessage = approvals.APPLIED_BY_ITS_SERVICE["bank_statement_line"]',
+    'from modules.services import approvals\nmessage = approvals.APPLIED_BY_ITS_SERVICE.get("x")',
+    'from modules.services import bank_lines\nf = vars(bank_lines)["_APPLY"]\ng = bank_lines.__dict__.get("_APPLY")',
+    'from modules.services import approvals\nmine = dict(approvals.APPLIED_BY_ITS_SERVICE)\nmine["x"] = 1\nmine.update(y=2)',
 ])
 def test_the_rebinding_scan_lets_a_read_through(text):
     assert service_module_rebinders({"modules/ai/ports.py": text}) == []
+
+
+# --- 12. B2 follow-up 5: read-only tables (owner 12/04 17:20) --------------------------------------------------------
+
+def _changes(table, key, value):
+    """Every in-place change the follow-up names, as callables."""
+    def store():
+        table[key] = value
+
+    def delete():
+        del table[key]
+    return {"store": store, "update": lambda: table.update({key: value}), "pop": lambda: table.pop(key),
+            "clear": lambda: table.clear(), "del": delete}
+
+
+@pytest.mark.parametrize("change", ["store", "update", "pop", "clear", "del"])
+def test_applied_by_its_service_cannot_be_changed_in_place(change):
+    before = dict(approvals.APPLIED_BY_ITS_SERVICE)
+    with pytest.raises((TypeError, AttributeError)):
+        _changes(approvals.APPLIED_BY_ITS_SERVICE, "bank_statement_line", "noop")[change]()
+    assert dict(approvals.APPLIED_BY_ITS_SERVICE) == before and "bank_statement_line" in before
+
+
+@pytest.mark.parametrize("change", ["store", "update", "pop", "clear", "del"])
+def test_the_approve_permission_map_cannot_be_changed_in_place(change):
+    before = dict(permissions.APPROVE_PERMISSION)
+    with pytest.raises((TypeError, AttributeError)):
+        _changes(permissions.APPROVE_PERMISSION, "Bill", "ai.use")[change]()
+    assert dict(permissions.APPROVE_PERMISSION) == before and before["Bill"] == "bill.approve"
+
+
+def test_a_role_templates_inner_lists_cannot_be_changed_in_place():
+    with pytest.raises(AttributeError):
+        role_templates.ROLES["Viewer"]["sensitive"].append("je.approve")
+    with pytest.raises(TypeError):
+        role_templates.ROLES["Viewer"]["levels"]["Ledger"] = "Full"
+    assert "je.approve" not in role_templates.permissions_for("Viewer")
+
+
+# Module-level tables that are state, not rules, and so stay mutable (B2 follow-up 5 report): the add-on registry the
+# hooks service fills as add-ons load, and the export lists.
+MUTABLE_ON_PURPOSE = {("hooks", "_handlers"), ("hooks", "_names"), ("hooks", "_broken")}
+
+
+def _mutable_parts(value, seen=()):
+    """The dicts, lists and sets inside value, read-only wrappers and tuples looked through."""
+    if isinstance(value, (dict, list, set, bytearray)):
+        return [value]
+    if isinstance(value, types.MappingProxyType):
+        return [p for v in value.values() for p in _mutable_parts(v)]
+    if isinstance(value, (tuple, frozenset)) and not hasattr(value, "_fields"):
+        return [p for v in value for p in _mutable_parts(v)]
+    return []
+
+
+def test_every_services_table_is_read_only():
+    """Every module-level dict, set or list in modules/services, nested ones included, is read-only, apart from the
+    state tables listed above and the dunder names (__all__, __builtins__ and the like)."""
+    found = []
+    for path in sorted((ROOT / "modules" / "services").glob("*.py")):
+        module = importlib.import_module(f"modules.services.{path.stem}")
+        for attr, value in vars(module).items():
+            if (attr.startswith("__") and attr.endswith("__")) or (path.stem, attr) in MUTABLE_ON_PURPOSE or isinstance(value, types.ModuleType):
+                continue
+            if getattr(value, "__module__", module.__name__) != module.__name__ and not isinstance(
+                    value, (dict, list, set, tuple, frozenset, types.MappingProxyType)):
+                continue
+            if _mutable_parts(value):
+                found.append(f"{path.stem}.{attr}")
+    assert found == []
+
+
+def test_the_default_chain_is_still_saved_on_a_request(env):
+    """DEFAULT_CHAIN is read-only; the chain copied onto a request is a plain copy, saved as JSON."""
+    company(env, manual_entry_approval=1, manual_entry_approval_threshold_cents=None, require_separate_approver=0)
+    entry_id = ledger.create_entry(person(env), entry_date="2026-03-15", lines=lines(env, 24000))
+    request_id = ledger.submit_entry_for_approval(person(env), entry_id)
+    chain = env.rows(CO, "SELECT chain_json FROM approval_request WHERE request_id = ?", (request_id,))[0]["chain_json"]
+    assert json.loads(chain) == [{"step_no": 1, "role_code": None, "required_count": 1}]
 
 
 # --- 8. CLAUDE.md --------------------------------------------------------------------------------------------------

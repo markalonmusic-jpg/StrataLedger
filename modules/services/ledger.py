@@ -61,6 +61,7 @@ builds batch review (R18).
 """
 import sqlite3
 from datetime import date
+from types import MappingProxyType
 
 from modules.services import approvals, hooks, keys, ledger_chain, money, periods
 from modules.services.authz import authorize, deny
@@ -82,9 +83,10 @@ SELF_APPROVED = ("This entry was approved by the person who created it or sent i
 # R30: the log file gets this instead of the rejection refusal, which quotes the reason a person typed.
 REJECTED_LOG = "This entry was rejected; change it and send it for approval again."
 # Document sources whose document type has its own "requires approval" switch (decision 1.6).
-DOCUMENT_APPROVAL_TYPES = {"Bill": "Bill", "Payment": "Payment", "Import": "Import batch", "Payroll": "Import batch"}
+DOCUMENT_APPROVAL_TYPES = MappingProxyType({"Bill": "Bill", "Payment": "Payment", "Import": "Import batch",
+                                            "Payroll": "Import batch"})
 # A manual line to these controlled accounts must name the contact (A5): (contact flag, word).
-CONTACT_RULES = {"AR": ("is_customer", "customer"), "AP": ("is_vendor", "vendor")}
+CONTACT_RULES = MappingProxyType({"AR": ("is_customer", "customer"), "AP": ("is_vendor", "vendor")})
 VIEW = "ledger.view"
 MANUAL_SOURCES = (None, "Manual", "Adjustment")
 OTHER_SOURCES = ("Invoice", "Bill", "Payment", "Payroll", "Import", "Deferral", "Completion", "Conversion")
@@ -97,8 +99,9 @@ IMPORTER_SOURCES = ("Import", "Payroll", "Conversion")
 # Area 13: the lock area each source posts under when its service does not name one. A Payment entry (its side) and an
 # Import entry (what was imported) have no default: their service passes the area, or the entry cannot post.
 MANUAL_AREA = "journal_entries"
-SOURCE_AREA = {"Invoice": "invoices_credit_memos", "Bill": "bills_vendor_credits", "Payroll": "payroll",
-               "Deferral": MANUAL_AREA, "Completion": MANUAL_AREA, "Conversion": MANUAL_AREA}
+SOURCE_AREA = MappingProxyType({"Invoice": "invoices_credit_memos", "Bill": "bills_vendor_credits",
+                                "Payroll": "payroll", "Deferral": MANUAL_AREA, "Completion": MANUAL_AREA,
+                                "Conversion": MANUAL_AREA})
 LINE_FIELDS = ("account_id", "debit_cents", "credit_cents", "memo", "contact_id", "project_id", "cost_code_id",
                "external_ref")
 STATES = ("draft", "posted")
@@ -107,9 +110,10 @@ STATES = ("draft", "posted")
 NEW_CLEARING = "new"
 # R40: entries a person may void or correct by source; a document's entry is voided through its document.
 REVERSIBLE_SOURCES = (None, "Manual", "Adjustment", "Import", "Payroll", "Conversion")
-DOCUMENT_SOURCE_WORDS = {"Invoice": ("an invoice", "invoice"), "Bill": ("a bill", "bill"),
-                         "Payment": ("a payment", "payment"), "Deferral": ("a deferral", "deferral"),
-                         "Completion": ("a percentage-of-completion entry", "percentage-of-completion entry")}
+DOCUMENT_SOURCE_WORDS = MappingProxyType({
+    "Invoice": ("an invoice", "invoice"), "Bill": ("a bill", "bill"), "Payment": ("a payment", "payment"),
+    "Deferral": ("a deferral", "deferral"),
+    "Completion": ("a percentage-of-completion entry", "percentage-of-completion entry")})
 ONLY_A_PERSON_REVERSES = "Only a person can void or correct an entry; sign in and do it from the entry."
 # The line fields a reversal copies as they are (debit and credit are swapped), R45.
 MIRRORED_LINE_FIELDS = ("account_id", "memo", "contact_id", "project_id", "cost_code_id", "deferral_id", "batch_id",
@@ -459,12 +463,12 @@ def _without_rounding_line(conn, entry_id, given):
 
 
 # B2 item 6: what the person sees when a save cancels the entry's approval request (R21).
-APPROVAL_CANCELLED_BY_EDIT = {
+APPROVAL_CANCELLED_BY_EDIT = MappingProxyType({
     "Approved": "This entry was approved, but you changed it, so its approval was cancelled. Send it for approval "
                 "again before it posts.",
     "Pending": "You changed this entry while it was waiting for approval, so that request was cancelled. Send it for "
                "approval again before it posts.",
-}
+})
 
 
 def update_entry(context, entry_id, *, entry_date=_UNSET, description=_UNSET, reference=_UNSET, source=_UNSET,

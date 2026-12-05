@@ -22,6 +22,7 @@ The smallest service the services-only boundary needs here (docs/services_bounda
 Only lines still For review change here; a posted or excluded line is corrected by its own screens (later).
 """
 import json
+from types import MappingProxyType
 
 from modules.services import approvals, money
 from modules.services.authz import authorize, check_approval_limit, deny
@@ -33,8 +34,8 @@ DOCUMENT_TYPE = "Import batch"
 EDIT = "bank.import_edit"
 REQUEST = "import.run"        # the submit code for an Import batch request (permissions.SUBMIT_PERMISSION)
 EDITABLE = ("posted_date", "description", "amount_cents", "payee_text", "check_number")
-LABELS = {"posted_date": "date", "description": "description", "amount_cents": "amount", "payee_text": "payee",
-          "check_number": "check number"}
+LABELS = MappingProxyType({"posted_date": "date", "description": "description", "amount_cents": "amount",
+                          "payee_text": "payee", "check_number": "check number"})
 ONLY_A_PERSON_APPLIES = "Only a person can approve a bank line change; sign in and approve it yourself."
 STALE = "The bank line changed after this request was made; nothing was saved. Ask for the change again."
 CHANGED_WHILE_APPROVING = "The bank line changed while you were approving; nothing was saved. Try again."

@@ -23,6 +23,7 @@ services do that at post time, after is_approved().
 import json
 import sqlite3
 from collections import namedtuple
+from types import MappingProxyType
 
 from modules.services import authz, permissions
 from modules.services.authz import authorize, check_approval_limit
@@ -30,25 +31,27 @@ from modules.services.errors import NotFoundError, ValidationError
 from modules.services.tx import read_connection, write_transaction
 
 _NO_UPPER_BOUND = 2 ** 63 - 1
-DEFAULT_CHAIN = [{"step_no": 1, "role_code": None, "required_count": 1}]
-ALLOWED_STATUS_CHANGES = {
-    "Pending": {"Approved", "Rejected", "Cancelled"},
-    "Approved": {"Cancelled"},
-    "Rejected": set(),
-    "Cancelled": set(),
-}
+# B2 follow-up 5 (owner 12/04 17:20): the tables below are read-only, built once at import, so no other module can
+# change them in place.
+DEFAULT_CHAIN = (MappingProxyType({"step_no": 1, "role_code": None, "required_count": 1}),)
+ALLOWED_STATUS_CHANGES = MappingProxyType({
+    "Pending": frozenset({"Approved", "Rejected", "Cancelled"}),
+    "Approved": frozenset({"Cancelled"}),
+    "Rejected": frozenset(),
+    "Cancelled": frozenset(),
+})
 _CANCELLABLE = ("Pending", "Approved")
 ONLY_A_PERSON = "Only a person can approve or reject; sign in and do it yourself."
 REASON_NEEDED = "Give a reason for rejecting it, so the preparer knows what to fix."
 ROLES_CHANGED = "Your roles changed while you were approving; try again."
 ALREADY_ACTED = "You have already acted on this approval request; another approver completes the open step."
-_NOUN = {"journal_entry": "entry"}    # how a refusal names the record; "document" otherwise
+_NOUN = MappingProxyType({"journal_entry": "entry"})    # how a refusal names the record; "document" otherwise
 # Requests whose approval also applies a change, so only their own service approves them (B2 follow-up 2, verifier P2,
 # owner 12/04 01:55): approving one here would leave it Approved with its change never applied.
-APPLIED_BY_ITS_SERVICE = {
+APPLIED_BY_ITS_SERVICE = MappingProxyType({
     "bank_statement_line": "Approve this bank line change from Bank lines, where approving it also applies the change; "
                            "nothing was approved here.",
-}
+})
 
 Slot = namedtuple("Slot", "step_no role_code")
 _Plan = namedtuple("_Plan", "request chain slot stored_role self_approved privileged role_codes")
@@ -485,7 +488,7 @@ def _chain_for(conn, document_type, amount_cents):
     if len(matches) > 1:
         raise ValidationError("More than one active approval policy covers this amount; fix the overlapping bands")
     if not matches:
-        return None, DEFAULT_CHAIN
+        return None, [dict(step) for step in DEFAULT_CHAIN]      # a plain copy: the chain is saved as JSON
     policy_id = matches[0]["policy_id"]
     chain = [dict(step_no=r["step_no"], role_code=r["role_code"], required_count=r["required_count"])
              for r in conn.execute(

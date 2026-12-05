@@ -6,6 +6,7 @@ deleted but are never issued twice (decision 1.3). Journal entry numbers are sep
 posting) and live with the ledger service.
 """
 import re
+from types import MappingProxyType
 
 from modules.services.errors import ValidationError
 
@@ -19,7 +20,7 @@ def next_voucher_number(conn):
     return f"{VOUCHER_PREFIX}-{number}"
 
 
-DEFAULT_PREFIXES = {"Invoice": "INV-", "Credit Memo": "CM-"}     # decision R6
+DEFAULT_PREFIXES = MappingProxyType({"Invoice": "INV-", "Credit Memo": "CM-"})     # decision R6
 
 
 def _series_problem(series, issue_date, ph_tax):

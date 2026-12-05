@@ -1,6 +1,7 @@
 """authorize(): the service layer's permission check (docs/roles_permissions_design.md sections 7-10)."""
 import logging
 import sqlite3
+from types import MappingProxyType
 
 import pytest
 
@@ -221,8 +222,9 @@ def test_agent_still_needs_the_users_permission(world, staff):
 
 def test_a_new_registry_code_is_denied_to_agents_by_default(world, monkeypatch):
     master = world.user("owner", master=True)
-    monkeypatch.setitem(permissions.PERMISSIONS, "future.view",
-                        permissions.Permission("Future", "A later module", False))
+    # The registry is read-only (B2 follow-up 5), so a later code is added by replacing the whole table.
+    monkeypatch.setattr(permissions, "PERMISSIONS", MappingProxyType(
+        {**permissions.PERMISSIONS, "future.view": permissions.Permission("Future", "A later module", False)}))
     assert allowed(world.ctx(master, "PARENT"), "future.view")
     assert not allowed(world.ctx(master, "PARENT", origin="Agent"), "future.view")
 

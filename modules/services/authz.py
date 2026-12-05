@@ -39,6 +39,7 @@ import logging
 import re
 import sqlite3
 from collections import namedtuple
+from types import MappingProxyType
 
 import modules.database as database
 from modules.services import money, permissions
@@ -77,7 +78,7 @@ DENIAL_REASONS = frozenset({AGENT, ROLE, PROJECT, NO_PROJECT, NO_ACCESS, ROLE_IN
 
 AGENT_CANNOT_POST = "The AI assistant cannot post entries; a person posts the entry after it is approved."
 USER_INACTIVE_MESSAGE = "Your user account is inactive; ask an Admin or the Master to reactivate it."
-_FIXED_MESSAGES = {
+_FIXED_MESSAGES = MappingProxyType({
     NO_ACCESS: "You do not have access to this company; ask an Admin to give you access.",
     ROLE_INACTIVE: "Your role in this company is inactive; ask an Admin to reactivate it or give you another role.",
     USER_INACTIVE: USER_INACTIVE_MESSAGE,
@@ -86,7 +87,7 @@ _FIXED_MESSAGES = {
     ARCHIVED_MASTER: "This company is archived; restore it from the company list first, then try again.",
     WRONG_FILE: "This company file is not the one registered for the company; close it and open the company "
                 "from the company list.",
-}
+})
 
 
 def denial_message(origin, permission, reason):

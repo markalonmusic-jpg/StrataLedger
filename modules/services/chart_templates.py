@@ -14,8 +14,8 @@ from modules.services.csv_table import CsvError, RowError
 from modules.services.errors import NotFoundError
 
 TEMPLATE_DIR = "templates/coa"
-REQUIRED_COLUMNS = ["account_number", "name", "account_type", "normal_balance", "is_postable"]
-OPTIONAL_COLUMNS = ["parent_number", "subtype", "control_type", "system_role"]
+REQUIRED_COLUMNS = ("account_number", "name", "account_type", "normal_balance", "is_postable")
+OPTIONAL_COLUMNS = ("parent_number", "subtype", "control_type", "system_role")
 
 ACCOUNT_TYPES = ("Asset", "Liability", "Equity", "Revenue", "Expense")
 # Must equal the account.control_type CHECK in the baseline (a test compares them).

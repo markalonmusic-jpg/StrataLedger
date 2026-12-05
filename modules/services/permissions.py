@@ -6,10 +6,11 @@ into each company's permission table so screens can list them; a test checks
 the two are identical. A new module adds its codes here and in the baseline.
 """
 from collections import namedtuple
+from types import MappingProxyType
 
 Permission = namedtuple("Permission", "module description is_sensitive")
 
-PERMISSIONS = {
+PERMISSIONS = MappingProxyType({
     # Company
     "company.settings": Permission("Company", "Change company settings", False),
     "company.users.manage": Permission("Company", "Create users and assign roles and access", False),
@@ -124,7 +125,7 @@ PERMISSIONS = {
     # Audit
     "audit.view": Permission("Audit", "View the audit trail", True),
     "ledger.verify": Permission("Audit", "Verify ledger integrity", True),
-}
+})
 
 # An agent (origin 'Agent') may use ONLY these codes, and only when the user it
 # runs as holds them. Everything else is denied to an agent, Admin and Master
@@ -166,7 +167,7 @@ DOCUMENT_TYPES = (
 LIMIT_DOCUMENT_TYPES = DOCUMENT_TYPES
 
 # Permission needed to submit (and to cancel on edit) a document's approval request.
-SUBMIT_PERMISSION = {
+SUBMIT_PERMISSION = MappingProxyType({
     "Bill": "bill.create",
     "Journal entry": "je.create",
     "Payment": "payment.make",
@@ -178,11 +179,11 @@ SUBMIT_PERMISSION = {
     "Estimate": "estimate.create",
     "Change order": "change_order.create",
     "Contract": "project.manage",
-}
+})
 
 # Permission needed to approve or reject a document in an approval chain.
 # je.approve is separate from je.post.
-APPROVE_PERMISSION = {
+APPROVE_PERMISSION = MappingProxyType({
     "Bill": "bill.approve",
     "Journal entry": "je.approve",
     "Payment": "payment.approve",
@@ -194,4 +195,4 @@ APPROVE_PERMISSION = {
     "Estimate": "estimate.approve",
     "Change order": "change_order.approve",
     "Contract": "contract.approve",
-}
+})
