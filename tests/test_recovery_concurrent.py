@@ -444,3 +444,81 @@ def test_a_recovery_that_commits_just_before_the_issues_write_opens_refuses_the_
     assert _events(master_path)[events_before:] == ["Denied"]
     assert passwords.verify_recovery_code(recovered["result"].recovery_code, _code_hash(master_path))
     assert _opens_with(master_path, recovered["result"].recovery_code)
+
+
+# --- follow-up 3 (owner 20:25, rcvv2 breaks i and e) ------------------------------------------------------------
+
+def test_a_second_windows_issue_between_the_first_windows_password_check_and_code_read_refuses_the_first(
+        master_path, monkeypatch):
+    """The same Master issues a code from two windows. Window B's issue commits right after window A's password
+    check, so a code read placed after that check would see B's code and A would overwrite it. A must be refused
+    (its code hash was read before the password check) and B's code must still open the key."""
+    _first(master_path)
+    window_a, window_b = _master_session(master_path), _master_session(master_path)
+    verify_password = passwords.verify_password
+    other = {}
+
+    def a_checked_then_b_issues(candidate, stored):
+        result = verify_password(candidate, stored)
+        if not other:                                   # window A's password check only
+            other["result"] = None                      # window B's own check goes straight through
+            other["result"] = auth.issue_recovery_code(window_b, PASSWORD, machine_wrap=FakeMachineWrap())
+            other["state"] = _state(master_path)
+        return result
+
+    monkeypatch.setattr(passwords, "verify_password", a_checked_then_b_issues)
+    with pytest.raises(SessionEndedError, match="Sign in again"):
+        auth.issue_recovery_code(window_a, PASSWORD, machine_wrap=FakeMachineWrap())
+    monkeypatch.undo()
+
+    code_hash, key_rows, user, events_before = other["state"]
+    assert _state(master_path)[:3] == (code_hash, key_rows, user)                   # nothing else changed
+    assert _events(master_path)[events_before:] == ["Denied"]
+    assert _denials(master_path) == [(window_a.user_id, "master.recovery_code")]
+    assert _events(master_path).count("Recovery code issued") == 1
+    assert passwords.verify_recovery_code(other["result"].recovery_code, _code_hash(master_path))
+    assert _opens_with(master_path, other["result"].recovery_code)                 # window B's code works
+
+
+def test_a_code_only_change_during_a_replacement_refuses_the_replacement(master_path, monkeypatch):
+    """The key is lost here. Between replace_installation_key's checks and its write, only the recovery code's hash
+    changes (a direct write; the Master's password hash is unchanged). The replacement's guard re-reads the code
+    hash too, so it is refused with its own audit row and the changed hash is kept."""
+    _first(master_path)
+    monkeypatch.setattr(key_wrap, "new_secret_key", lambda: SecretKey(bytes(range(100, 132))))  # a new key
+    _lose_the_key_here(master_path)
+    session = _master_session(master_path)
+    opens_here = installation_keys._key_opens_here
+    changed = {}
+
+    def checked_then_only_the_code_changes(path, machine_wrap):
+        result = opens_here(path, machine_wrap)
+        if not changed:
+            changed["password"] = _row_password_hash(master_path)
+            conn = sqlite3.connect(master_path)
+            conn.execute("UPDATE master_recovery SET code_hash = ? WHERE id = 1",
+                         (passwords.hash_recovery_code(passwords.generate_recovery_code()),))
+            conn.commit()
+            conn.close()
+            changed["state"] = _state(master_path)
+        return result
+
+    monkeypatch.setattr(installation_keys, "_key_opens_here", checked_then_only_the_code_changes)
+    with pytest.raises(SessionEndedError, match="Sign in again"):
+        installation_keys.replace_installation_key(session, PASSWORD, confirm_text=installation_keys.CONFIRM_PHRASE,
+                                                   machine_wrap=FakeMachineWrap())
+    monkeypatch.undo()
+
+    code_hash, key_rows, user, events_before = changed["state"]
+    assert _row_password_hash(master_path) == changed["password"]                  # only the code changed
+    assert _state(master_path)[:3] == (code_hash, key_rows, user)                   # nothing else changed
+    assert _events(master_path)[events_before:] == ["Denied"]
+    assert _denials(master_path) == [(session.user_id, installation_keys.PERMISSION)]
+
+
+def _row_password_hash(master_path):
+    conn = sqlite3.connect(master_path)
+    try:
+        return conn.execute("SELECT password_hash FROM app_user WHERE is_master = 1").fetchone()[0]
+    finally:
+        conn.close()
