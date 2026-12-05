@@ -513,14 +513,12 @@ def test_the_planned_rows_follow_the_conversion_script_tables():
 
 
 def test_the_planned_rows_match_the_conversion_script(tmp_path, capsys):
-    """F6: regenerate planned_actions.py from the page map in a temp folder and compare byte for byte. The page map
-    is a planning document outside the repo (STRATALEDGER_PAGE_MAP, else the planning folder in the home folder)."""
+    """F6: regenerate planned_actions.py from the page map in a temp folder and compare byte for byte. The map is the
+    repo copy of section B (docs/phase3/); STRATALEDGER_PAGE_MAP overrides it. It never skips: a missing map fails."""
     import os
     from pathlib import Path
-    page_map = Path(os.environ.get("STRATALEDGER_PAGE_MAP")
-                    or Path.home() / "Strata_Teams" / "docs" / "phase3_page_action_map_2026-12-03.md")
-    if not page_map.is_file():
-        pytest.skip(f"the page map is not on this computer ({page_map.name}); set STRATALEDGER_PAGE_MAP")
+    page_map = Path(os.environ.get("STRATALEDGER_PAGE_MAP") or _conversion_script().DEFAULT_PAGE_MAP)
+    assert page_map.is_file(), f"the page map is missing: {page_map}"
     out = tmp_path / "planned_actions.py"
     assert _conversion_script().main([str(page_map), "--apply", "--out", str(out)]) == 0
     committed = Path(__file__).resolve().parent.parent / "modules" / "api" / "planned_actions.py"

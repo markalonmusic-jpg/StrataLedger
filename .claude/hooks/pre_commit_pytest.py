@@ -10,11 +10,15 @@ out of docs/ (renames are read as a delete plus an add, so both paths count), no
 commit whose staged set the hook cannot know at call time because the same command changes it (`git add`, `-a`,
 `--amend`, a pathspec, `-C`, ...). So stage in one call and commit in the next to get the skip.
 
-The suite runs in parallel workers (pytest-xdist, `-n auto`; owner 2026-11-18): about 5 minutes instead of 18.
-Tests that use the system clipboard take turns through a lock (tests/conftest.py). Without xdist the commit is
-blocked with what to install, because a one-process run would outlast the hook's timeout. Plain
-`python -m pytest -q` still works. Every run writes the suite's last line (its pass, skip and fail counts) to
-LAST_RUN in the system temp folder, so a passing commit's counts can be reported (owner 2026-11-18).
+The hook runs the fast set only (owner 2026-12-05, v311): the test files listed in tests/hook_fast.txt (one path or
+glob per line; tests/test_static_*.py, the permission, role, schema-baseline and migration-hash tests, and other files
+that finish quickly), in 4 parallel workers (pytest-xdist, `-n 4`), so a commit waits about 5 minutes instead of 20.
+A new test file is in the fast set only when the list names it or one of its globs matches it. A list that is missing,
+or an entry that matches no test file, blocks the commit. The full suite still runs before a step is reported and on
+every merge; the hook prints one line saying so. Tests that use the system clipboard take turns through a lock
+(tests/conftest.py). Without xdist the commit is blocked with what to install. Plain `python -m pytest -q` still runs
+the full suite. Every run writes the last line of the test output (its pass, skip and fail counts) to LAST_RUN in the
+system temp folder, so a passing commit's counts can be reported (owner 2026-11-18).
 """
 import importlib.util
 import json
@@ -39,6 +43,10 @@ _STAGING_RE = re.compile(
     r"|(?:^|\s)git(?:\.exe)?\s+-C\s"
     r"|\scommit\b[^\n]*?\s(?:-[a-zA-Z]*[aio][a-zA-Z]*(?=\s|$)|--(?:all|amend|include|only|interactive|patch)\b|--(?=\s|$))")
 LAST_RUN = Path(tempfile.gettempdir()) / "strataledger-commit-hook-last-run.txt"
+FAST_LIST = "tests/hook_fast.txt"
+WORKERS = "4"
+FULL_SUITE_LINE = ("Commit hook ran the fast set only (tests/hook_fast.txt); the full suite (python -m pytest -q -n 4) "
+                   "still has to pass before reporting or merging.")
 
 
 def is_git_commit(command):
@@ -67,17 +75,58 @@ def docs_only(files):
     return bool(files) and all(name.startswith(DOCS_PREFIX) for name in files)
 
 
-def suite_command():
-    return [sys.executable, "-m", "pytest", "-q", "-n", "auto"]
+def read_fast_list(root):
+    """The entries of tests/hook_fast.txt (paths or globs relative to the repo root), blank lines and # comments
+    dropped; None when the file cannot be read."""
+    try:
+        text = (Path(root) / FAST_LIST).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    entries = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            entries.append(line)
+    return entries
+
+
+def entry_files(root, entry):
+    """The test files (tests/**/test_*.py) one list entry matches, as sorted repo-relative paths with forward slashes."""
+    base = Path(root)
+    try:
+        matches = base.glob(entry)
+    except (ValueError, NotImplementedError):
+        return []
+    return sorted(path.relative_to(base).as_posix() for path in matches
+                  if path.is_file() and path.name.startswith("test_") and path.suffix == ".py")
+
+
+def fast_files(root):
+    """(files, unmatched): the fast set in list order with duplicates dropped, and the entries that match no test
+    file. (None, None) when the list is missing."""
+    entries = read_fast_list(root)
+    if entries is None:
+        return None, None
+    files, unmatched = [], []
+    for entry in entries:
+        found = entry_files(root, entry)
+        if not found:
+            unmatched.append(entry)
+        files.extend(name for name in found if name not in files)
+    return files, unmatched
+
+
+def suite_command(files):
+    return [sys.executable, "-m", "pytest", "-q", "-n", WORKERS, *files]
 
 
 def xdist_available():
     return importlib.util.find_spec("xdist") is not None
 
 
-def run_suite(root):
+def run_suite(root, files):
     """Returns (exit code, the output's last lines)."""
-    result = subprocess.run(suite_command(), cwd=root, capture_output=True, text=True)
+    result = subprocess.run(suite_command(files), cwd=root, capture_output=True, text=True)
     output = (result.stdout + result.stderr).strip().splitlines()
     return result.returncode, "\n".join(output[-_TAIL_LINES:])
 
@@ -102,13 +151,22 @@ def decide(payload, root):
             record_result(line)
             return 0, line
     if not xdist_available():
-        return 2, ("Commit blocked: the commit hook runs the suite with pytest-xdist, which is not installed. Run "
+        return 2, ("Commit blocked: the commit hook runs the tests with pytest-xdist, which is not installed. Run "
                    "pip install -r requirements-dev.txt, then commit again.")
-    code, tail = run_suite(root)
+    files, unmatched = fast_files(root)
+    if files is None:
+        return 2, f"Commit blocked: the fast-set list {FAST_LIST} is missing. Restore it, then commit again."
+    if unmatched:
+        return 2, (f"Commit blocked: {FAST_LIST} has entries that match no test file: {', '.join(unmatched)}. Fix or "
+                   "remove them, then commit again.")
+    if not files:
+        return 2, f"Commit blocked: {FAST_LIST} lists no test files. Restore its entries, then commit again."
+    code, tail = run_suite(root, files)
     record_result(tail)
     if code == 0:
-        return 0, ""
-    return 2, f"Commit blocked: python -m pytest -q -n auto failed (exit {code}). Fix the failures, then commit again.\n{tail}"
+        return 0, FULL_SUITE_LINE
+    return 2, (f"Commit blocked: the fast tests (python -m pytest -q -n {WORKERS}, {len(files)} files from {FAST_LIST}) "
+               f"failed (exit {code}). Fix the failures, then commit again. {FULL_SUITE_LINE}\n{tail}")
 
 
 def main():

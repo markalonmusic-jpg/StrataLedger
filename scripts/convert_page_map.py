@@ -1,8 +1,9 @@
 """Convert the page map's section B into registry rows: modules/api/planned_actions.py (3.1-B).
 
-    python scripts/convert_page_map.py <path to phase3_page_action_map_2026-12-03.md>            (dry run: counts)
-    python scripts/convert_page_map.py <path> --apply                                            (writes the file)
-    python scripts/convert_page_map.py <path> --apply --out <file>                 (writes elsewhere: the F6 test)
+    python scripts/convert_page_map.py                    (dry run: counts; reads docs/phase3/page_action_map_sectionB.md)
+    python scripts/convert_page_map.py --apply            (writes the file)
+    python scripts/convert_page_map.py --apply --out <file>   (writes elsewhere: the F6 test)
+    An explicit <path> argument or STRATALEDGER_PAGE_MAP overrides the repo copy.
 
 Every converted row is unbuilt: the dispatcher refuses it with `not_built` until its sub-phase builds it in
 modules/api/actions.py. Planning readings (owner may correct), all in the tables below:
@@ -12,12 +13,17 @@ modules/api/actions.py. Planning readings (owner may correct), all in the tables
 * `writes` on an unbuilt row is guessed from the verb (READ_WORDS); the builder sets it for real.
 """
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "modules" / "api" / "planned_actions.py"
+# The repo copy of section B is the source of truth (owner v319 item 4); STRATALEDGER_PAGE_MAP overrides it.
+DEFAULT_PAGE_MAP = ROOT / "docs" / "phase3" / "page_action_map_sectionB.md"
+# Named in the generated header; kept as the original planning file name so the output stays byte-identical.
+SOURCE_NAME = "phase3_page_action_map_2026-12-03.md"
 
 WAVE_SUB_PHASE = {0: "3.1", 1: "3.3", 2: "3.4", 3: "3.5", 4: "3.6", 5: "3.7", 6: "3.8", 7: "3.10a", 8: "3.12a",
                   9: "3.13"}
@@ -132,7 +138,8 @@ def write_rows(path, out, pages, source_name):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("page_map")
+    parser.add_argument("page_map", nargs="?", default=os.environ.get("STRATALEDGER_PAGE_MAP") or str(DEFAULT_PAGE_MAP),
+                        help="default: docs/phase3/page_action_map_sectionB.md, or STRATALEDGER_PAGE_MAP")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--out", default=str(OUT), help="where --apply writes (default: modules/api/planned_actions.py)")
     args = parser.parse_args(argv)
@@ -144,7 +151,7 @@ def main(argv=None):
     for sub in SUB_PHASES:
         print(f"  {sub}: {sum(1 for r in out if r[4] == sub)} actions")
     if args.apply:
-        write_rows(args.out, out, pages, source.name)
+        write_rows(args.out, out, pages, SOURCE_NAME)
         print(f"wrote {args.out}")
     return 0
 

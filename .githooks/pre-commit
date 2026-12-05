@@ -61,10 +61,10 @@ try:
         input=payload,
         text=True,
         capture_output=True,
-        timeout=1500,
+        timeout=600,
     )
 except subprocess.TimeoutExpired:
-    line = "Commit blocked: test hook timed out after 1500 seconds"
+    line = "Commit blocked: fast tests timed out after 600 seconds (10 minutes); move slow files out of tests/hook_fast.txt"
     write_record(line)
     print(line, file=sys.stderr)
     sys.exit(1)

@@ -19,7 +19,7 @@ in code (`tests/test_config_paths.py` fails on one).
   master layout (Sidebar + Workspace + right-hand AI Copilot drawer).
 - `config.py` - theme styling (`Theme` class), `RESOURCE_DIR` / `DATA_DIR` and the paths derived from them.
 - `app_web.pyw` - the HTML front end's entry point (Phase 3.1-B, AQ2; built 2026-12-05 on `phase3.1/api-skeleton`):
-  one WebView2 window over the API layer. It runs beside `app_strata.pyw` until 3.9 retires the CustomTkinter app.
+  one WebView2 window over the API layer. The old CustomTkinter app is retired when the company group merges into main (owner 2026-12-05, v313).
 - `app/host/` - the desktop host. `window.py`: the window (no network port: boot HTML, `http_server=False`, no file
   URLs, no remote debugging, `OPEN_EXTERNAL_LINKS_IN_BROWSER` off, pages served by WebView2's virtual-host mapping at
   `https://app.melara.invalid/`, navigation elsewhere cancelled). `bridge.py`: the guard over pywebview 6.2.1 (pinned)

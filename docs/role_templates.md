@@ -7,7 +7,7 @@ gets the parent's roles instead (S7). The code is `modules/services/role_templat
 
 Sensitive codes (marked `*` in the registry) are never part of None / View / Standard / Full. They are listed
 separately in section 3. Approval limits (`approval_limit`) are not set by any template: the Controls page asks
-for them when a company turns approvals on. Admin is fixed and holds all 89 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one. `bank.feed`, `bank.reconcile` and `bank.rule_create` are held by Controller and Accountant (Banking row, owner 2026-12-03 20:00).
+for them when a company turns approvals on. Admin is fixed and holds all 92 codes; `addon.manage` (HA5), `fields.manage` (custom fields, STOP C, owner 2026-11-18) and `user.reset_password` (PW3, step 2.8a) are held by Admin and the Master only; `capture.draft` and `playbook.rules` ("AI and vendor enablers", 2026-12-02) are in no template, so only Admin holds them unless a user is granted one. `bank.feed`, `bank.reconcile` and `bank.rule_create` are held by Controller and Accountant (Banking row, owner 2026-12-03 20:00).
 
 ## 1. What each level means, by module
 
@@ -54,9 +54,10 @@ for them when a company turns approvals on. Admin is fixed and holds all 89 code
 | Money | View | View | View | View | View | View | None | None | View | None | None |
 
 Exact extra codes (on top of the levels above)
-- AP Clerk: `vendor.manage`, `bill.create`, `ap.view`, `po.create`, `po.view`, `waiver.save`, `vendor_document.save`. Cannot approve or pay.
+- Controller: `payapp.subcontractor.view`.
+- AP Clerk: `vendor.manage`, `bill.create`, `ap.view`, `po.create`, `po.view`, `waiver.save`, `vendor_document.save`, `payapp.subcontractor.view`. Cannot approve or pay.
 - Foreman: `receiving.jobsite`.
-- Project Manager: `project.manage`, `project.create` (its assigned projects only, by scope; a job a PM creates is
+- Project Manager: `project.manage`, `project.create`, `payapp.subcontractor.view` (its assigned projects only, by scope; a job a PM creates is
   to be assigned to that PM, a planning reading for the project service; `project.create` added by the owner 2026-12-01 15:20).
 - Warehouse: `receiving.stock`.
 - Sales: `customer.manage`, `invoice.create` (draft invoices only: no `invoice.send` or `invoice.void`).
@@ -68,6 +69,7 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 
 | Code | Controller | Accountant | AP Clerk | AR Clerk | General Manager | Project Manager | Warehouse | Foreman | Payroll | Sales | Viewer |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| `period.lock` | Yes | | | | | | | | | | |
 | `period.reopen` | Yes | | | | | | | | | | |
 | `year.reopen` | Yes | | | | | | | | | | |
 | `bank.unreconcile` | Yes | | | | | | | | | | |
@@ -76,6 +78,7 @@ The General chart template omits Project Manager, General Manager, Warehouse and
 | `fields.manage` | | | | | | | | | | | |
 | `user.reset_password` | | | | | | | | | | | |
 | `je.approve` | Yes | | | | | | | | | | |
+| `je.reclassify` | Yes | Yes | | | | | | | | | |
 | `bill.approve` | Yes | | | | Yes | Yes | | | | | |
 | `bill.override_match` | Yes | | | | | | | | | | |
 | `payment.approve` | Yes | | | | | | | | | | |
@@ -124,3 +127,5 @@ The General chart template omits Project Manager, General Manager, Warehouse and
   click and never the assistant's own write.
 
 - **Amendment 2026-12-03 20:00 (owner, B1 follow-up):** the Banking row gives Controller and Accountant `bank.feed`, `bank.reconcile`, `bank.rule_create` and `bank.import_edit` (Admin and the Master keep every code). Payroll loses `bank.import_edit` and keeps `import.run` for its own payroll imports. `playbook.view` is held by every role, like `capture.draft`; editing Playbook stays with the per-user `playbook.rules` switch. `money.view` is unchanged. This replaces the B1 amendment's lines on `bank.rule_create`, `bank.import_edit` (Payroll) and `playbook.view`.
+
+- **Amendment 2026-12-05 (owner 12/04 06:35, patch 14):** the three codes the mockup role data already uses are added. `period.lock` (Periods: lock a period ahead of its close) is a sensitive code held by the Controller (section 3). `je.reclassify` (move posted lines to another job, account or dimension by a reversing entry) is a sensitive code held by the Controller and the Accountant (section 3; the patch's draft put it in the Ledger Standard level, but the owner made it sensitive at 12/05 01:50, and sensitive codes are never part of a level). `payapp.subcontractor.view` (the Subcontractor tab on Pay apps, Q-W9, INT-493) is an exact extra code for Controller, AP Clerk and Project Manager. Admin and the Master hold all three. Owner 12/05 01:50: `period.lock` and `je.reclassify` are sensitive, so the assistant may never use them and they need a person's own sign-in; `payapp.subcontractor.view` is not sensitive, so like every non-sensitive view code the assistant may read it when the person it runs as holds it. The registry, the baseline's permission rows and `role_templates.py` carry the three codes (branch `fix/role-codes`).
