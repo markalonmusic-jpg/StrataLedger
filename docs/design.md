@@ -23,8 +23,10 @@ same services run on both, which is why rule 15 (H1-H6) exists: no UI or OS impo
 portable SQL. Moving a desktop company to the cloud follows CM1-CM3.
 
 **AQ2. Front end.** The UI moves from CustomTkinter to one HTML/CSS/JS front end used by both editions:
-- Desktop: `pywebview` hosts the page in a native window (WebView2 on Windows). A local Python API bridge
-  listens on `127.0.0.1` only and calls the services with a `ServiceContext` built for the signed-in user.
+- Desktop: `pywebview` hosts the page in a native window (WebView2 on Windows). The page reaches Python through
+  pywebview's JS bridge, which opens no network port: one exposed function, `call(action, params, request_id)`,
+  behind a guard that refuses every other name (3.1-A spike). The API layer (`modules/api/`) calls the services
+  with a `ServiceContext` built for the signed-in user and checks `session_epoch` on every call.
 - Hosted: the same front end is served to the browser; the hosted API calls the same services.
 - `modules/services/*` never import UI or HTTP framework modules. The bridge (or the hosted API) catches the
   typed exceptions from `errors.py` and turns them into responses the page shows as one plain sentence
@@ -44,6 +46,8 @@ Token handling when the bridge is built:
 - WebView2 devtools are off in a release build (`debug=False`);
 - the token is held in a redacted-repr wrapper like `keys.SecretKey`, and a test proves it never reaches the
   log file.
+
+*Amendment 2026-12-05 (owner 12/05 12:25 answer 2):* Superseded 2026-12-05 by 3.1-A/B (owner 12/05 01:45): no token and no endpoints; the session lives in Python and the page has one guarded call. The RP6 text above is kept for history.
 
 **Amendments 2026-11-24 (mockup code-hygiene audit; planning proposal, owner may revise; none is an owner rule):**
 - **Escaping (item 2).** Every user-typed value is output as text wherever it appears: CustomTkinter labels are

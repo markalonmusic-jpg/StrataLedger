@@ -140,7 +140,8 @@ posting; 5 AI features (built on the AI lane (owner, 2026-12-01)); 6 installer p
     project scope, and the company hierarchy with access inheritance from a
     parent company to its subsidiaries.
 - **Phase 3 - HTML front end (AQ2):** the mockups become the screens: one HTML/CSS/JS front end in `pywebview`
-  (WebView2) calling the services through a `js_api` bridge; build rule a-f in shared_decisions 2026-11-19 (that
+  (WebView2) calling the services through the API layer over pywebview's JS bridge (one exposed `call`, no
+  `js_api` object, no network port; 3.1-A spike); build rule a-f in shared_decisions 2026-11-19 (that
   file is not in this repository; the rule text comes from the owner). It replaces the CustomTkinter
   screen alignment this phase used to hold: `views_wizard.py`, `views_registry.py`, `views_billing.py` and
   `views_payroll.py` are not aligned, they are rebuilt as HTML screens on the authoritative schema and dynamic
@@ -334,9 +335,10 @@ Planned schema work, in build order (names only):
   parent file holding its subsidiaries as entities); the hosted edition is PostgreSQL on Azure, running the
   same services (rule 15).
 - AQ2: one HTML/CSS/JS front end. On the desktop `pywebview` (WebView2) shows it, and the pages reach the API layer
-  through its JS bridge: no network port, one method, `call(action, payload)`. The hosted edition serves the same
+  through its JS bridge: no network port, one method, `api.call("area.action", params)`. The hosted edition serves the same
   pages with HTTPS in front of the same API layer. Services never import UI or HTTP frameworks.
-  Screens move from CustomTkinter as Phase 3 rebuilds them; the bridge, its sign-in token and the theme tokens
+  Screens move from CustomTkinter as Phase 3 rebuilds them; the bridge, the signed-in session (held in Python and
+  checked against `session_epoch` on every call; the page holds no token) and the theme tokens
   are designed with the first rebuilt screen (docs/design.md section 11, question 5).
 - Order: (1) one consolidated pre-release update of `001_company.sql` and `001_master.sql`, with failing schema
   tests first, the previous baselines saved to `archive/` with a tag, and one rebuild of the development

@@ -3,3 +3,6 @@
 pytest==9.2.0
 pytest-xdist==3.8.0
 pyinstaller==6.22.3
+# Page tests run the pages in Chromium over the test-only HTTP adapter (plan 3E; tests/test_api_client.py).
+# After install: python -m playwright install chromium. Apache-2.0.
+playwright==1.65.2

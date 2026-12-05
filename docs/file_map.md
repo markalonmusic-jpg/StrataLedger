@@ -18,11 +18,30 @@ in code (`tests/test_config_paths.py` fails on one).
   "No Company Open" launcher, session state manager (`self.db` pointer), and
   master layout (Sidebar + Workspace + right-hand AI Copilot drawer).
 - `config.py` - theme styling (`Theme` class), `RESOURCE_DIR` / `DATA_DIR` and the paths derived from them.
+- `app_web.pyw` - the HTML front end's entry point (Phase 3.1-B, AQ2; built 2026-12-05 on `phase3.1/api-skeleton`):
+  one WebView2 window over the API layer. The old CustomTkinter app is retired when the company group merges into main (owner 2026-12-05, v313).
+- `app/host/` - the desktop host. `window.py`: the window (no network port: boot HTML, `http_server=False`, no file
+  URLs, no remote debugging, `OPEN_EXTERNAL_LINKS_IN_BROWSER` off, pages served by WebView2's virtual-host mapping at
+  `https://app.melara.invalid/`, navigation elsewhere cancelled). `bridge.py`: the guard over pywebview 6.2.1 (pinned)
+  that lets only `call` and `pywebviewAsyncCallback` through, only from the app's own pages, refuses and logs
+  everything else (bypass names, new windows, other protocols), and answers oversized calls `payload_too_large`.
+- `app/web/` - the pages. `shared/api.js` is the only route to Python (`api.call("area.action", params)`, typed
+  `ApiError` in the contract shape, 30 s timeout, caller-supplied request ids); `index.html` is the 3.1-B start page
+  (sign in, list companies). Static rules: tests/test_static_api.py.
+- `modules/api/` - the API layer between pages and services (plan 3A-3F): `registry.py` (one row per action; the
+  page map's 521 actions are generated into `planned_actions.py` by `scripts/convert_page_map.py`, unbuilt until
+  their sub-phase), `dispatcher.py` (bounded pool of 8, writer lock per database, request ids, `session_epoch` on every
+  call, 1 MB limit, long calls with progress and cancel), `errors.py` (the contract's reply and error shape,
+  docs/contracts/reports.md sections 1 and 9: kinds, refs in the log), `shapes.py`, `values.py`, `files.py` (files
+  by opaque id), `actions.py` (the built actions). It imports only services; services never import it.
+- `packaging/app_web.spec` - the PyInstaller onedir build of `app_web.pyw` (`MelaraWeb`); the tests package and the
+  test-only HTTP adapter (`tests/api_http_adapter.py`, ports 9200-9219) are never packaged.
 - `templates/coa/` - the approved chart-of-accounts templates (`construction.csv`, `general.csv`, decision I1)
   and their README. Read through `modules/services/storage.py` and `chart_templates.py`; "Import my own CSV"
   uses the same parser (`csv_table.py`).
 - `requirements.txt` - runtime packages (`customtkinter`, `tzdata`, `cryptography` pinned for the key store, KS1).
-  `requirements-dev.txt` adds the developer tools (pytest, PyInstaller); `tools/check_frozen_crypto.py` checks a
+  `pywebview`, `pythonnet` and `clr_loader` are pinned for the bridge guard (3.1-B).
+  `requirements-dev.txt` adds the developer tools (pytest, PyInstaller, Playwright for the page tests); `tools/check_frozen_crypto.py` checks a
   frozen build still runs AES-GCM. `tzdata` is a hard requirement: if a
   company's time zone cannot be loaded, `open_company` raises `InstallationError` ("reinstall"); there is no
   fallback to the UTC date. The test environment installs it too, and the time-zone tests never skip.

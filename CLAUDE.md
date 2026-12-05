@@ -74,8 +74,9 @@ Paths are defined once in `config.py`: `RESOURCE_DIR` (read-only: migrations, fo
   build status and has the longer notes on individual modules.
 - `archive/` - old baselines and prompts. Do not read, search or copy from it unless the task names it or
   docs/roadmap.md or the decisions file cites a file in `archive/design_drafts_2026-11/`; never apply it.
-- UI (AQ2): CustomTkinter screens move to one HTML/CSS/JS front end in `pywebview` (WebView2); its JS bridge opens no network
-  port and has one method, `call`; hosted puts HTTPS in front of the same API layer. Services never import UI or HTTP frameworks.
+- UI (AQ2): one HTML/CSS/JS front end replaces CustomTkinter. `app_web.pyw` starts it: `app/host/` (WebView2 window,
+  guarded JS bridge: one `call`, no port), `app/web/` (pages; `shared/api.js` is their only route to Python), `modules/api/`
+  (registry, dispatcher, contract errors), `packaging/`. Hosted adds HTTPS; services never import UI, HTTP or `modules/api`.
 - `.claude/agents/` - subagents. `.claude/rules/` - rules that load only for matching files.
 - `.db` files, `fonts/`, `Backups/` and `Logs/` are not tracked by git.
 
@@ -90,7 +91,7 @@ Paths are defined once in `config.py`: `RESOURCE_DIR` (read-only: migrations, fo
    company accounting tables in the master. Services reach the open company through the `ServiceContext`.
 4. **Foreign keys on** for every connection.
 5. **Separation of concerns.** `database.py` and services never show dialogs. They raise typed exceptions;
-   the UI (with AQ2, through the local API bridge) catches and displays them.
+   the UI (with AQ2, through the JS bridge) catches and displays them.
 6. **Security.** Never commit plaintext credentials or tokens. Passwords: rule 13.
 7. **All writes go through `modules/services/`.** The UI and the AI agent never run SQL writes.
    `ledger.py` is the only writer of the journal tables. The agent's own connection will be read-only
@@ -154,11 +155,10 @@ add-ons. Items marked PROPOSED in a design doc are not decided: do not build the
 Plan, phases, backlog and schema plan: docs/roadmap.md. Dated history: docs/status_log.md (append an entry
 there at the end of each step, and update the paragraph below).
 
-**Where we are (2026-11-20):** Phase 2 (service layer). Done: 2.1-2.7 (2.5: chain, keys, approvals, reversals,
-rounding, allocations; KS1-KS21, R15-R60, RP1-RP11; the service can post, no posting screen yet; 2.7: STOPs A, B, C
-and step B2). Now: step 2.9 schema replan, docs only so far: 9 of 21 areas owner-approved (18, 13, 12, 10, 17, 8, 15,
-6, 7) plus the report contracts (plan and todo areas: docs/next_step.md). The baselines change in one pass, tests
-first, after the replan is approved. Phase order: 2.9, 2.8 (PW1-PW11), 3 HTML front end, 4, 5, 6.
+**Where we are (2026-12-05):** Phase 3.1, the HTML front end's base, beside the 2.9 schema and services rounds
+(docs/next_step.md). Done: Phase 2 to 2.7 (the service can post, no posting screen yet); 3.1-A bridge spike; 3.1-B API
+skeleton (registry of the page map's 521 actions, dispatcher, guarded bridge, `api.js`; built: session.signin,
+session.capabilities, company.list, task.cancel). Next: 3.1-C session screens. Order: 2.9, 2.8, 3, 4, 5, 6.
 
 **Known issues (code as it is today):**
 - Every clock read goes through `auth._now()`, from any file (H2 allow-list), until auth takes `now` as an argument.

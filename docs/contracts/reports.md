@@ -26,7 +26,7 @@ section 9.
 ## 1. Conventions (every service in this doc)
 
 - **Transport.** Each service is one data-layer call (`data.reports.<name>(request)`), which in the app is a
-  pywebview `js_api` call to a Python service. Requests and responses are plain JSON objects.
+  `api.call` over the JS bridge to a Python service. Requests and responses are plain JSON objects.
 - **Envelope.** Success: `{"ok": true, "result": {...}, "warnings": [...]}` (`warnings` optional, each
   `{"message": "...", "field": "..."}`, never blocking). Failure: `{"ok": false, "error": {...}}` (section 9).
 - **IDs** are opaque strings (`"lay_8f3k2"`). Pages never parse, compare, sort or do arithmetic on them (g1).

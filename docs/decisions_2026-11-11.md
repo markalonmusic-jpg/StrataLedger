@@ -307,6 +307,7 @@ EX. Export (same section; archive/design_drafts_2026-11/export_design.md):
 AQ. Architecture (owner, 2026-11-15; text in docs/design.md section 1, not in this file):
 - AQ1 Single-machine SQLite desktop; PostgreSQL on Azure for the hosted edition, same services
 - AQ2 One HTML/CSS/JS front end: pywebview (WebView2) over a local 127.0.0.1 Python API on desktop
+  - Amendment 2026-12-05: Superseded 2026-12-05 by 3.1-A/B (owner 12/05 01:45): no token and no endpoints; the session lives in Python and the page has one guarded call.
 
 RP. Replan resolutions (owner, 2026-11-16; section "RP. Replan resolutions"):
 - RP1 Bank payee-ID upload replaces NACHA in v1.0; no vendor routing or account numbers (amends B9)
@@ -315,6 +316,7 @@ RP. Replan resolutions (owner, 2026-11-16; section "RP. Replan resolutions"):
 - RP4 Service types and stages replace pipeline_stage (amends D7)
 - RP5 Three-level cost codes; Divisions non-postable; postings to active leaf codes
 - RP6 Local API bridge: per-process token, X-Strata-Token, fresh action_context; Theme serves CSS properties
+  - Amendment 2026-12-05: Superseded 2026-12-05 by 3.1-A/B (owner 12/05 01:45): no token and no endpoints; the session lives in Python and the page has one guarded call.
 - RP7 docs/design.md is the system and product design; CLAUDE_UI.md the UI conventions (amends H6)
 - RP8 Chain v1 edited in place before the first release (entity_id, clearing_id); frozen at the first release
 - RP9 No approval_rule table: document_approval_setting covers every document type, all OFF
@@ -1535,6 +1537,7 @@ The owner approved these before the consolidated pre-release baseline update (ST
   to `pywebview`; it is never logged or saved. The `127.0.0.1` endpoints check `X-Strata-Token` in constant time
   and build a fresh `action_context()` for every change. `config.Theme` serves the front end's CSS custom
   properties, so Python stays the single source of visual values (H6).
+  Amendment 2026-12-05 (owner 12/05 12:25 answer 2): Superseded 2026-12-05 by 3.1-A/B (owner 12/05 01:45): no token and no endpoints; the session lives in Python and the page has one guarded call. (The `config.Theme` part stands.)
 - RP7 (amends H6) docs/design.md is the authoritative system and product design; docs/CLAUDE_UI.md governs UI
   conventions and the `pywebview` front-end shell.
 - RP8 Before the first release the chain's version 1 is edited in place, like the baseline: `entity_id` and

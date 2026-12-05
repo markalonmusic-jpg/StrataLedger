@@ -23,6 +23,12 @@ tests/test_migration_runner.py
 tests/test_database.py
 tests/test_commit_hook.py
 
+# 3.1-B API layer: the fast files (each about 10 s; tests/test_static_api.py joins by the pattern above). The Playwright
+# page tests (tests/test_api_client.py, about 25 s) stay out of the fast set.
+tests/test_api_bridge_guard.py
+tests/test_api_contract.py
+tests/test_api_dispatcher.py
+
 # Other files that finish quickly (15 s or less in total each).
 tests/ai/test_ai_assistant_post.py
 tests/ai/test_ai_banklines.py

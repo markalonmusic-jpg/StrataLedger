@@ -2,6 +2,12 @@ customtkinter>=5.2
 tzdata>=2024.1
 # AES-256-GCM for the ledger key store (decisions K2, KS1). Pinned: key wrapping must not change under an upgrade.
 cryptography==50.0.2
+# The desktop window and its JS bridge (Phase 3, AQ2; owner 12/05 01:45). Pinned: the bridge guard patches its
+# dispatcher (app/host/bridge.py), so an upgrade is checked by tests/test_api_bridge_guard.py first. BSD-3-Clause.
+pywebview==6.2.1
+# pywebview's bridge to WebView2 (.NET), pinned with it for the same reason (F6). MIT.
+pythonnet==3.2.1
+clr_loader==0.3.1
 # PDF statement text on this computer (build prompt 8, Part B; owner 12/01): MIT. Brings pdfminer.six (MIT),
 # pypdfium2 (Apache-2.0 / BSD-3-Clause) and charset-normalizer (MIT). Pinned like the others.
 pdfplumber==0.11.11
