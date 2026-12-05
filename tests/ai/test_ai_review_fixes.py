@@ -142,6 +142,7 @@ def test_the_multi_line_fields_are_exactly_the_addresses_notes_and_descriptions(
         ("delivery_ticket", "deliver_to", "deliver_to"), ("delivery_ticket", "notes_on_ticket", "notes_on_ticket"),
         ("delivery_ticket", "lines", "description"), ("delivery_ticket", "lines", "condition_note"),
         ("vendor_intake", "address", "address"), ("vendor_intake", "remit_to_address", "remit_to_address"),
+        ("lien_waiver", "job_location", "job_location"), ("sub_pay_application", "lines", "description"),   # prompt 25
     }
 
 
