@@ -335,7 +335,7 @@ Planned schema work, in build order (names only):
   parent file holding its subsidiaries as entities); the hosted edition is PostgreSQL on Azure, running the
   same services (rule 15).
 - AQ2: one HTML/CSS/JS front end. On the desktop `pywebview` (WebView2) shows it, and the pages reach the API layer
-  through its JS bridge: no network port, one method, `call(action, payload)`. The hosted edition serves the same
+  through its JS bridge: no network port, one method, `api.call("area.action", params)`. The hosted edition serves the same
   pages with HTTPS in front of the same API layer. Services never import UI or HTTP frameworks.
   Screens move from CustomTkinter as Phase 3 rebuilds them; the bridge, the signed-in session (held in Python and
   checked against `session_epoch` on every call; the page holds no token) and the theme tokens

@@ -47,6 +47,8 @@ Token handling when the bridge is built:
 - the token is held in a redacted-repr wrapper like `keys.SecretKey`, and a test proves it never reaches the
   log file.
 
+*Amendment 2026-12-05 (owner 12/05 12:25 answer 2):* Superseded 2026-12-05 by 3.1-A/B (owner 12/05 01:45): no token and no endpoints; the session lives in Python and the page has one guarded call. The RP6 text above is kept for history.
+
 **Amendments 2026-11-24 (mockup code-hygiene audit; planning proposal, owner may revise; none is an owner rule):**
 - **Escaping (item 2).** Every user-typed value is output as text wherever it appears: CustomTkinter labels are
   plain text already; the HTML page follows AX10; print, PDF and email templates render with autoescape on; CSV and
