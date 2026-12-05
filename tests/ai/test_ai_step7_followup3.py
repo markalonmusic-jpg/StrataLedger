@@ -82,6 +82,14 @@ def test_a_date_and_an_amount_in_another_field_are_not_refused():
     assert isinstance(waiver_reply(signer_title=D.v("Signed 12/04/2026 for 1,234.56")), V.CheckedRead)
 
 
+@pytest.mark.parametrize("printed", ["123.456.789", "Lot 123/456/789/0"])
+def test_nine_digits_with_dots_or_slashes_and_no_label_are_kept_and_not_refused(printed):
+    """Dots and slashes count only after a tax label (owner 17:12; verify aiv12 break B8)."""
+    assert licence(printed).value == printed
+    read = waiver_reply(signer_title=D.v(printed))
+    assert isinstance(read, V.CheckedRead) and read.fields["signer_title"].value == printed
+
+
 # --- 3. A labelled number allows the spaced separators of the 9-digit shapes ------------------------------------------
 
 @pytest.mark.parametrize("printed, masked", [
