@@ -173,6 +173,8 @@ def _plan(conn, source, target, amount_cents, applied_date):
     if amount_cents > tgt["open_cents"]:
         raise ValidationError(f"Only {money.text(tgt['open_cents'])} is open on {tgt['label']}; apply that much or "
                               "less")
+    # INV-AP1 (owner 2026-11-28, 2026-12-04): the application date, never the payment's or credit's own date, is
+    # what may not fall before the bill; all three are strict ISO dates, so the string compare is a date compare.
     for document, name in ((src, src["label"]), (tgt, tgt["label"])):
         if applied_date < document["date"]:
             raise ValidationError(f"The applied date is before the date of {name} ({document['date']}); choose "
