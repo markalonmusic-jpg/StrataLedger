@@ -121,14 +121,41 @@ def test_contract_session_signin_password_is_never_kept_or_logged(world, api, ca
     assert "secret typed" not in caplog.text and PASSWORD not in caplog.text
 
 
-def test_contract_session_signin_repeats_wait_for_the_first_call(world, api):
+def test_contract_session_signin_repeats_while_running_never_sign_in_twice(world, api):
     ann = world.user("ann")
     request = rid()
     params = {"username": "ann", "password": PASSWORD}
     futures = [api.submit("session.signin", params, request) for _ in range(6)]
     results = [f.result(30) for f in futures]
-    assert all(r == results[0] for r in results) and results[0]["ok"] is True
+    firsts = [r for r in results if r["ok"]]
+    # a repeat that arrives while the first is still running is told so at once (it never holds a worker)
+    assert all(r == firsts[0] for r in firsts) and len(firsts) >= 1
+    assert all(r["error"]["code"] == "in_progress" for r in results if not r["ok"])
     assert len(logins(world, ann)) == 1
+    assert api.call("session.signin", params, request) == firsts[0]
+
+
+def test_contract_session_signin_repeat_with_another_password_is_refused(world, api):
+    world.user("ann")
+    request = rid()
+    ok(api.call("session.signin", {"username": "ann", "password": PASSWORD}, request), "session.signin")
+    refused(api.call("session.signin", {"username": "ann", "password": "a guessed password"}, request),
+            "request_reused")
+
+
+@pytest.mark.parametrize("change", ["reset", "deactivated"])
+def test_contract_session_signin_works_after_the_old_session_was_reset_or_deactivated(world, api, change):
+    ann = world.user("ann")
+    world.user("bob")
+    sign_in(api, "ann")
+    if change == "reset":
+        from tests.authz_world import _Conn
+        with _Conn(world.master) as c:
+            c.execute("UPDATE app_user SET must_change_password = 1 WHERE user_id = ?", (ann,))
+    else:
+        world.set_user_active(ann, False)
+    assert ok(sign_in(api, "bob"), "session.signin")["username"] == "bob"
+    assert api.holder.snapshot()[0].username == "bob"
 
 
 def test_contract_session_signin_ends_the_previous_persons_company(world, api):

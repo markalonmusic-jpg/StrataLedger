@@ -17,6 +17,7 @@ NOT_SIGNED_IN = "not_signed_in"
 NO_COMPANY_OPEN = "no_company_open"
 PAYLOAD_TOO_LARGE = "payload_too_large"
 REQUEST_REUSED = "request_reused"
+IN_PROGRESS = "in_progress"
 INTERNAL = "internal"
 
 MESSAGES = {
@@ -27,6 +28,7 @@ MESSAGES = {
     NO_COMPANY_OPEN: "Open a company to continue.",
     PAYLOAD_TOO_LARGE: "That is too much to send at once (the limit is 1 MB). Attach large files with Choose file.",
     REQUEST_REUSED: "The screen reused a request number for a different request. Reload the screen and try again.",
+    IN_PROGRESS: "That request is still running. Wait for it to finish.",
     INTERNAL: "Something went wrong. The details are in the log file; try again, and restart the app if it "
               "keeps happening.",
 }

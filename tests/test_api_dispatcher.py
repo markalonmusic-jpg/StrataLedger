@@ -185,9 +185,50 @@ def test_a_result_over_the_limit_gets_the_typed_error(world, meter):
 
 def test_a_repeated_write_runs_once(api, meter):
     request = rid()
-    results = [api.submit("test.write", {"n": 7}, request) for _ in range(5)]
-    assert [f.result(10) for f in results] == [{"ok": True, "data": {"n": 7}}] * 5
+    results = [f.result(10) for f in [api.submit("test.write", {"n": 7}, request) for _ in range(5)]]
+    assert all(r == {"ok": True, "data": {"n": 7}} or r["error"]["code"] == "in_progress" for r in results)
+    assert api.call("test.write", {"n": 7}, request) == {"ok": True, "data": {"n": 7}}
     assert meter.writes_done == 1
+
+
+def test_a_repeat_of_a_running_write_returns_at_once(api, meter):
+    request = rid()
+    first = api.submit("test.write", {"n": 3}, request)
+    while meter.now == 0:
+        time.sleep(0.001)
+    assert error_code(api.call("test.write", {"n": 3}, request)) == "in_progress"
+    assert first.result(10) == {"ok": True, "data": {"n": 3}}
+    assert api.call("test.write", {"n": 3}, request) == {"ok": True, "data": {"n": 3}}
+    assert meter.writes_done == 1
+
+
+def test_a_running_long_call_cannot_share_its_task_id(world):
+    gate = threading.Event()
+    registry = build([], [Action(name="test.long", service="t", permission="-", sub_phase="3.1", writes=False,
+                                 scope="none", long=True, input={}, output={},
+                                 handler=lambda c, p: (gate.wait(10), {})[1])], {})
+    dispatcher = Dispatcher(world.master, registry)
+    try:
+        task = rid()
+        first = dispatcher.submit("test.long", {}, task)
+        while not dispatcher._tasks:
+            time.sleep(0.001)
+        assert error_code(dispatcher.call("test.long", {}, task)) == "in_progress"
+        assert dispatcher.cancel_task(task) is True                # still the first call's cancel
+        gate.set()
+        assert first.result(10)["ok"] is True
+    finally:
+        dispatcher.shutdown()
+
+
+def test_the_request_log_forgets_finished_entries_past_a_running_one(api, monkeypatch):
+    from modules.api import dispatcher as dispatcher_module
+    monkeypatch.setattr(dispatcher_module, "REQUEST_LOG_SIZE", 3)
+    stuck = dispatcher_module._Pending("f", None)
+    api._requests["stuck"] = stuck                                 # a call that never finishes
+    for n in range(10):
+        api.call("test.write", {"n": n}, rid())
+    assert "stuck" in api._requests and len(api._requests) <= 4
 
 
 def test_a_new_request_id_writes_again(api, meter):

@@ -99,6 +99,10 @@ def main():
             result["answer_after_refusals"] = json.loads(w.evaluate_js("window.__live") or "null")
             result["secret_in_page"] = bool(w.evaluate_js(
                 "document.documentElement.outerHTML.indexOf('live-secret') >= 0"))
+            w.run_js("location.href = 'https://example.com/'")      # the host must cancel this navigation
+            time.sleep(2.0)
+            result["stayed_in_app_after_link_away"] = str(w.evaluate_js("location.href")).startswith(
+                "https://app.melara.invalid/")
             result["listening"] = listening_ports(os.getpid())
         except Exception as error:     # report, then close
             result["error"] = repr(error)
@@ -109,7 +113,7 @@ def main():
             w.destroy()
 
     threading.Timer(args.seconds, lambda: win.destroy()).start()
-    os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", host.BROWSER_ARGUMENTS)
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = host.BROWSER_ARGUMENTS
     webview.start(probe, win, gui="edgechromium", http_server=False, private_mode=True, debug=False)
     dispatcher.shutdown()
     print(json.dumps(result, indent=2))

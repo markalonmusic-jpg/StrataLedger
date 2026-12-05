@@ -39,9 +39,15 @@ PYWEBVIEW_INTERNAL_NAMES = ("_pywebviewAlert", "console", "pywebviewMoveWindow",
                             "pywebviewStateDelete", "call.__globals__", "call.__call__", "exposed_call", "dispatcher")
 
 
+APP_PAGE = "https://app.melara.invalid/index.html"
+
+
 class FakeArgs:
-    def __init__(self, raw):
+    """What WebView2 hands the hook: the posted JSON and the URL of the page that posted it."""
+
+    def __init__(self, raw, source=APP_PAGE):
         self.raw = raw
+        self.Source = source
 
     def get_WebMessageAsJson(self):
         return self.raw
@@ -90,15 +96,17 @@ def guarded(world, monkeypatch):
                      {"index.html": "3.1"})
     dispatcher = Dispatcher(world.master, registry)
     bridge = bridge_module.install_guard(dispatcher)
+    # Fail at once without the guard: pywebview's own hook would show a modal box for _pywebviewAlert and hang
+    assert bridge_module.guard_installed(), "the bridge guard is not installed"
     window = FakeWindow(threading.get_ident())
     yield bridge, window, FakeChrome(window)
     dispatcher.shutdown()
 
 
-def post(chrome, name, params, value_id="17"):
+def post(chrome, name, params, value_id="17", source=APP_PAGE):
     """What `chrome.webview.postMessage([name, JSON.stringify(params), id])` delivers to the hook."""
     edgechromium.EdgeChrome.on_script_notify(chrome, None, FakeArgs(json.dumps([name, json.dumps(params),
-                                                                                value_id])))
+                                                                                value_id]), source))
 
 
 def drain(bridge):
@@ -244,3 +252,22 @@ def test_message_ids_cannot_collide_across_calls(guarded):
             break
         deadline.wait(0.05)
     assert {re.search(r'\["call"\]\["(\w+)"\]', s).group(1) for s in window.scripts} == ids
+
+
+@pytest.mark.parametrize("source", ["https://example.com/", "https://app.melara.invalid.evil.com/x.html",
+                                    "http://app.melara.invalid/index.html", "about:blank", "", None,
+                                    "file:///C:/x/index.html"])
+def test_a_call_from_any_other_page_is_refused(guarded, caplog, source):
+    bridge, window, chrome = guarded
+    caplog.set_level(logging.WARNING)
+    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None], source=source)
+    drain(bridge)
+    assert bridge.refused == 1 and window.scripts == []
+    assert "the bridge refused a message from another page" in caplog.text
+
+
+def test_navigation_away_from_the_app_is_cancelled():
+    assert bridge_module.allowed_navigation("https://app.melara.invalid/pages/x.html")
+    for uri in ("https://example.com/", "http://app.melara.invalid/", "https://app.melara.invalid.evil.com/",
+                "file:///C:/Windows/win.ini", "javascript:alert(1)"):
+        assert not bridge_module.allowed_navigation(uri), uri

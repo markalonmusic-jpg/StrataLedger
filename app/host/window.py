@@ -17,7 +17,7 @@ import config
 from app.host import bridge as bridge_module
 from modules.api.dispatcher import Dispatcher
 
-APP_HOST = "app.melara.invalid"       # .invalid never resolves (RFC 2606), so nothing can reach a real site
+APP_HOST = bridge_module.APP_HOST
 START_PAGE = "index.html"
 WEB_DIR = os.path.join(config.RESOURCE_DIR, "app", "web")
 BOOT_HTML = "<!doctype html><meta charset=\"utf-8\"><title>%s</title><body>Starting...</body>"
@@ -55,9 +55,15 @@ def _map_and_open(window):
     from System import Action
     from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
 
+    def stay_in_the_app(_sender, args):          # UI thread: only reads the URI and cancels, never waits
+        if not bridge_module.allowed_navigation(str(args.Uri)):
+            args.Cancel = True
+
     def go():
         core = window.native.browser.webview.CoreWebView2
         core.SetVirtualHostNameToFolderMapping(APP_HOST, WEB_DIR, CoreWebView2HostResourceAccessKind.Deny)
+        core.NavigationStarting += stay_in_the_app
+        core.FrameNavigationStarting += stay_in_the_app
         core.Navigate(f"https://{APP_HOST}/{START_PAGE}")
     window.native.Invoke(Action(go))
 
@@ -83,7 +89,8 @@ def create(master_db_path=None):
 def run():
     import webview
 
-    os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", BROWSER_ARGUMENTS)
+    # Assigned, not defaulted: a value already in the environment (a debugging port) must not reach the window.
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = BROWSER_ARGUMENTS
     window, _ = create()
 
     def after_start(win):

@@ -18,22 +18,26 @@ At most MAX_CONCURRENT_CALLS calls run at once: transports hand calls to `submit
 pool. The dispatcher holds no business logic: handlers are thin adapters over services.
 """
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-from modules.api import shapes
 from modules.api.errors import (
-    BAD_REQUEST, INTERNAL, NO_COMPANY_OPEN, NOT_BUILT, NOT_SIGNED_IN, PAYLOAD_TOO_LARGE, REQUEST_REUSED,
+    BAD_REQUEST, IN_PROGRESS, INTERNAL, NO_COMPANY_OPEN, NOT_BUILT, NOT_SIGNED_IN, PAYLOAD_TOO_LARGE, REQUEST_REUSED,
     UNKNOWN_ACTION, ApiError, error_body, from_service_error,
 )
 from modules.api.files import FileStore
 from modules.services import auth, companies
-from modules.services.errors import PasswordChangeRequiredError, ServiceError, SessionEndedError
+from modules.services.errors import (
+    PasswordChangeRequiredError, PermissionDeniedError, ServiceError, SessionEndedError,
+)
+from modules.api import shapes
 
 MAX_CONCURRENT_CALLS = 8
 MAX_PAYLOAD_BYTES = 1_048_576          # 1 MB per call, in and out (files go by file_id)
@@ -158,6 +162,9 @@ class Dispatcher:
         self._control = ThreadPoolExecutor(max_workers=1, thread_name_prefix="api-control")
         self._requests = OrderedDict()
         self._requests_lock = threading.Lock()
+        # Fingerprints are keyed hashes under a per-process key: a repeat must match every field, the password of a
+        # sign-in included, yet the log keeps nothing a typed password could be read back from.
+        self._fingerprint_key = secrets.token_bytes(32)
         self._writers = {}
         self._writers_lock = threading.Lock()
         self._tasks = {}
@@ -215,14 +222,15 @@ class Dispatcher:
         return action
 
     def _once(self, action, params, request_id):
-        """A writing call runs once per request id; a repeat waits for and returns the first result."""
+        """A writing call runs once per request id. A repeat gets the first result; while the first call is still
+        running it gets `in_progress` at once, so repeats never hold pool workers."""
         # A signed-in action's repeat must come from the same person; an action before sign-in (session.signin)
         # is repeated by the same window, whose person changed when the first call succeeded.
         session, _ = self.holder.snapshot()
         user_id = session.user_id if session is not None and action.scope != "none" else None
-        fingerprint = hashlib.sha256(json.dumps(
-            [action.name, shapes.without_secrets(action.input or {}, params)], sort_keys=True,
-            separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        fingerprint = hmac.new(self._fingerprint_key, json.dumps(
+            [action.name, params], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+            hashlib.sha256).hexdigest()
         with self._requests_lock:
             pending = self._requests.get(request_id)
             first = pending is None
@@ -232,7 +240,8 @@ class Dispatcher:
         if not first:
             if pending.fingerprint != fingerprint or pending.user_id != user_id:
                 return {"ok": False, "error": error_body(REQUEST_REUSED)}
-            pending.done.wait()
+            if not pending.done.is_set():
+                return {"ok": False, "error": error_body(IN_PROGRESS)}
             return pending.result
         try:
             pending.result = self._slotted(action, params, request_id)
@@ -244,11 +253,10 @@ class Dispatcher:
         return pending.result
 
     def _forget_old(self):
-        while len(self._requests) > REQUEST_LOG_SIZE:
-            oldest_id, oldest = next(iter(self._requests.items()))
-            if not oldest.done.is_set():
-                break
-            del self._requests[oldest_id]
+        """Drop the oldest finished entries past the size; a call still running is kept and skipped."""
+        excess = len(self._requests) - REQUEST_LOG_SIZE
+        for request_id in [rid for rid, p in self._requests.items() if p.done.is_set()][:max(excess, 0)]:
+            del self._requests[request_id]
 
     def _slotted(self, action, params, request_id):
         if action.control:
@@ -274,6 +282,8 @@ class Dispatcher:
                 context = companies.action_context(company)
             parsed = shapes.parse_input(action.input, params)
             cancel = self._start_task(request_id) if action.long else None
+            if action.long and cancel is None:
+                raise ApiError(IN_PROGRESS)
             try:
                 call = ApiCall(self, action, request_id, session, user, context, cancel)
                 if action.writes:
@@ -308,9 +318,17 @@ class Dispatcher:
                 return None
             raise
         except PasswordChangeRequiredError:
-            if not action.password_change_pending_ok:
-                raise
-            return {"user_id": session.user_id, "is_master": int(session.is_master), "must_change_password": 1}
+            if action.password_change_pending_ok:
+                return {"user_id": session.user_id, "is_master": int(session.is_master), "must_change_password": 1}
+            if action.scope == "none":           # signing in again (as anyone) is never blocked by a stale session
+                self.holder.sign_out(session)
+                return None
+            raise
+        except PermissionDeniedError:
+            if action.scope == "none":           # a deactivated person's session ends; the window carries on
+                self.holder.sign_out(session)
+                return None
+            raise
 
     # --- writer lock, tasks ----------------------------------------------------------------------------------------
 
@@ -320,7 +338,10 @@ class Dispatcher:
             return self._writers.setdefault(key, threading.Lock())
 
     def _start_task(self, task_id):
+        """The cancel event of a new long call; None when a call with this task id is already running."""
         with self._tasks_lock:
+            if task_id in self._tasks:
+                return None
             event = self._tasks[task_id] = threading.Event()
         return event
 

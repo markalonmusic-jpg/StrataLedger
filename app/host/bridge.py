@@ -9,6 +9,8 @@ attributes, so enumeration is not the boundary: the spike read a private token a
   (`js_bridge_call`, in `webview.util` and `webview.platforms.edgechromium`). Only `call` and
   `pywebviewAsyncCallback` get through; every other name (pywebview's own `_pywebviewAlert`, `console`,
   `pywebviewStateUpdate`, file drops, and any dotted walk) is refused and logged;
+* only the app's own pages (https://app.melara.invalid/) may call: a message from any other page is refused, and
+  the host cancels navigation anywhere else;
 * the hook runs on the UI thread, and a webview call made there deadlocks (spike 2b: "Not Responding"). So the hook
   only reads the message text and hands it to the intake worker; nothing on the hook logs, parses, dispatches or
   touches the webview;
@@ -26,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from modules.api.dispatcher import MAX_PAYLOAD_BYTES
 
 PYWEBVIEW_VERSION = "6.2.1"
+APP_HOST = "app.melara.invalid"         # .invalid never resolves (RFC 2606); served by the virtual-host mapping
+APP_ORIGIN = f"https://{APP_HOST}/"     # the only pages that may call the API or be navigated to
 ALLOWED_NAMES = ("call", "pywebviewAsyncCallback")
 RAW_MESSAGE_LIMIT = 2 * MAX_PAYLOAD_BYTES + 4096     # beyond this a message is refused unread
 VALUE_ID = re.compile(r"^[0-9A-Za-z_.-]{1,64}$")
@@ -33,6 +37,11 @@ SHOWN_NAME_LENGTH = 80
 
 _logger = logging.getLogger("strataledger.host")
 _state = {"bridge": None, "original_js_bridge_call": None}
+
+
+def allowed_navigation(uri):
+    """True only for the app's own pages. The host cancels every other navigation (a link to a website, a file)."""
+    return isinstance(uri, str) and uri.startswith(APP_ORIGIN)
 
 
 def _shown(name):
@@ -59,16 +68,20 @@ class Bridge:
 
     # --- on the UI thread: hand off and return ------------------------------------------------------------------
 
-    def on_message(self, window, raw):
-        self.intake.submit(self._route_raw, window, raw)
+    def on_message(self, window, raw, source):
+        self.intake.submit(self._route_raw, window, raw, source)
 
     def on_dispatch(self, window, func_name, param, value_id):
         self.intake.submit(self._route, window, func_name, param, value_id)
 
     # --- on the intake worker -----------------------------------------------------------------------------------
 
-    def _route_raw(self, window, raw):
+    def _route_raw(self, window, raw, source):
         try:
+            if not allowed_navigation(source):     # a page from anywhere else never reaches the API
+                self.refused += 1
+                _logger.warning("the bridge refused a message from another page")
+                return
             if not isinstance(raw, str) or len(raw) > RAW_MESSAGE_LIMIT:
                 self._refuse("(oversized or unreadable message)")
                 return
@@ -138,9 +151,10 @@ def install_guard(dispatcher):
     def guarded_on_script_notify(self, _sender, args):
         try:
             raw = args.get_WebMessageAsJson()
+            source = str(args.Source) if args.Source is not None else None   # the posting page's URL
         except Exception:               # nothing readable: dropped (no logging on the UI thread)
             return
-        _state["bridge"].on_message(self.pywebview_window, raw)
+        _state["bridge"].on_message(self.pywebview_window, raw, source)
 
     guarded_js_bridge_call.is_guard = True
     guarded_on_script_notify.is_guard = True

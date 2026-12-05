@@ -117,9 +117,9 @@ SQL_ALLOW_LIST = {
     "app_strata.pyw",
     "modules/views_new_user.py",
 }
-SQL_TEXT = re.compile(r"^\s*(SELECT\s|INSERT\s+(OR\s+\w+\s+)?INTO\s|UPDATE\s+\w+\s+SET\s|DELETE\s+FROM\s|"
+SQL_TEXT = re.compile(r"^\s*(SELECT\s.*\bFROM\s|INSERT\s+(OR\s+\w+\s+)?INTO\s|UPDATE\s+\w+\s+SET\s|DELETE\s+FROM\s|"
                       r"CREATE\s+(TEMP\s+|UNIQUE\s+)?(TABLE|INDEX|VIEW|TRIGGER)\s|DROP\s+(TABLE|INDEX|VIEW|TRIGGER)\s|"
-                      r"ALTER\s+TABLE\s|PRAGMA\s|WITH\s+\w+\s+AS\s*\()")
+                      r"ALTER\s+TABLE\s|PRAGMA\s|WITH\s+\w+\s+AS\s*\()", re.IGNORECASE | re.DOTALL)
 
 
 def sql_violations(source):
@@ -144,7 +144,8 @@ def test_the_sql_allow_list_has_no_stale_entries():
 
 @pytest.mark.parametrize("snippet", ["import sqlite3", "from sqlite3 import connect",
                                      'q = "SELECT company_id FROM company_registry"',
-                                     'q = """\n  UPDATE app_user SET is_active = 0"""', 'p = "PRAGMA foreign_keys"'])
+                                     'q = """\n  UPDATE app_user SET is_active = 0"""', 'p = "PRAGMA foreign_keys"',
+                                     'q = "select user_id from app_user where 1"'])
 def test_the_sql_rule_catches_a_violation(snippet):
     assert sql_violations(snippet)
     assert not sql_violations('label = "Select a company to open"\nnote = "Update your password"')
@@ -216,6 +217,7 @@ def test_the_contract_rule_catches_a_violation():
 # --- Rule 5: pages call only registered actions from their own or an earlier sub-phase ---------------------------
 
 API_CALL = re.compile(r"\bapi\.(?:call|start)\s*\(\s*(?:([\"'])([^\"']*)\1)?")
+API_INDIRECT = re.compile(r"\bapi\s*\[|\bapi\.(?:call|start)\b(?!\s*\()")
 
 
 def page_of(rel):
@@ -241,6 +243,8 @@ def page_call_violations(rel, text, registry):
             bad.append((line, f"{name} is not registered"))
         elif sub_phase_order(action.sub_phase) > sub_phase_order(page_phase):
             bad.append((line, f"{name} is built in {action.sub_phase}, after this page's {page_phase}"))
+    for match in API_INDIRECT.finditer(text):
+        bad.append((text.count("\n", 0, match.start()) + 1, "api.call used other than as a direct call"))
     return bad
 
 
@@ -256,6 +260,8 @@ def test_pages_call_only_registered_actions_of_their_sub_phase():
     ("app/web/index.js", 'api.call("nothing.here", {});'),          # not registered
     ("app/web/index.js", "api.call(name, {});"),                    # not a literal
     ("app/web/pages/x/nowhere.js", 'api.call("company.list", {});'),  # not a registered page
+    ("app/web/index.js", 'var c = api.call; c("bill.post", {});'),  # the call taken out of the client
+    ("app/web/index.js", 'api["call"]("bill.post", {});'),          # reached by subscript
 ])
 def test_the_page_call_rule_catches_a_violation(rel, snippet):
     from modules.api.registry import default_registry
@@ -370,8 +376,12 @@ def webview_violations(source):
                         and target.slice.value == "ALLOW_FILE_URLS" \
                         and not (isinstance(node.value, ast.Constant) and node.value.value is False):
                     bad.append((node.lineno, "ALLOW_FILE_URLS not False"))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "REMOTE_DEBUGGING_PORT" in node.value:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                and re.search(r"remote[-_]debugging", node.value, re.IGNORECASE):
             bad.append((node.lineno, "REMOTE_DEBUGGING_PORT"))
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "setdefault" and node.args \
+                and isinstance(node.args[0], ast.Constant) and node.args[0].value == "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":
+            bad.append((node.lineno, "browser arguments not forced"))
         if isinstance(node, ast.Attribute) and node.attr == "REMOTE_DEBUGGING_PORT":
             bad.append((node.lineno, "REMOTE_DEBUGGING_PORT"))
     return bad
@@ -399,6 +409,8 @@ def test_the_host_switches_file_urls_off():
     ("webview.create_window('x', 'web/index.html')", "url= not an absolute https URL"),
     ("webview.settings['ALLOW_FILE_URLS'] = True", "ALLOW_FILE_URLS not False"),
     ("webview.settings['REMOTE_DEBUGGING_PORT'] = 9222", "REMOTE_DEBUGGING_PORT"),
+    ("ARGS = '--disable-gpu --remote-debugging-port=9222'", "REMOTE_DEBUGGING_PORT"),
+    ("os.environ.setdefault('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', ARGS)", "browser arguments not forced"),
 ])
 def test_the_webview_rule_catches_a_violation(snippet, what):
     assert what in [w for _, w in webview_violations(snippet)]
