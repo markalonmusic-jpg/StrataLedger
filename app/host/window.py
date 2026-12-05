@@ -5,6 +5,8 @@
   start pywebview's HTTP server on 127.0.0.1), `http_server=False`, `ALLOW_FILE_URLS` False, no remote debugging
   port. The pages are served from the app's web folder through WebView2's virtual-host mapping, which is not a
   server: requests to https://APP_HOST/ never leave the process.
+* Nothing reaches the OS: navigation outside the app is cancelled, any protocol, and new windows (window.open,
+  target=_blank) are refused by the guard; OPEN_EXTERNAL_LINKS_IN_BROWSER is off.
 * Dialogs (files by id) and progress events reach the webview only from worker threads, never the UI thread.
 
 3.1-C adds the WebView2 runtime check, the start-up service, the splash and the close checkpoint.
@@ -55,15 +57,12 @@ def _map_and_open(window):
     from System import Action
     from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
 
-    def stay_in_the_app(_sender, args):          # UI thread: only reads the URI and cancels, never waits
-        if not bridge_module.allowed_navigation(str(args.Uri)):
-            args.Cancel = True
-
     def go():
         core = window.native.browser.webview.CoreWebView2
         core.SetVirtualHostNameToFolderMapping(APP_HOST, WEB_DIR, CoreWebView2HostResourceAccessKind.Deny)
-        core.NavigationStarting += stay_in_the_app
-        core.FrameNavigationStarting += stay_in_the_app
+        # UI thread: these only read the address, cancel and hand the log line off, never wait
+        core.NavigationStarting += bridge_module.on_navigation_starting
+        core.FrameNavigationStarting += bridge_module.on_navigation_starting
         core.Navigate(f"https://{APP_HOST}/{START_PAGE}")
     window.native.Invoke(Action(go))
 
@@ -75,6 +74,9 @@ def create(master_db_path=None):
     dispatcher = Dispatcher(master_db_path or config.MASTER_DB_PATH)
     bridge = bridge_module.install_guard(dispatcher)
     webview.settings["ALLOW_FILE_URLS"] = False
+    # window.open and target=_blank load in this view (where navigation outside the app is cancelled), never in the
+    # browser or os.startfile (F1); the guard's new-window hook refuses them either way.
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
     webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
     window = webview.create_window(config.APP_NAME, html=BOOT_HTML % config.APP_NAME, width=1200, height=800,
                                    min_size=(900, 600))

@@ -16,6 +16,7 @@ import pytest
 
 from modules.api.dispatcher import Dispatcher
 from modules.api.registry import Action, build
+from tests.api_envelope import error_of, refused_as, result_of
 from tests.authz_world import world  # noqa: F401  (fixture)
 
 import webview.util as wv_util     # pinned in requirements.txt: a missing pywebview fails here, never skips
@@ -86,6 +87,8 @@ def guarded(world, monkeypatch):
     monkeypatch.setattr(wv_util, "js_bridge_call", wv_util.js_bridge_call)
     monkeypatch.setattr(edgechromium, "js_bridge_call", edgechromium.js_bridge_call)
     monkeypatch.setattr(edgechromium.EdgeChrome, "on_script_notify", edgechromium.EdgeChrome.on_script_notify)
+    monkeypatch.setattr(edgechromium.EdgeChrome, "on_new_window_request",
+                        edgechromium.EdgeChrome.on_new_window_request)
     monkeypatch.setattr(bridge_module, "SECRET_TOKEN", SECRET, raising=False)
 
     def boom(call, params):
@@ -174,7 +177,7 @@ def test_a_refused_name_leaves_the_window_answering(guarded):
         post(chrome, name, [])
     post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
     envelope = answer(window)
-    assert envelope["ok"] is True and envelope["data"]["page"] == "index.html"
+    assert result_of(envelope)["page"] == "index.html"
     assert SECRET not in "".join(window.scripts)
 
 
@@ -193,14 +196,14 @@ def test_no_traceback_reaches_js(guarded):
     post(chrome, "call", ["test.boom", {}, None])
     envelope = answer(window)
     text = window.scripts[-1]
-    assert envelope == {"ok": False, "error": {"code": "internal", "message": envelope["error"]["message"]}}
+    assert refused_as(envelope, "internal") and envelope["error"]["field"] is None
     assert "Traceback" not in text and "stack" not in text and "private" not in text and "isError" not in text
 
 
 def test_a_2_mb_call_gets_the_typed_error(guarded):
     bridge, window, chrome = guarded
     post(chrome, "call", ["session.capabilities", {"page": "x" * (2 * 1024 * 1024)}, None])
-    assert answer(window)["error"]["code"] == "payload_too_large"
+    assert refused_as(answer(window), "payload_too_large")
 
 
 def test_a_bad_reply_id_is_refused_not_pasted_into_script(guarded):
@@ -214,7 +217,7 @@ def test_the_answer_is_json_encoded_not_pasted(guarded):
     bridge, window, chrome = guarded
     post(chrome, "call", ["session.capabilities", {"page": "</script>\"');alert(1);//"}, None])
     envelope = answer(window)
-    assert envelope["error"]["code"] == "not_found"
+    assert error_of(envelope)["kind"] == "not_found"
     assert "');alert(1)" not in window.scripts[-1].replace("\\'", "")
 
 
@@ -271,3 +274,180 @@ def test_navigation_away_from_the_app_is_cancelled():
     for uri in ("https://example.com/", "http://app.melara.invalid/", "https://app.melara.invalid.evil.com/",
                 "file:///C:/Windows/win.ini", "javascript:alert(1)"):
         assert not bridge_module.allowed_navigation(uri), uri
+
+
+# --- F2: an oversized message still gets an answer -----------------------------------------------------------------
+
+def test_a_3_mb_message_gets_payload_too_large(guarded):
+    bridge, window, chrome = guarded
+    post(chrome, "call", ["session.capabilities", {"page": "x" * (3 * 1024 * 1024)}, None])
+    envelope = answer(window)
+    assert refused_as(envelope, "payload_too_large")
+    assert len(window.scripts[-1]) < 2048                         # the answer, not the message, goes back
+
+
+def test_an_oversized_message_with_no_readable_id_is_logged_and_dropped(guarded, caplog):
+    bridge, window, chrome = guarded
+    caplog.set_level(logging.WARNING)
+    big = "y" * (bridge_module.RAW_MESSAGE_LIMIT + 10)
+    for raw in (json.dumps(["call", big, '"]);alert(1);//']), big, json.dumps(["console", big, "17"])):
+        edgechromium.EdgeChrome.on_script_notify(chrome, None, FakeArgs(raw))
+    drain(bridge)
+    assert window.scripts == [] and bridge.refused == 3
+    assert "dropped an oversized message" in caplog.text and "yyyy" not in caplog.text
+
+
+def test_the_window_answers_after_an_oversized_message(guarded):
+    bridge, window, chrome = guarded
+    post(chrome, "call", ["session.capabilities", {"page": "x" * (3 * 1024 * 1024)}, None], value_id="16")
+    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
+    for _ in range(200):
+        if len(window.scripts) == 2:
+            break
+        threading.Event().wait(0.05)
+    assert result_of(answer(window))["page"] == "index.html"
+
+
+# --- F6: a refused string body logs only its type and length ---------------------------------------------------------
+
+def test_a_refused_string_message_logs_only_its_type_and_length(guarded, caplog):
+    bridge, window, chrome = guarded
+    caplog.set_level(logging.DEBUG)
+    edgechromium.EdgeChrome.on_script_notify(chrome, None, FakeArgs(json.dumps("password=hunter2 secret text")))
+    drain(bridge)
+    assert bridge.refused == 1
+    assert "hunter2" not in caplog.text and "password" not in caplog.text and "secret text" not in caplog.text
+    assert "a str message, 28 characters" in caplog.text
+
+
+# --- F1: window.open, target=_blank and other protocols never reach the OS ----------------------------------------
+
+class FakeNewWindowArgs:
+    """What WebView2 hands NewWindowRequested: window.open(url) or a target=_blank link."""
+
+    def __init__(self, uri):
+        self.uri = uri
+        self.handled = None
+
+    def get_Uri(self):
+        return self.uri
+
+    def set_Handled(self, value):
+        self.handled = value
+
+
+class FakeNavigationArgs:
+    """What WebView2 hands NavigationStarting / FrameNavigationStarting: a link in the page, any protocol."""
+
+    def __init__(self, uri):
+        self.Uri = uri
+        self.Cancel = False
+
+
+@pytest.fixture
+def no_os(monkeypatch):
+    """Patch every way pywebview hands a URL to the operating system; record any use."""
+    import os
+    import webbrowser
+    used = []
+    monkeypatch.setattr(webbrowser, "open", lambda *a, **k: used.append(("webbrowser.open", a)))
+    monkeypatch.setattr(webbrowser, "open_new", lambda *a, **k: used.append(("webbrowser.open_new", a)))
+    monkeypatch.setattr(webbrowser, "open_new_tab", lambda *a, **k: used.append(("webbrowser.open_new_tab", a)))
+    monkeypatch.setattr(os, "startfile", lambda *a, **k: used.append(("os.startfile", a)), raising=False)
+    return used
+
+
+class FakeChromeWithLoad(FakeChrome):
+    def __init__(self, window):
+        super().__init__(window)
+        self.loaded = []
+
+    def load_url(self, url):
+        self.loaded.append(url)
+
+
+@pytest.mark.parametrize("uri", ["https://example.com", "ms-settings:about", "https://example.com/blank-target",
+                                 "mailto:a@example.com", "file:///C:/Windows/win.ini", "calculator:",
+                                 "https://app.melara.invalid.evil.com/x.html"])
+@pytest.mark.parametrize("setting", [True, False])
+def test_a_new_window_request_is_refused_logged_and_never_reaches_the_os(guarded, no_os, caplog, monkeypatch, uri,
+                                                                         setting):
+    import webview
+    monkeypatch.setitem(webview.settings, "OPEN_EXTERNAL_LINKS_IN_BROWSER", setting)  # refused either way
+    bridge, window, _ = guarded
+    chrome = FakeChromeWithLoad(window)
+    caplog.set_level(logging.WARNING)
+    args = FakeNewWindowArgs(uri)
+    edgechromium.EdgeChrome.on_new_window_request(chrome, None, args)
+    drain(bridge)
+    assert args.handled is True and chrome.loaded == [] and no_os == []
+    assert "the host refused a new window" in caplog.text
+    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
+    assert result_of(answer(window))["page"] == "index.html"         # the window still answers
+
+
+def test_a_new_window_for_an_app_page_opens_in_the_same_view(guarded, no_os):
+    bridge, window, _ = guarded
+    chrome = FakeChromeWithLoad(window)
+    args = FakeNewWindowArgs("https://app.melara.invalid/index.html")
+    edgechromium.EdgeChrome.on_new_window_request(chrome, None, args)
+    assert args.handled is True and chrome.loaded == ["https://app.melara.invalid/index.html"] and no_os == []
+
+
+@pytest.mark.parametrize("uri", ["ms-settings:about", "https://example.com/", "mailto:a@example.com",
+                                 "javascript:alert(1)", "file:///C:/Windows/win.ini"])
+def test_a_link_with_another_protocol_is_cancelled_and_logged(guarded, no_os, caplog, uri):
+    bridge, window, chrome = guarded
+    caplog.set_level(logging.WARNING)
+    args = FakeNavigationArgs(uri)
+    bridge_module.on_navigation_starting(None, args)
+    drain(bridge)
+    assert args.Cancel is True and no_os == []
+    assert "the host refused a navigation" in caplog.text
+    assert uri not in caplog.text                                  # scheme and host only, never the whole address
+    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
+    assert result_of(answer(window))["page"] == "index.html"
+
+
+def test_a_link_inside_the_app_is_not_cancelled(guarded):
+    args = FakeNavigationArgs("https://app.melara.invalid/index.html")
+    bridge_module.on_navigation_starting(None, args)
+    assert args.Cancel is False
+
+
+def test_the_host_turns_external_links_off_and_installs_the_guard_first(guarded, monkeypatch, world):
+    import webview
+    from app.host import window as host
+    monkeypatch.setitem(webview.settings, "OPEN_EXTERNAL_LINKS_IN_BROWSER", True)
+    monkeypatch.setitem(webview.settings, "ALLOW_FILE_URLS", True)
+
+    class Events:
+        def __init__(self):
+            self.closed = self
+
+        def __iadd__(self, handler):
+            return self
+
+    class Created:
+        events = Events()
+
+        def expose(self, func):
+            self.exposed = func
+
+        def run_js(self, script):
+            pass
+
+    monkeypatch.setattr(webview, "create_window", lambda *a, **k: Created())
+    win, dispatcher = host.create(world.master)
+    try:
+        assert webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] is False
+        assert webview.settings["ALLOW_FILE_URLS"] is False
+        assert bridge_module.guard_installed() and win.exposed.__name__ == "call"
+    finally:
+        dispatcher.shutdown()
+
+
+def test_pythonnet_and_clr_loader_are_pinned_to_the_installed_versions():
+    from importlib.metadata import version
+    pins = [line.split("#")[0].strip() for line in (ROOT / "requirements.txt").read_text().splitlines()]
+    assert f"pythonnet=={version('pythonnet')}" in pins and f"clr_loader=={version('clr_loader')}" in pins

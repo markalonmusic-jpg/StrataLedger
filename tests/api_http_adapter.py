@@ -7,16 +7,30 @@ errors). GET /api/events returns and clears the progress events queued since the
 """
 import json
 import mimetypes
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from modules.api.dispatcher import MAX_PAYLOAD_BYTES, Dispatcher
-from modules.api.errors import BAD_REQUEST, PAYLOAD_TOO_LARGE, error_body
+from modules.api.errors import BAD_REQUEST, PAYLOAD_TOO_LARGE, refusal
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "app" / "web"
 TEST_PORTS = range(9200, 9220)
+
+
+class _Server(ThreadingHTTPServer):
+    """Holds its port alone. HTTPServer sets SO_REUSEADDR, which on Windows lets a second server bind a port that is
+    already in use, so two test workers could share 9200 and answer each other's pages."""
+
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -36,19 +50,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path != "/api/call":
-            self._send(404, {"ok": False, "error": error_body(BAD_REQUEST)})
+            self._send(404, refusal(BAD_REQUEST, action="(http adapter)"))
             return
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_PAYLOAD_BYTES + 4096:
             self.rfile.read(length)
-            self._send(200, {"ok": False, "error": error_body(PAYLOAD_TOO_LARGE)})
+            self._send(200, refusal(PAYLOAD_TOO_LARGE, action="(http adapter)"))
             return
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
-            self._send(200, {"ok": False, "error": error_body(BAD_REQUEST)})
+            self._send(200, refusal(BAD_REQUEST, action="(http adapter)"))
             return
         future = self.server.dispatcher.submit(body.get("action"), body.get("params"), body.get("request_id"))
         self._send(200, future.result())
@@ -81,7 +95,7 @@ class TestAdapter:
         last_error = None
         for port in TEST_PORTS:
             try:
-                self.server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+                self.server = _Server(("127.0.0.1", port), _Handler)
                 break
             except OSError as error:
                 last_error = error

@@ -4,14 +4,15 @@ A shape is a dict {field: spec}. A field name ending in "?" may be left out. A s
 shape (dict) or a one-element list [spec] for a list of that spec. A type name ending in "?" also allows null.
 
 Inputs: a missing or unknown field, or a wrong JSON type, is a screen bug (bad_request). A value a person typed
-that does not parse (an amount, a rate) is a ValidationError with the parser's sentence. Value types are parsed
-here, so a handler gets integer cents and Decimals, never JS numbers.
+that does not parse (an amount, a rate) is a ValidationError with the parser's sentence. Either names its field.
+Value types are parsed here, so a handler gets integer cents and Decimals, never JS numbers.
 Outputs: the dispatcher checks every result against its shape; a mismatch is a server bug (logged, `internal`).
 """
 from modules.api import values
 from modules.api.errors import BAD_REQUEST, ApiError
+from modules.services.errors import ValidationError
 
-SECRET = "secret"     # a string the API never keeps: left out of request fingerprints and never echoed
+SECRET = "secret"     # a string the API never echoes (request fingerprints are keyed hashes, dispatcher.py)
 
 
 def _is_int(value):
@@ -63,40 +64,54 @@ def check_spec(spec, where="shape"):
 
 
 def parse_input(shape, params):
-    """The parsed inputs for a handler, or raise ApiError(bad_request) / ValidationError."""
+    """The parsed inputs for a handler, or raise ApiError(bad_request) / ValidationError, each naming the field at
+    fault (`lines[2].amount`) so the page can mark it."""
     if params is None:
         params = {}
-    return _parse(shape, params)
+    return _parse(shape, params, "")
 
 
-def _parse(spec, value):
+def _at(path, name):
+    return f"{path}.{name}" if path else name
+
+
+def _bad(path):
+    return ApiError(BAD_REQUEST, field=path or None)
+
+
+def _parse(spec, value, path):
     if isinstance(spec, dict):
         if not isinstance(value, dict):
-            raise ApiError(BAD_REQUEST)
+            raise _bad(path)
         fields = {name.removesuffix("?"): (name.endswith("?"), inner) for name, inner in spec.items()}
-        if set(value) - set(fields):
-            raise ApiError(BAD_REQUEST)
+        unknown = sorted(str(name) for name in set(value) - set(fields))
+        if unknown:
+            raise _bad(_at(path, unknown[0]))
         parsed = {}
         for name, (optional, inner) in fields.items():
             if name not in value:
                 if optional:
                     continue
-                raise ApiError(BAD_REQUEST)
-            parsed[name] = _parse(inner, value[name])
+                raise _bad(_at(path, name))
+            parsed[name] = _parse(inner, value[name], _at(path, name))
         return parsed
     if isinstance(spec, list):
         if not isinstance(value, list):
-            raise ApiError(BAD_REQUEST)
-        return [_parse(spec[0], item) for item in value]
+            raise _bad(path)
+        return [_parse(spec[0], item, f"{path}[{index}]") for index, item in enumerate(value)]
     nullable, name = spec.endswith("?"), spec.removesuffix("?")
     if value is None:
         if nullable:
             return None
-        raise ApiError(BAD_REQUEST)
+        raise _bad(path)
     if name in _VALUE_INPUTS:
-        return _VALUE_INPUTS[name](value)
+        try:
+            return _VALUE_INPUTS[name](value)
+        except ValidationError as error:
+            error.field = path or None           # the reply names the input (errors.from_service_error)
+            raise
     if not _SCALARS[name](value):
-        raise ApiError(BAD_REQUEST)
+        raise _bad(path)
     return value
 
 
@@ -120,11 +135,3 @@ def output_matches(spec, value):
     if name in _VALUE_OUTPUTS:
         return _VALUE_OUTPUTS[name](value)
     return _SCALARS[name](value)
-
-
-def without_secrets(shape, params):
-    """params with every top-level secret field removed (request fingerprints keep no password)."""
-    if not isinstance(params, dict):
-        return params
-    secret = {name.removesuffix("?") for name, spec in shape.items() if spec in (SECRET, SECRET + "?")}
-    return {k: v for k, v in params.items() if k not in secret}

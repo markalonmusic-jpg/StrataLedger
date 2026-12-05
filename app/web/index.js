@@ -7,6 +7,12 @@
   var signinError = document.getElementById("signin-error");
   var companiesError = document.getElementById("companies-error");
 
+  /* The contract's message, with the reference support looks up when something went wrong on the app's side. */
+  function shown(error) {
+    var withRef = (error.kind === "unavailable" || error.kind === "save_failed") && error.ref;
+    return withRef ? error.message + " Reference: " + error.ref + "." : error.message;
+  }
+
   function showCompanies(person) {
     document.getElementById("signin").hidden = true;
     document.getElementById("companies").hidden = false;
@@ -21,7 +27,7 @@
       });
       document.body.setAttribute("data-companies-loaded", String(data.companies.length));
     }, function (error) {
-      companiesError.textContent = error.message;
+      companiesError.textContent = shown(error);
     });
   }
 
@@ -36,13 +42,13 @@
       document.getElementById("password").value = "";
       return showCompanies(person);
     }, function (error) {
-      signinError.textContent = error.message;
+      signinError.textContent = shown(error);
     });
   });
 
   api.call("session.capabilities", { page: "index.html" }).then(function () {
     document.body.setAttribute("data-ready", "1");
   }, function (error) {
-    signinError.textContent = error.message;
+    signinError.textContent = shown(error);
   });
 })();

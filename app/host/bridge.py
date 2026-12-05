@@ -10,12 +10,17 @@ attributes, so enumeration is not the boundary: the spike read a private token a
   `pywebviewAsyncCallback` get through; every other name (pywebview's own `_pywebviewAlert`, `console`,
   `pywebviewStateUpdate`, file drops, and any dotted walk) is refused and logged;
 * only the app's own pages (https://app.melara.invalid/) may call: a message from any other page is refused, and
-  the host cancels navigation anywhere else;
+  the host cancels navigation anywhere else (`on_navigation_starting`), any protocol included;
+* nothing a page does reaches the operating system: the guard also replaces pywebview's new-window hook
+  (`EdgeChrome.on_new_window_request`), which hands `window.open` and `target=_blank` URLs to webbrowser/os.startfile
+  while OPEN_EXTERNAL_LINKS_IN_BROWSER is on. A new window for an app page opens in the same view; every other one
+  is refused and logged (F1, 3.1-B verify). The host also turns that setting off;
 * the hook runs on the UI thread, and a webview call made there deadlocks (spike 2b: "Not Responding"). So the hook
   only reads the message text and hands it to the intake worker; nothing on the hook logs, parses, dispatches or
   touches the webview;
 * `call` goes to the dispatcher's bounded pool; the answer goes back with every value passed through json.dumps,
-  never pasted into script text. The dispatcher never raises, so no Python traceback reaches JS.
+  never pasted into script text. The dispatcher never raises, so no Python traceback reaches JS. A message over the
+  raw limit is answered `payload_too_large` when its reply id can be read from its end, so the call settles (F2).
 
 The guard patches pywebview internals, so pywebview is pinned (requirements.txt) and a contract test checks the
 version and that the guard is installed (tests/test_api_bridge_guard.py).
@@ -24,8 +29,10 @@ import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 from modules.api.dispatcher import MAX_PAYLOAD_BYTES
+from modules.api.errors import INTERNAL, PAYLOAD_TOO_LARGE, refusal
 
 PYWEBVIEW_VERSION = "6.2.1"
 APP_HOST = "app.melara.invalid"         # .invalid never resolves (RFC 2606); served by the virtual-host mapping
@@ -33,6 +40,9 @@ APP_ORIGIN = f"https://{APP_HOST}/"     # the only pages that may call the API o
 ALLOWED_NAMES = ("call", "pywebviewAsyncCallback")
 RAW_MESSAGE_LIMIT = 2 * MAX_PAYLOAD_BYTES + 4096     # beyond this a message is refused unread
 VALUE_ID = re.compile(r"^[0-9A-Za-z_.-]{1,64}$")
+# The end of an oversized `["call", "<params>", "<id>"]`: its reply id, read without parsing the rest.
+TRAILING_ID = re.compile(r',\s*"([0-9A-Za-z_.-]{1,64})"\s*\]\s*$')
+CALL_START = re.compile(r'^\[\s*"call"\s*,')
 SHOWN_NAME_LENGTH = 80
 
 _logger = logging.getLogger("strataledger.host")
@@ -47,6 +57,48 @@ def allowed_navigation(uri):
 def _shown(name):
     text = name if isinstance(name, str) else type(name).__name__
     return text[:SHOWN_NAME_LENGTH]
+
+
+def _where(uri):
+    """What the log keeps of a refused address: its scheme and host, never the path or query."""
+    try:
+        parts = urlsplit(uri)
+        return f"scheme={parts.scheme or '?'} host={parts.hostname or '-'}"
+    except (TypeError, ValueError):
+        return "scheme=? host=?"
+
+
+def _note_refused(what, uri):
+    """Count and log a refused navigation off the UI thread (the hook only hands off)."""
+    bridge = _state["bridge"]
+    if bridge is not None:
+        bridge.intake.submit(bridge.refuse_navigation, what, uri)
+
+
+def on_navigation_starting(_sender, args):
+    """NavigationStarting and FrameNavigationStarting (UI thread): cancel every address outside the app, any
+    protocol (ms-settings:, mailto:, file:, a website), so a link never leaves the app or reaches the OS."""
+    try:
+        uri = str(args.Uri)
+    except Exception:                    # unreadable: cancelled, never allowed
+        uri = ""
+    if not allowed_navigation(uri):
+        args.Cancel = True
+        _note_refused("navigation", uri)
+
+
+def on_new_window_request(chrome, _sender, args):
+    """NewWindowRequested (UI thread), for window.open and target=_blank: never a second window, never the browser
+    or os.startfile. An app page opens in the same view (where on_navigation_starting checks it again)."""
+    try:
+        args.set_Handled(True)
+        uri = str(args.get_Uri())
+    except Exception:                    # unreadable: handled, nothing opened
+        return
+    if allowed_navigation(uri):
+        chrome.load_url(uri)
+    else:
+        _note_refused("new window", uri)
 
 
 class Bridge:
@@ -76,18 +128,29 @@ class Bridge:
 
     # --- on the intake worker -----------------------------------------------------------------------------------
 
+    def refuse_navigation(self, what, uri):
+        self.refused += 1
+        _logger.warning("the host refused a %s: %s", what, _where(uri))
+
     def _route_raw(self, window, raw, source):
         try:
             if not allowed_navigation(source):     # a page from anywhere else never reaches the API
                 self.refused += 1
                 _logger.warning("the bridge refused a message from another page")
                 return
-            if not isinstance(raw, str) or len(raw) > RAW_MESSAGE_LIMIT:
-                self._refuse("(oversized or unreadable message)")
+            if not isinstance(raw, str):
+                self._refuse("(unreadable message)")
+                return
+            if len(raw) > RAW_MESSAGE_LIMIT:
+                self._oversized(window, raw)
                 return
             message = json.loads(raw)
+            if isinstance(message, str):         # a string body (a file drop, a stray post): its text is never logged
+                self.refused += 1
+                _logger.warning("the bridge refused a message: a str message, %d characters", len(message))
+                return
             if not (isinstance(message, list) and len(message) == 3 and isinstance(message[1], str)):
-                self._refuse(message if isinstance(message, str) else "(not a bridge message)")
+                self._refuse("(not a bridge message)")
                 return
             func_name, param_text, value_id = message
             self._route(window, func_name, json.loads(param_text), value_id)
@@ -105,6 +168,17 @@ class Bridge:
                 self._refuse(func_name)
         except Exception as error:
             _logger.warning("the bridge could not route a message", exc_info=error)
+
+    def _oversized(self, window, raw):
+        """Answer a call too big to read with payload_too_large, so the page's call settles; without a readable
+        reply id, log and drop it. Nothing of its text is parsed or logged."""
+        match = TRAILING_ID.search(raw[-256:])
+        if CALL_START.match(raw) and match:
+            self._send(window, match.group(1), refusal(PAYLOAD_TOO_LARGE, action="(bridge)",
+                                                       detail=f"a message of {len(raw)} characters"))
+            return
+        self.refused += 1
+        _logger.warning("the bridge dropped an oversized message (%d characters) with no readable reply id", len(raw))
 
     def _refuse(self, func_name):
         self.refused += 1
@@ -125,8 +199,10 @@ class Bridge:
         try:
             envelope = future.result()
         except Exception as error:      # the pool was shut down under the call
-            _logger.warning("a bridge call ended without a result", exc_info=error)
-            envelope = {"ok": False, "error": {"code": "internal", "message": "The app is closing."}}
+            envelope = refusal(INTERNAL, action="(bridge)", detail="the call ended without a result", exc_info=error)
+        self._send(window, value_id, envelope)
+
+    def _send(self, window, value_id, envelope):
         script = "window.pywebview._returnValuesCallbacks[%s][%s](%s)" % (
             json.dumps("call"), json.dumps(value_id), json.dumps({"value": json.dumps(envelope)}))
         try:
@@ -148,6 +224,9 @@ def install_guard(dispatcher):
     def guarded_js_bridge_call(window, func_name, param, value_id):
         _state["bridge"].on_dispatch(window, func_name, param, value_id)
 
+    def guarded_on_new_window_request(self, sender, args):
+        on_new_window_request(self, sender, args)
+
     def guarded_on_script_notify(self, _sender, args):
         try:
             raw = args.get_WebMessageAsJson()
@@ -158,18 +237,21 @@ def install_guard(dispatcher):
 
     guarded_js_bridge_call.is_guard = True
     guarded_on_script_notify.is_guard = True
+    guarded_on_new_window_request.is_guard = True
     wv_util.js_bridge_call = guarded_js_bridge_call
     edgechromium.js_bridge_call = guarded_js_bridge_call
     edgechromium.EdgeChrome.on_script_notify = guarded_on_script_notify
+    edgechromium.EdgeChrome.on_new_window_request = guarded_on_new_window_request
     return bridge
 
 
 def guard_installed():
-    """True when every pywebview route to Python goes through the guard."""
+    """True when every pywebview route to Python, and its new-window hook, goes through the guard."""
     import webview.util as wv_util
     from webview.platforms import edgechromium
     return all(getattr(f, "is_guard", False) for f in (
-        wv_util.js_bridge_call, edgechromium.js_bridge_call, edgechromium.EdgeChrome.on_script_notify))
+        wv_util.js_bridge_call, edgechromium.js_bridge_call, edgechromium.EdgeChrome.on_script_notify,
+        edgechromium.EdgeChrome.on_new_window_request))
 
 
 def pywebview_version():

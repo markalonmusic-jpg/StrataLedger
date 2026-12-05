@@ -12,6 +12,7 @@ import pytest
 from modules.api import shapes
 from modules.api.dispatcher import Dispatcher
 from modules.api.registry import default_registry
+from tests.api_envelope import refused_as, result_of
 from tests.authz_world import PASSWORD, world  # noqa: F401  (fixture)
 
 REGISTRY = default_registry()
@@ -29,15 +30,14 @@ def api(world):
 
 
 def ok(envelope, action):
-    assert envelope["ok"] is True, envelope
-    assert shapes.output_matches(REGISTRY.get(action).output, envelope["data"]), envelope
-    return envelope["data"]
+    result = result_of(envelope)
+    assert shapes.output_matches(REGISTRY.get(action).output, result), envelope
+    return result
 
 
 def refused(envelope, code):
-    assert envelope["ok"] is False and set(envelope) == {"ok", "error"}, envelope
-    assert set(envelope["error"]) == {"code", "message"} and envelope["error"]["code"] == code, envelope
-    assert envelope["error"]["message"]
+    """The refusal for `code` in the contract's error shape; returns its message."""
+    assert refused_as(envelope, code)
     return envelope["error"]["message"]
 
 
@@ -130,7 +130,7 @@ def test_contract_session_signin_repeats_while_running_never_sign_in_twice(world
     firsts = [r for r in results if r["ok"]]
     # a repeat that arrives while the first is still running is told so at once (it never holds a worker)
     assert all(r == firsts[0] for r in firsts) and len(firsts) >= 1
-    assert all(r["error"]["code"] == "in_progress" for r in results if not r["ok"])
+    assert all(refused_as(r, "in_progress") for r in results if not r["ok"])
     assert len(logins(world, ann)) == 1
     assert api.call("session.signin", params, request) == firsts[0]
 
@@ -228,7 +228,7 @@ def test_contract_session_capabilities_repeat_reads_again(world, api):
     first = api.call("session.capabilities", {"page": "index.html"}, request)
     sign_in(api, "ann")
     again = api.call("session.capabilities", {"page": "index.html"}, request)
-    assert first["data"]["signed_in"] is False and again["data"]["signed_in"] is True   # a read is never replayed
+    assert result_of(first)["signed_in"] is False and result_of(again)["signed_in"] is True   # a read is never replayed
 
 
 # --- company.list ---------------------------------------------------------------------------------------------------
@@ -344,8 +344,8 @@ def test_contract_task_cancel_stops_a_running_long_call(world):
         while len(steps) < 3:
             time.sleep(0.005)
         # the pool is full (one worker, busy): cancel still runs at once on the control worker
-        assert dispatcher.submit("task.cancel", {"task_id": task}).result(5)["data"] == {"cancelled": True}
-        result = running.result(10)["data"]
+        assert dispatcher.submit("task.cancel", {"task_id": task}).result(5)["result"] == {"cancelled": True}
+        result = result_of(running.result(10))
         assert result["status"] == "cancelled" and result["steps"] < 200
         assert events and all(e["type"] == "progress" and e["task_id"] == task for e in events)
     finally:
@@ -359,7 +359,7 @@ def test_contract_task_cancel_long_call_needs_a_task_id(world):
     dispatcher = Dispatcher(world.master, registry)
     try:
         refused(dispatcher.call("test.long", {}), "bad_request")
-        assert dispatcher.call("test.long", {}, rid()) == {"ok": True, "data": {}}
+        assert dispatcher.call("test.long", {}, rid()) == {"ok": True, "result": {}, "warnings": []}
     finally:
         dispatcher.shutdown()
 

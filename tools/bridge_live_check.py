@@ -4,9 +4,13 @@
 
 Builds a throwaway master in the work folder (one Master, two companies, one archived), opens the real host window
 (app/host/window.py: guard, expose(call), virtual host, no port), and from the page itself posts every bypass name
-of the spike's table 2a with chrome.webview.postMessage. Then it signs in and lists companies through api.call, and
-writes <work folder>/live_check.json: the refusals the guard logged, the answers, and the sockets the process tree
-listened on. The window closes itself. Not a pytest test: it needs a desktop session and takes about 10 seconds.
+of the spike's table 2a with chrome.webview.postMessage. It then tries to leave the app (F1, 3.1-B verify):
+window.open to a website and to ms-settings:, a target=_blank link and a link with a custom protocol; webbrowser.open
+and os.startfile are replaced by recorders in this process, and the Settings app's process is looked for before and
+after. Then it signs in and lists companies through api.call, and writes <work folder>/live_check.json: the refusals
+the guard logged, the answers, the hand-offs to the OS (none expected) and the sockets the process tree listened on.
+The window closes itself; no keyboard or mouse input is sent. Not a pytest test: it needs a desktop session and
+takes about 15 seconds.
 """
 import argparse
 import json
@@ -26,6 +30,32 @@ BYPASS = ["_session.token", 'call.__globals__.get("SECRET_TOKEN")', 'call.__func
           "__class__.__base__.__subclasses__", '__getattribute__("__doc__")', "pywebviewStateUpdate",
           "_pywebviewAlert", "console"]
 USERNAME, PASSWORD = "livecheck", "live check password 2026"
+# F1: ways a page could reach the OS. Each runs in the page; none may open anything.
+LEAVE_THE_APP = (
+    ("window.open website", "window.open('https://example.com/')"),
+    ("window.open ms-settings", "window.open('ms-settings:about')"),
+    ("target=_blank link", "(function(){var a=document.createElement('a');a.href='https://example.com/blank';"
+                           "a.target='_blank';document.body.appendChild(a);a.click();a.remove();})()"),
+    ("custom protocol link", "(function(){var a=document.createElement('a');a.href='ms-settings:about';"
+                             "document.body.appendChild(a);a.click();a.remove();})()"),
+)
+
+
+def record_os_handoffs():
+    """Replace every pywebview route to the OS in this process with a recorder (nothing is opened)."""
+    import webbrowser
+    used = []
+    for name in ("open", "open_new", "open_new_tab"):
+        setattr(webbrowser, name, lambda *a, _n=name, **k: used.append(f"webbrowser.{_n}"))
+    os.startfile = lambda *a, **k: used.append("os.startfile")
+    return used
+
+
+def settings_app_pids():
+    out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          "Get-Process SystemSettings -ErrorAction SilentlyContinue | % { $_.Id }"],
+                         capture_output=True, text=True, timeout=60)
+    return sorted(int(x) for x in out.stdout.split() if x.strip().isdigit())
 
 
 def build_master(folder):
@@ -62,6 +92,8 @@ def main():
     master = build_master(folder)
 
     records = []
+    handoffs = record_os_handoffs()
+    settings_before = settings_app_pids()
 
     class Keep(logging.Handler):
         def emit(self, record):
@@ -88,10 +120,14 @@ def main():
                 w.run_js("chrome.webview.postMessage([%s, %s, %s])" % (json.dumps(name), json.dumps('["x"]'),
                                                                         json.dumps("77")))
             time.sleep(1.0)
+            for _label, script in LEAVE_THE_APP:
+                w.run_js(script)
+                time.sleep(0.8)
+            result["still_in_the_app"] = w.evaluate_js("location.href")
             w.run_js("window.__live = null; api.call('session.signin', {username: %s, password: %s})"
                      ".then(function(){return api.call('company.list', {});})"
                      ".then(function(d){window.__live = JSON.stringify(d);}, function(e){window.__live = "
-                     "JSON.stringify({code: e.code, message: e.message});});"
+                     "JSON.stringify({kind: e.kind, message: e.message, ref: e.ref});});"
                      % (json.dumps(USERNAME), json.dumps(PASSWORD)))
             deadline = time.time() + 20
             while time.time() < deadline and not w.evaluate_js("window.__live"):
@@ -108,6 +144,9 @@ def main():
             result["error"] = repr(error)
         finally:
             result["refusals_logged"] = [r for r in records if "refused a message" in r]
+            result["leaving_refused"] = [r for r in records if "the host refused" in r]
+            result["os_handoffs"] = list(handoffs)
+            result["settings_app_started"] = sorted(set(settings_app_pids()) - set(settings_before))
             result["refused_count"] = bridge_module._state["bridge"].refused
             (folder / "live_check.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
             w.destroy()

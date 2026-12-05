@@ -157,6 +157,8 @@ WEB_FORBIDDEN = (
     (re.compile(r"\blocalStorage\b"), "localStorage"),
     (re.compile(r"\bsessionStorage\b"), "sessionStorage"),
     (re.compile(r"\bconsole\.log\b"), "console.log"),
+    (re.compile(r"\bindexedDB\b"), "indexedDB"),
+    (re.compile(r"\bdocument\s*\.\s*cookie\b"), "document.cookie"),
     (re.compile(r"Demo:"), "demo string"),
     (re.compile(r"\bSL_DEMO\b"), "demo clock"),
     (re.compile(r"mockup", re.IGNORECASE), "mockup string"),
@@ -181,7 +183,9 @@ def test_no_prototype_code_in_the_web_folder():
     'localStorage.setItem("theme", "dark");', "const s = window.sessionStorage;", 'console.log("x");',
     '<div class="bar">Demo: viewing as Dana</div>', 'toast("Mockup: not saved");', "var d = SL_DEMO.today;",
     '<script src="../ui/co-data.js"></script>', '<script src="pages/je-seed.js"></script>',
-    'import { rows } from "./owner-ap-samples.js";', '<script src="pages/bank-mock.js"></script>'])
+    'import { rows } from "./owner-ap-samples.js";', '<script src="pages/bank-mock.js"></script>',
+    'var db = window.indexedDB.open("x");', 'const r = indexedDB.open("melara");', 'document.cookie = "a=1";',
+    "var c = document . cookie;"])
 def test_the_web_rule_catches_a_violation(snippet):
     assert web_violations(snippet)
     assert not web_violations('<script src="shared/api.js"></script>\napi.call("company.list", {});')
@@ -246,6 +250,55 @@ def page_call_violations(rel, text, registry):
     for match in API_INDIRECT.finditer(text):
         bad.append((text.count("\n", 0, match.start()) + 1, "api.call used other than as a direct call"))
     return bad
+
+
+# Only shared/api.js may reach Python: no page talks to the bridge, pywebview or the HTTP route itself, or takes the
+# client off the window other than as api.call / api.start (F3).
+CLIENT_FILE = "app/web/shared/api.js"
+OTHER_ROUTES = (
+    (re.compile(r"\bchrome\s*\.\s*webview\b|\bchrome\s*\[\s*[\"'`]webview"), "chrome.webview"),
+    (re.compile(r"\bpywebview\b"), "pywebview"),
+    (re.compile(r"/api/(?:call|events)\b"), "the /api/ route"),
+    (re.compile(r"\b(?:window|globalThis|self|top|parent|frames)\s*\[\s*[\"'`]api[\"'`]\s*\]"), 'window["api"]'),
+    (re.compile(r"\b(?:window|globalThis|self|top|parent|frames)\s*\.\s*api\b(?!\s*\.\s*(?:call|start)\s*\()"),
+     "window.api other than api.call"),
+)
+
+
+def route_violations(rel, text):
+    if rel == CLIENT_FILE:
+        return []
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        found += [(number, what) for pattern, what in OTHER_ROUTES if pattern.search(line)]
+    return found
+
+
+def test_only_the_client_reaches_python():
+    found = {rel: v for rel, text in web_files() if (v := route_violations(rel, text))}
+    assert found == {}
+
+
+def test_the_client_file_exists_where_the_route_rule_expects_it():
+    assert (ROOT / CLIENT_FILE).is_file()
+
+
+@pytest.mark.parametrize("snippet, what", [
+    ("window.chrome.webview.postMessage(['call', '[]', '1']);", "chrome.webview"),
+    ('chrome["webview"].postMessage(x);', "chrome.webview"),
+    ("pywebview.api.call('company.list', {}, 'x');", "pywebview"),
+    ("window.pywebview.api.call('bill.post');", "pywebview"),
+    ('fetch("/api/call", {method: "POST"});', "the /api/ route"),
+    ('fetch("/api/events");', "the /api/ route"),
+    ('window["api"].call("bill.post", {});', 'window["api"]'),
+    ("var a = window.api; a.call('bill.post');", "window.api other than api.call"),
+    ("globalThis.api.start", "window.api other than api.call"),
+])
+def test_the_route_rule_catches_a_violation(snippet, what):
+    assert what in [w for _, w in route_violations("app/web/pages/x.js", snippet)]
+    assert not route_violations("app/web/pages/x.js", 'api.call("company.list", {});\n'
+                                                     'window.api.call("company.list", {});')
+    assert not route_violations(CLIENT_FILE, snippet)            # the client itself is the one route
 
 
 def test_pages_call_only_registered_actions_of_their_sub_phase():
@@ -384,22 +437,57 @@ def webview_violations(source):
             bad.append((node.lineno, "browser arguments not forced"))
         if isinstance(node, ast.Attribute) and node.attr == "REMOTE_DEBUGGING_PORT":
             bad.append((node.lineno, "REMOTE_DEBUGGING_PORT"))
+        if isinstance(node, ast.Call):
+            debug = _keyword(node, "debug")
+            if debug is not None and not (isinstance(debug, ast.Constant) and debug.value is False):
+                bad.append((node.lineno, "debug=True"))
+            func = node.func
+            owner = getattr(func, "value", None)
+            if getattr(func, "attr", None) == "update" and (getattr(owner, "attr", None) == "settings"
+                                                             or getattr(owner, "id", None) == "settings"):
+                mentioned = {k.arg for k in node.keywords} | {
+                    c.value for a in node.args for c in ast.walk(a) if isinstance(c, ast.Constant)}
+                if mentioned & set(GUARDED_SETTINGS):
+                    bad.append((node.lineno, "settings.update"))
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) \
+                        and target.slice.value == "OPEN_EXTERNAL_LINKS_IN_BROWSER" \
+                        and not (isinstance(node.value, ast.Constant) and node.value.value is False):
+                    bad.append((node.lineno, "OPEN_EXTERNAL_LINKS_IN_BROWSER not False"))
     return bad
 
 
-def sets_allow_file_urls_false(source):
+GUARDED_SETTINGS = ("ALLOW_FILE_URLS", "OPEN_EXTERNAL_LINKS_IN_BROWSER")
+
+
+def non_test_python_sources():
+    """Every Python file but the tests: the product, scripts/ and tools/ (a live tool opens a real window too)."""
+    return [(rel, src) for rel, src in python_sources() if not rel.startswith("tests/")]
+
+
+def sets_setting_false(source, name):
     return any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
-                                                 and t.slice.value == "ALLOW_FILE_URLS" for t in n.targets)
+                                                 and t.slice.value == name for t in n.targets)
                and isinstance(n.value, ast.Constant) and n.value.value is False for n in ast.walk(_parse(source)))
 
 
+def sets_allow_file_urls_false(source):
+    return sets_setting_false(source, "ALLOW_FILE_URLS")
+
+
 def test_the_webview_settings_open_no_port():
-    found = {rel: v for rel, src in product_python_sources() if (v := webview_violations(src))}
+    found = {rel: v for rel, src in non_test_python_sources() if (v := webview_violations(src))}
     assert found == {}
 
 
 def test_the_host_switches_file_urls_off():
     assert sets_allow_file_urls_false((ROOT / "app" / "host" / "window.py").read_text(encoding="utf-8"))
+
+
+def test_the_host_switches_external_links_off():
+    source = (ROOT / "app" / "host" / "window.py").read_text(encoding="utf-8")
+    assert sets_setting_false(source, "OPEN_EXTERNAL_LINKS_IN_BROWSER")
 
 
 @pytest.mark.parametrize("snippet, what", [
@@ -411,6 +499,12 @@ def test_the_host_switches_file_urls_off():
     ("webview.settings['REMOTE_DEBUGGING_PORT'] = 9222", "REMOTE_DEBUGGING_PORT"),
     ("ARGS = '--disable-gpu --remote-debugging-port=9222'", "REMOTE_DEBUGGING_PORT"),
     ("os.environ.setdefault('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', ARGS)", "browser arguments not forced"),
+    ("webview.start(go, w, http_server=False, debug=True)", "debug=True"),
+    ("webview.start(go, w, http_server=False, debug=DEBUG)", "debug=True"),
+    ("webview.settings.update({'ALLOW_FILE_URLS': True})", "settings.update"),
+    ("webview.settings.update(OPEN_EXTERNAL_LINKS_IN_BROWSER=True)", "settings.update"),
+    ("settings.update({'OPEN_EXTERNAL_LINKS_IN_BROWSER': False})", "settings.update"),
+    ("webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = True", "OPEN_EXTERNAL_LINKS_IN_BROWSER not False"),
 ])
 def test_the_webview_rule_catches_a_violation(snippet, what):
     assert what in [w for _, w in webview_violations(snippet)]
@@ -421,3 +515,36 @@ def test_the_webview_rule_catches_a_violation(snippet, what):
 
 def test_the_file_urls_check_catches_a_missing_setting():
     assert not sets_allow_file_urls_false("webview.settings['OPEN_DEVTOOLS_IN_DEBUG'] = False")
+    assert not sets_setting_false("webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = True",
+                                  "OPEN_EXTERNAL_LINKS_IN_BROWSER")
+
+
+def test_the_webview_rule_leaves_other_updates_alone():
+    assert not webview_violations("ports.settings.update_codex_install(1, 2, 3)\nrow.update({'a': 1})\n"
+                                  "webview.start(go, w, http_server=False, debug=False)")
+
+
+# --- Rule 9: modules/api loads no module by name (F3) ----------------------------------------------------------------
+
+def dynamic_import_violations(source):
+    bad = [(line, name) for line, name in imported_modules(source) if name.split(".")[0] == "importlib"]
+    for node in ast.walk(_parse(source)):
+        if isinstance(node, ast.Name) and node.id == "__import__":
+            bad.append((node.lineno, "__import__"))
+        elif isinstance(node, ast.Attribute) and node.attr in ("import_module", "__import__"):
+            bad.append((node.lineno, node.attr))
+    return bad
+
+
+def test_the_api_layer_loads_no_module_by_name():
+    found = {rel: v for rel, src in python_sources() if rel.startswith("modules/api/")
+             if (v := dynamic_import_violations(src))}
+    assert found == {}
+
+
+@pytest.mark.parametrize("snippet", ["import importlib\nm = importlib.import_module(name)",
+                                     "from importlib import import_module", "m = __import__('os')",
+                                     "m = builtins.__import__('os')", "import importlib.util"])
+def test_the_dynamic_import_rule_catches_a_violation(snippet):
+    assert dynamic_import_violations(snippet)
+    assert not dynamic_import_violations("from modules.api import shapes\nimport json")

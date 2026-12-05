@@ -2,6 +2,7 @@
 
     python scripts/convert_page_map.py <path to phase3_page_action_map_2026-12-03.md>            (dry run: counts)
     python scripts/convert_page_map.py <path> --apply                                            (writes the file)
+    python scripts/convert_page_map.py <path> --apply --out <file>                 (writes elsewhere: the F6 test)
 
 Every converted row is unbuilt: the dispatcher refuses it with `not_built` until its sub-phase builds it in
 modules/api/actions.py. Planning readings (owner may correct), all in the tables below:
@@ -124,10 +125,16 @@ def render(out, pages, source_name):
     return "\n".join(lines)
 
 
+def write_rows(path, out, pages, source_name):
+    """Write the generated module with LF line ends on every system (the repo stores .py files as LF)."""
+    Path(path).write_text(render(out, pages, source_name), encoding="utf-8", newline=chr(10))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("page_map")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--out", default=str(OUT), help="where --apply writes (default: modules/api/planned_actions.py)")
     args = parser.parse_args(argv)
     source = Path(args.page_map)
     actions, pages = parse(source.read_text(encoding="utf-8"))
@@ -137,8 +144,8 @@ def main(argv=None):
     for sub in SUB_PHASES:
         print(f"  {sub}: {sum(1 for r in out if r[4] == sub)} actions")
     if args.apply:
-        OUT.write_text(render(out, pages, source.name), encoding="utf-8")
-        print(f"wrote {OUT.relative_to(ROOT)}")
+        write_rows(args.out, out, pages, source.name)
+        print(f"wrote {args.out}")
     return 0
 
 

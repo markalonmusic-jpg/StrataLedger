@@ -1,8 +1,10 @@
 """The dispatcher: one entry point for every call from the front end (plan 3A, 3F; spike notes section 4).
 
-`call(action, params, request_id)` returns {"ok": true, "data": ...} or {"ok": false, "error": {code, message}}.
-It never raises and never puts a traceback in the result (spike 2a: pywebview sends any escaping exception's stack
-to JS). On every call it:
+`call(action, params, request_id)` returns the contract's reply (docs/contracts/reports.md sections 1 and 9):
+{"ok": true, "result": ..., "warnings": []} or {"ok": false, "error": {kind, message, field, problems, ref}}. It never
+raises and never puts a traceback in the reply (spike 2a: pywebview sends any escaping exception's stack to JS); an
+internal error's traceback goes to the log line that carries the reply's ref (modules/api/errors.py). On every call
+it:
 
 1. checks the name, the registry row (unknown, unbuilt) and the 1 MB payload limit;
 2. for a writing action, needs a client request id and returns the first result for a repeat (a double click or a
@@ -30,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from modules.api.errors import (
     BAD_REQUEST, IN_PROGRESS, INTERNAL, NO_COMPANY_OPEN, NOT_BUILT, NOT_SIGNED_IN, PAYLOAD_TOO_LARGE, REQUEST_REUSED,
-    UNKNOWN_ACTION, ApiError, error_body, from_service_error,
+    UNKNOWN_ACTION, ApiError, from_service_error, refusal, success,
 )
 from modules.api.files import FileStore
 from modules.services import auth, companies
@@ -189,12 +191,10 @@ class Dispatcher:
             envelope = self._call(action, params, request_id)
             size = payload_size(envelope)
             if size > MAX_PAYLOAD_BYTES:
-                _logger.error("api %s: the result (%d bytes) is over the payload limit", _name(action), size)
-                return {"ok": False, "error": error_body(PAYLOAD_TOO_LARGE)}
+                return refusal(PAYLOAD_TOO_LARGE, action=_name(action), detail=f"the reply is {size} bytes")
             return envelope
         except Exception as error:   # the last net: nothing escapes to the transport (spike 2a)
-            _logger.error("api %s failed", _name(action), exc_info=error)
-            return {"ok": False, "error": error_body(INTERNAL)}
+            return refusal(INTERNAL, action=_name(action), exc_info=error)
 
     def _call(self, action_name, params, request_id):
         try:
@@ -206,7 +206,7 @@ class Dispatcher:
             if (action.writes or action.long) and request_id is None:
                 raise ApiError(BAD_REQUEST)
         except ApiError as error:
-            return {"ok": False, "error": error_body(error.code, error.message)}
+            return refusal(error.code, action=_name(action_name), message=error.message, field=error.field)
         if not action.writes:
             return self._slotted(action, params, request_id)
         return self._once(action, params, request_id)
@@ -239,14 +239,16 @@ class Dispatcher:
                 self._forget_old()
         if not first:
             if pending.fingerprint != fingerprint or pending.user_id != user_id:
-                return {"ok": False, "error": error_body(REQUEST_REUSED)}
+                return refusal(REQUEST_REUSED, action=action.name)
             if not pending.done.is_set():
-                return {"ok": False, "error": error_body(IN_PROGRESS)}
+                return refusal(IN_PROGRESS, action=action.name)
             return pending.result
         try:
             pending.result = self._slotted(action, params, request_id)
+        except Exception as error:      # the first caller and every repeat get the same reply and ref
+            pending.result = refusal(INTERNAL, action=action.name, exc_info=error)
         except BaseException:
-            pending.result = {"ok": False, "error": error_body(INTERNAL)}
+            pending.result = refusal(INTERNAL, action=action.name, detail="stopped")
             raise
         finally:
             pending.done.set()
@@ -295,17 +297,15 @@ class Dispatcher:
                 if cancel is not None:
                     self._end_task(request_id)
             if not shapes.output_matches(action.output, data):
-                _logger.error("api %s: the result does not match its registered output shape", action.name)
-                raise ApiError(INTERNAL)
-            return {"ok": True, "data": data}
+                return refusal(INTERNAL, action=action.name, detail="the result does not match its output shape")
+            return success(data)
         except ApiError as error:
-            return {"ok": False, "error": error_body(error.code, error.message)}
+            return refusal(error.code, action=action.name, message=error.message, field=error.field)
         except SessionEndedError as error:
             self.holder.sign_out(session)
-            return {"ok": False, "error": from_service_error(error)}
+            return from_service_error(error, action.name)
         except ServiceError as error:
-            _logger.info("api %s refused: %s", action.name, type(error).__name__)
-            return {"ok": False, "error": from_service_error(error)}
+            return from_service_error(error, action.name)
 
     def _check_session(self, action, session):
         """Re-read the person (session_epoch on every call). Returns the user row; None when the session ended and
