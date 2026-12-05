@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Melara</title>
+  <style>
+    :root { color-scheme: light dark; font-family: "Segoe UI", system-ui, sans-serif; }
+    body { margin: 0; display: grid; place-items: center; min-height: 100vh; }
+    main { width: min(420px, 100% - 32px); }
+    label { display: block; margin: 12px 0 4px; }
+    input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+    button { margin-top: 16px; padding: 8px 16px; font: inherit; }
+    [role="alert"]:empty { display: none; }
+    [role="alert"] { margin-top: 12px; color: #b42318; }
+    ul { padding-left: 20px; }
+  </style>
+</head>
+<body>
+  <main>
+    <section id="signin">
+      <h1>Sign in</h1>
+      <form id="signin-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+        <p role="alert" id="signin-error"></p>
+      </form>
+    </section>
+    <section id="companies" hidden>
+      <h1>Companies</h1>
+      <p id="welcome"></p>
+      <ul id="company-list"></ul>
+      <p role="alert" id="companies-error"></p>
+    </section>
+  </main>
+  <script src="shared/api.js"></script>
+  <script src="index.js"></script>
+</body>
+</html>

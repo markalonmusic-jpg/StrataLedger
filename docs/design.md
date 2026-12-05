@@ -23,8 +23,10 @@ same services run on both, which is why rule 15 (H1-H6) exists: no UI or OS impo
 portable SQL. Moving a desktop company to the cloud follows CM1-CM3.
 
 **AQ2. Front end.** The UI moves from CustomTkinter to one HTML/CSS/JS front end used by both editions:
-- Desktop: `pywebview` hosts the page in a native window (WebView2 on Windows). A local Python API bridge
-  listens on `127.0.0.1` only and calls the services with a `ServiceContext` built for the signed-in user.
+- Desktop: `pywebview` hosts the page in a native window (WebView2 on Windows). The page reaches Python through
+  pywebview's JS bridge, which opens no network port: one exposed function, `call(action, params, request_id)`,
+  behind a guard that refuses every other name (3.1-A spike). The API layer (`modules/api/`) calls the services
+  with a `ServiceContext` built for the signed-in user and checks `session_epoch` on every call.
 - Hosted: the same front end is served to the browser; the hosted API calls the same services.
 - `modules/services/*` never import UI or HTTP framework modules. The bridge (or the hosted API) catches the
   typed exceptions from `errors.py` and turns them into responses the page shows as one plain sentence
