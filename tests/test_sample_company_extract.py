@@ -44,8 +44,8 @@ def test_every_record_type_has_a_file_and_the_coverage_table_counts_it():
         rows = extracted(kind)
         assert row["count"] == (extractor.count_nodes(rows) if kind in ("cost_codes", "dimensions") else len(rows)), kind
         assert row["sources"], kind
-    assert {k: v["count"] for k, v in coverage.items() if k in ("companies", "accounts", "journal_entries", "customers", "vendors")} == \
-        {"companies": 3, "accounts": 38, "journal_entries": 32, "customers": 10, "vendors": 13}
+    assert {k: v["count"] for k, v in coverage.items() if k in ("companies", "accounts", "journal_entries", "customers", "vendors", "people")} == \
+        {"companies": 3, "accounts": 38, "journal_entries": 32, "customers": 10, "vendors": 14, "people": 24}
 
 
 def test_the_mockup_ledger_balances_and_ties_at_both_dates():

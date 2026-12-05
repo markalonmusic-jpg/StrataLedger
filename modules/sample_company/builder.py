@@ -21,6 +21,9 @@ MANUAL_SOURCES = ("Manual", "Adjustment", "Depreciation", "Loan")   # the mockup
 OPENING_REFERENCE = "OPENING"
 PLACEHOLDER_NAMES = {"AR": "Opening balance (unassigned customer)", "AP": "Opening balance (unassigned vendor)"}
 CREATOR_OF_MASTER_DATA = {"customers": "sam", "vendors": "lena"}
+# The ledger's "Dana Reyes (Master)" label (ledger_people 'mark') is the merged Dana Reyes, an Admin; the Master is whoever
+# installs the sample and posted none of the history (owner 20:20).
+LEDGER_MASTER_LABEL = ("mark", "dana")
 
 
 class BuildError(Exception):
@@ -100,17 +103,30 @@ class Builder:
 
     # -- the people -----------------------------------------------------------------------------------------------
     def _people(self):
-        people, seen = {}, set()
+        """One entry per user. A ui/co-data.js persona and a ledger actor (ui/users.js, ui/sl-lists.js) with the same
+        user name are one person (owner 20:20): the persona's entry keeps its grants and gains the actor's title, and the
+        actor's 'h:' key becomes an alias of it, so every posting keeps its user. Any other shared user name is refused."""
+        people, by_username, self.aliases = {}, {}, {}
         for person in data_files.load("people"):
             username = _username_for(person)
-            if username in seen:
-                continue                                   # the 'one' persona is Ana Ruiz again
-            seen.add(username)
-            key = person["key"] if not person["source"] == "ui/co-data.js" else "p:" + person["key"]
-            if person["source"] != "ui/co-data.js":
-                key = "h:" + person["key"]                 # history actors: h:dana is Dana Reyes, the ledger's 'dana'
-            people[key] = dict(person, username=username)
+            persona = person["source"] == "ui/co-data.js"
+            key = ("p:" if persona else "h:") + person["key"]   # h:dana is Dana Reyes, the ledger's 'dana'
+            first = by_username.get(username)
+            if first is None:
+                by_username[username] = key
+                people[key] = dict(person, username=username, merged=False)
+            elif first.startswith("p:") and not persona:
+                people[first].update(title=person["title"], merged=True)
+                self.aliases[key] = first
+            else:
+                raise BuildError(f"{first} and {key} would share the user name {username!r}")
+        master_label, actor = LEDGER_MASTER_LABEL
+        if "h:" + actor in by_username.values() or "h:" + actor in self.aliases:
+            self.aliases["h:" + master_label] = self.aliases.get("h:" + actor, "h:" + actor)
         return people
+
+    def _key(self, key):
+        return self.aliases.get(key, key)
 
     def _at(self, day, hour=9):
         return dates.iso_utc(datetime.combine(dates.shift_date(day, self.as_of), datetime.min.time()).replace(hour=hour))
@@ -125,6 +141,7 @@ class Builder:
     def _context(self, key, company_code, when):
         """The person's context in the company. `today` is the business day the mockup history gives (shifted); `now`
         stays the real clock, so audit and creation times are never backdated (owner 12/04 00:22)."""
+        key = self._key(key)
         sessions_key = (key, company_code)
         if sessions_key not in self.contexts:
             company_id = self.result.companies[company_code]["company_id"]
@@ -139,6 +156,8 @@ class Builder:
             user_id = users.create_user(self.master, person["username"], _unknown_password(), first, last,
                                         f"{person['username']}@westline.example")
             self.result.users[key] = user_id
+        for alias, key in self.aliases.items():             # a merged ledger actor answers to the same user
+            self.result.users[alias] = self.result.users[key]
 
     def chart_csv(self):
         supp = self.supplements
@@ -184,8 +203,14 @@ class Builder:
                 continue                                    # Admin of all three through create_company
             grants = {}
             if key.startswith("p:"):
-                if person["master_in_mockup"]:              # Ana Ruiz: the mockups' Master, here a sample Accountant
+                if person["master_in_mockup"] and person["merged"]:
+                    # Dana Reyes: the mockups' Master and the ledger's Controller, here a sample Admin (owner 20:20)
+                    grants = {c: ROLE_FOR_TITLE[person["title"]] for c in mock_codes}
+                elif person["master_in_mockup"]:            # the mockups' Master, here a sample Accountant
                     grants = {c: role_for_grant(person["role"]) for c in mock_codes}
+                elif person["merged"]:                      # the grant texts are the ledger's job titles (owner 20:20)
+                    grants = {c: ROLE_FOR_TITLE.get(r) or role_for_grant(r)
+                              for c, r in person["grants"].items() if c in mock_codes}
                 else:
                     grants = {c: role_for_grant(r) for c, r in person["grants"].items() if c in mock_codes}
             else:

@@ -1,8 +1,8 @@
 [
  {
   "key": "ana",
-  "name": "Ana Ruiz",
-  "username": "aruiz",
+  "name": "Dana Reyes",
+  "username": "dreyes",
   "source": "ui/co-data.js",
   "aliases": [
    "one"
@@ -52,9 +52,24 @@
   "aliases": [],
   "master_in_mockup": false,
   "grants": {
-   "WSB": "Accountant · Manager",
-   "WSBAZ": "Accountant · Manager",
-   "WEQ": "Accountant · Manager"
+   "WSB": "Admin + Controller",
+   "WSBAZ": "Admin + Controller",
+   "WEQ": "Admin + Controller"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "elena",
+  "name": "Elena Brooks",
+  "username": "ebrooks",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Sales manager",
+   "WSBAZ": "Sales manager",
+   "WEQ": "Sales manager"
   },
   "role": null,
   "title": null
@@ -75,6 +90,36 @@
   "title": null
  },
  {
+  "key": "lena",
+  "name": "Lena Park",
+  "username": "lpark",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Accounts payable",
+   "WSBAZ": "Accounts payable",
+   "WEQ": "Accounts payable"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "marcus",
+  "name": "Marcus Bell",
+  "username": "mbell",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Sales rep",
+   "WSBAZ": "Sales rep",
+   "WEQ": "Sales rep"
+  },
+  "role": null,
+  "title": null
+ },
+ {
   "key": "noaccess",
   "name": "Noor Haddad",
   "username": "nhaddad",
@@ -82,6 +127,66 @@
   "aliases": [],
   "master_in_mockup": false,
   "grants": {},
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "nora",
+  "name": "Nora Webb",
+  "username": "nwebb",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Controller",
+   "WSBAZ": "Controller",
+   "WEQ": "Controller"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "priya",
+  "name": "Priya Shah",
+  "username": "pshah",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Project manager",
+   "WSBAZ": "Project manager",
+   "WEQ": "Project manager"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "sam",
+  "name": "Sam Ortiz",
+  "username": "sortiz",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Accounts receivable",
+   "WSBAZ": "Accounts receivable",
+   "WEQ": "Accounts receivable"
+  },
+  "role": null,
+  "title": null
+ },
+ {
+  "key": "tomas",
+  "name": "Tomas Okafor",
+  "username": "tokafor",
+  "source": "ui/co-data.js",
+  "aliases": [],
+  "master_in_mockup": false,
+  "grants": {
+   "WSB": "Project manager",
+   "WSBAZ": "Project manager",
+   "WEQ": "Project manager"
+  },
   "role": null,
   "title": null
  },

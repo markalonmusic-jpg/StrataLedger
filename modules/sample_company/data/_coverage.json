@@ -9,7 +9,7 @@
  },
  {
   "record_type": "people",
-  "count": 17,
+  "count": 24,
   "sources": [
    "ui/co-data.js",
    "ui/users.js",
@@ -94,7 +94,7 @@
  },
  {
   "record_type": "vendors",
-  "count": 13,
+  "count": 14,
   "sources": [
    "vendors.html"
   ],
@@ -152,19 +152,6 @@
   "extracted": true
  },
  {
-  "record_type": "list page ai_mode_active.html",
-  "count": 4,
-  "sources": [
-   "ai_mode_active.html"
-  ],
-  "extracted": false,
-  "columns": [
-   "Measure",
-   "October",
-   "Target"
-  ]
- },
- {
   "record_type": "list page ap-aging.html",
   "count": 7,
   "sources": [
@@ -217,7 +204,7 @@
  },
  {
   "record_type": "list page assets.html",
-  "count": 4,
+  "count": 5,
   "sources": [
    "assets.html"
   ],
@@ -398,7 +385,7 @@
  },
  {
   "record_type": "list page chart-of-accounts.html",
-  "count": 61,
+  "count": 64,
   "sources": [
    "chart-of-accounts.html"
   ],
@@ -564,6 +551,19 @@
    "Approved by",
    "Status",
    "Action"
+  ]
+ },
+ {
+  "record_type": "list page dashboard.html",
+  "count": 4,
+  "sources": [
+   "dashboard.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Measure",
+   "October",
+   "Target"
   ]
  },
  {
@@ -784,6 +784,24 @@
    "Interest",
    "Principal",
    "Balance after",
+   "Status",
+   "Action"
+  ]
+ },
+ {
+  "record_type": "list page loans.html",
+  "count": 3,
+  "sources": [
+   "loans.html"
+  ],
+  "extracted": false,
+  "columns": [
+   "Loan",
+   "Lender",
+   "Original or limit",
+   "Balance",
+   "Rate",
+   "Next payment",
    "Status",
    "Action"
   ]
