@@ -209,9 +209,10 @@ def approve(context, request_id):
 
 def _own_applier(record_type):
     """The one function that applies an approved change of this record type, or None. Imported here because
-    bank_lines imports approvals."""
+    bank_lines imports approvals. bank_lines._APPLY is its apply function as captured at import (B2 follow-up 4), so
+    rebinding bank_lines.apply_approved_change later changes nothing here."""
     from modules.services import bank_lines
-    return {"bank_statement_line": bank_lines.apply_approved_change}.get(record_type)
+    return {"bank_statement_line": bank_lines._APPLY}.get(record_type)
 
 
 def approve_and_apply(context, request_id, *, on_approved, note=None, apply_args=None):

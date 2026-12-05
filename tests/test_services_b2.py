@@ -10,7 +10,7 @@
 6. Editing a draft whose request is Approved cancels it, with a message (ledger.update_entry).
 7. The Codex approval clear goes through the AI settings service, audit-logged (ai_settings.py).
 8. The CLAUDE.md section 0 bullet.
-9 and 10. Follow-ups 2 and 3: verifier findings and owner answers (12/04 01:55 to 06:40).
+9 to 11. Follow-ups 2 to 4: verifier findings and owner answers (12/04 01:55 to 15:12).
 """
 import ast
 import dataclasses
@@ -539,6 +539,9 @@ def test_only_the_posting_service_passes_agent_auto_post():
     'def post(c, *, auto=False):\n    pass\npost.__kwdefaults__ = {"auto": True}',
     'def post(c, *, auto=False):\n    pass\npost.__kwdefaults__["auto"] = True',
     'setattr(post, "__kwdefaults__", {"auto": True})',
+    'def post(c, *, auto=False):\n    pass\npost.__kwdefaults__.update({"auto": True})',      # owner 12/04 15:12
+    'def post(c, *, auto=False):\n    pass\npost.__kwdefaults__.update(auto=True)',
+    'def post(c, auto=False):\n    pass\npost.__setattr__("__defaults__", (True,))',
 ])
 def test_the_auto_post_scan_finds_every_spelling(text):
     assert auto_post_users({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
@@ -905,9 +908,16 @@ def test_the_fail_safe_stamp_is_refused_for_system_and_import(env):
 # bytes .decode(), .replace, %(name)s dict formatting and names imported from other modules. The scans are a review
 # aid; the real control is the database guard (the Agent stamp's baseline triggers and the write connection's
 # authorizer), which no spelling gets past.
+# B2 follow-up 4 (owner 12/04 15:12): the defaults scan also catches a mutating method call on __kwdefaults__ or
+# __defaults__ (f.__kwdefaults__.update(...)) and f.__setattr__("__defaults__", ...). Known false positives, kept as
+# they are by that decision: getattr(f, "__defaults__") and hasattr(f, "__defaults__") (a read naming the attribute
+# as a string), and a docstring or other string mentioning UPDATE ai_setting.
 
 AI_SETTING_WORDS = ("warning_acknowledged", "as_system_for_fail_safe")
 DEFAULTS_ATTRIBUTES = frozenset({"__defaults__", "__kwdefaults__"})
+MUTATING_METHODS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__",
+                              "__ior__", "__init__"})
+SETATTR_METHODS = frozenset({"__setattr__", "__delattr__"})
 
 
 _SLOT = "\x00"          # a part of a built string the scan cannot read (a parameter, a call)
@@ -926,8 +936,16 @@ def without_comments(sql):
 
 def defaults_writers(tree):
     """True when the module writes a function's __defaults__ or __kwdefaults__ (assignment, augmented assignment,
-    del, a subscript store, or setattr with the name as a string): B2 follow-up 3, owner 12/04 06:40."""
+    del, a subscript store, or setattr with the name as a string): B2 follow-up 3, owner 12/04 06:40. Also a mutating
+    method call on either (f.__kwdefaults__.update(...)) and f.__setattr__("__defaults__", ...): follow-up 4, 15:12."""
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr in MUTATING_METHODS and isinstance(node.func.value, ast.Attribute) \
+                and node.func.value.attr in DEFAULTS_ATTRIBUTES:
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in SETATTR_METHODS \
+                and any(isinstance(a, ast.Constant) and a.value in DEFAULTS_ATTRIBUTES for a in node.args):
+            return True
         if isinstance(node, ast.Attribute) and node.attr in DEFAULTS_ATTRIBUTES \
                 and isinstance(node.ctx, (ast.Store, ast.Del)):
             return True
@@ -1044,6 +1062,8 @@ def test_only_the_ai_settings_service_writes_ai_setting_or_uses_the_fail_safe_st
     'def clear(conn, table="contact"):\n    pass\nclear.__defaults__ = ("ai_setting",)',
     'def clear(conn, *, table="contact"):\n    pass\nclear.__kwdefaults__ = {"table": "ai_setting"}',
     'setattr(clear, "__defaults__", ("ai_setting",))',
+    'def clear(conn, *, table="contact"):\n    pass\nclear.__kwdefaults__.update({"table": "ai_setting"})',
+    'def clear(conn, table="contact"):\n    pass\nclear.__setattr__("__defaults__", ("ai_setting",))',
 ])
 def test_the_writer_scan_finds_every_spelling(text):
     assert ai_setting_writers({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
@@ -1053,6 +1073,7 @@ def test_the_writer_scan_lets_a_read_through():
     assert ai_setting_writers({"modules/ai/ports.py": 'conn.execute("SELECT provider FROM ai_setting")'}) == []
     assert ai_setting_writers({"modules/ai/ports.py": 'conn.execute("SELECT 1 -- UPDATE ai_setting")'}) == []
     assert ai_setting_writers({"modules/ai/ports.py": 'x = f.__defaults__'}) == []
+    assert ai_setting_writers({"modules/ai/ports.py": 'x = f.__kwdefaults__.get("table")'}) == []
 
 
 # --- 9. B2 follow-up 2 (verifier findings; owner 12/04 01:55, 02:55, 03:00) ----------------------------------------
@@ -1440,6 +1461,131 @@ def test_a_persons_analyze_and_reindex_still_work(env):
 @pytest.mark.parametrize("action", [sqlite3.SQLITE_ANALYZE, sqlite3.SQLITE_REINDEX])
 def test_the_authorizer_alone_denies_analyze_and_reindex(action):
     assert database._refuse_ddl_authorizer(action, "contact", None, "main", None) == sqlite3.SQLITE_DENY
+
+
+# --- 11. B2 follow-up 4 (re-verify svv5; owner 12/04 15:12) ---------------------------------------------------------
+
+def test_rebinding_the_apply_function_after_import_changes_nothing_bank_lines_applies(bank, monkeypatch):
+    """Bank lines applies its own apply step, captured at import: a module that rebinds
+    bank_lines.apply_approved_change to a do-nothing function cannot make an approval end Approved unapplied."""
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    monkeypatch.setattr(bank_lines, "apply_approved_change", lambda conn, request, **kwargs: None)
+    assert bank_lines.approve_line_change(ctx_of(env, env.approver), request_id)["status"] == "Approved"
+    assert line(env)["description"] == "Fuel, truck 3"
+
+
+def test_the_rebound_function_is_refused_by_approve_and_apply(bank, monkeypatch):
+    """The rebound module attribute is not the captured apply step, so approve_and_apply refuses it too."""
+    env = bank
+    request_id = bank_lines.request_line_change(agent(env), env.line, {"description": "Fuel, truck 3"})
+    monkeypatch.setattr(bank_lines, "apply_approved_change", lambda conn, request, **kwargs: None)
+    with pytest.raises(ValueError, match="its own function"):
+        approvals.approve_and_apply(ctx_of(env, env.approver), request_id,
+                                    on_approved=bank_lines.apply_approved_change,
+                                    apply_args={"seen_version": line(env)["row_version"]})
+    assert request_status(env, request_id) == "Pending" and line(env)["description"] == "FUEL 1234"
+
+
+# The scan below flags a store, del or setattr on an attribute of a modules.services module (or of a name imported
+# from one) from any other module: plain and augmented assignment, del, setattr/delattr and __setattr__/__delattr__,
+# with the module reached by import, from-import, an alias, a dotted path or a relative import. Out of scope (owner
+# 12/04 15:12, planning reading): vars(m) or m.__dict__ writes, sys.modules and importlib lookups, a module object
+# passed in as an argument, and mutating a module-level dict or list in place. Like the scans above, it is a review aid.
+
+SERVICES = "modules.services"
+
+
+def _dotted_module(path):
+    """"modules/services/bank_lines.py" -> "modules.services.bank_lines"; a package's __init__ -> the package."""
+    parts = path.rsplit(".", 1)[0].split("/")
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def service_module_rebinders(text_by_file):
+    """Files that store, delete or setattr an attribute of a modules.services module other than their own."""
+    found = set()
+    for name, text in text_by_file.items():
+        own = _dotted_module(name)
+        package = own if name.endswith("__init__.py") else own.rsplit(".", 1)[0]
+        tree = ast.parse(text)
+        aliases = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    aliases[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    parts = package.split(".")
+                    parts = parts[:len(parts) - (node.level - 1)]
+                    base = ".".join(parts + ([node.module] if node.module else []))
+                for a in node.names:
+                    aliases[a.asname or a.name] = f"{base}.{a.name}"
+
+        def dotted(node):
+            if isinstance(node, ast.Name):
+                return aliases.get(node.id)
+            if isinstance(node, ast.Attribute):
+                head = dotted(node.value)
+                return head and f"{head}.{node.attr}"
+            return None
+
+        def is_other_service(node):
+            path = dotted(node)
+            return path is not None and (path == SERVICES or path.startswith(SERVICES + ".")) \
+                and path != own and not path.startswith(own + ".")
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)) \
+                    and is_other_service(node.value):
+                found.add(name)
+            elif isinstance(node, ast.Call) and node.args and (
+                    (isinstance(node.func, ast.Name) and node.func.id in ("setattr", "delattr")
+                     and is_other_service(node.args[0]))
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr in SETATTR_METHODS
+                        and (is_other_service(node.func.value) or is_other_service(node.args[0])))):
+                found.add(name)
+    return sorted(found)
+
+
+def test_no_module_rebinds_an_attribute_of_a_service_module():
+    files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8")
+             for p in [*sorted((ROOT / "modules").rglob("*.py")), ROOT / "app_strata.pyw"]}
+    assert service_module_rebinders(files) == []
+
+
+@pytest.mark.parametrize("text", [
+    "from modules.services import bank_lines\nbank_lines.apply_approved_change = noop",
+    'from modules.services import bank_lines\nsetattr(bank_lines, "apply_approved_change", noop)',
+    "from modules.services import bank_lines\ndel bank_lines.apply_approved_change",
+    "from modules.services import bank_lines as bl\nbl.apply_approved_change = noop",
+    "import modules.services.bank_lines as bl\nbl.x = 1",
+    "import modules.services.bank_lines\nmodules.services.bank_lines.apply_approved_change = noop",
+    "from modules import services\nservices.bank_lines._APPLY = noop",
+    'from modules.services import bank_lines\ndelattr(bank_lines, "_APPLY")',
+    'from modules.services import bank_lines\nobject.__setattr__(bank_lines, "_APPLY", noop)',
+    "from modules.services import approvals\napprovals.APPLIED_BY_ITS_SERVICE = {}",
+    "from modules.services import money\nmoney.LIMIT += 1",
+    "from modules.services.bank_lines import approve_line_change\napprove_line_change.__wrapped__ = noop",
+])
+def test_the_rebinding_scan_finds_every_spelling(text):
+    assert service_module_rebinders({"modules/ai/ports.py": text}) == ["modules/ai/ports.py"]
+
+
+def test_the_rebinding_scan_finds_a_relative_import_inside_the_services():
+    text = "from . import bank_lines\nbank_lines._APPLY = noop"
+    assert service_module_rebinders({"modules/services/ledger.py": text}) == ["modules/services/ledger.py"]
+
+
+@pytest.mark.parametrize("text", [
+    "from modules.services import bank_lines\nf = bank_lines.apply_approved_change\nbank_lines.approve_line_change(c, 1)",
+    'from modules.services import bank_lines\nf = getattr(bank_lines, "_APPLY")',
+    "from modules.services import bank_lines\nrow = {}\nrow.x = bank_lines._APPLY",
+    "import os\nos.environ_copy = 1",
+])
+def test_the_rebinding_scan_lets_a_read_through(text):
+    assert service_module_rebinders({"modules/ai/ports.py": text}) == []
 
 
 # --- 8. CLAUDE.md --------------------------------------------------------------------------------------------------
