@@ -40,7 +40,7 @@ PYWEBVIEW_INTERNAL_NAMES = ("_pywebviewAlert", "console", "pywebviewMoveWindow",
                             "pywebviewStateDelete", "call.__globals__", "call.__call__", "exposed_call", "dispatcher")
 
 
-APP_PAGE = "https://app.melara.invalid/index.html"
+APP_PAGE = "https://app.melara.invalid/app.html"
 
 
 class FakeArgs:
@@ -96,7 +96,7 @@ def guarded(world, monkeypatch):
     from modules.api.actions import BUILT
     registry = build([], [*BUILT, Action(name="test.boom", service="t", permission="-", sub_phase="3.1",
                                          writes=False, scope="none", input={}, output={}, handler=boom)],
-                     {"index.html": "3.1"})
+                     {"app.html": "3.1"})
     dispatcher = Dispatcher(world.master, registry)
     bridge = bridge_module.install_guard(dispatcher)
     # Fail at once without the guard: pywebview's own hook would show a modal box for _pywebviewAlert and hang
@@ -175,9 +175,9 @@ def test_a_refused_name_leaves_the_window_answering(guarded):
     bridge, window, chrome = guarded
     for name in SPIKE_BYPASS_NAMES:
         post(chrome, name, [])
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None])
     envelope = answer(window)
-    assert result_of(envelope)["page"] == "index.html"
+    assert result_of(envelope)["page"] == "app.html"
     assert SECRET not in "".join(window.scripts)
 
 
@@ -185,7 +185,7 @@ def test_the_hook_returns_before_any_work(guarded):
     bridge, window, chrome = guarded
     gate = threading.Event()
     bridge.intake.submit(gate.wait, 10)                           # the intake worker is busy
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])   # returns at once regardless
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None])   # returns at once regardless
     assert window.scripts == []
     gate.set()
     assert answer(window)["ok"] is True
@@ -208,7 +208,7 @@ def test_a_2_mb_call_gets_the_typed_error(guarded):
 
 def test_a_bad_reply_id_is_refused_not_pasted_into_script(guarded):
     bridge, window, chrome = guarded
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None], value_id='"]);alert(1);//')
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None], value_id='"]);alert(1);//')
     drain(bridge)
     assert bridge.refused == 1 and window.scripts == []
 
@@ -235,7 +235,7 @@ def test_the_exposed_function_is_plain_and_named_call(guarded):
     bridge, _, _ = guarded
     exposed = bridge.exposed_call()
     assert exposed.__name__ == "call"
-    assert exposed("session.capabilities", {"page": "index.html"})["ok"] is True
+    assert exposed("session.capabilities", {"page": "app.html"})["ok"] is True
 
 
 def test_the_host_never_passes_a_js_api_object():
@@ -248,7 +248,7 @@ def test_message_ids_cannot_collide_across_calls(guarded):
     bridge, window, chrome = guarded
     ids = {uuid.uuid4().hex[:8] for _ in range(5)}
     for value_id in ids:
-        post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None], value_id=value_id)
+        post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None], value_id=value_id)
     deadline = threading.Event()
     for _ in range(200):
         if len(window.scripts) == len(ids):
@@ -258,12 +258,12 @@ def test_message_ids_cannot_collide_across_calls(guarded):
 
 
 @pytest.mark.parametrize("source", ["https://example.com/", "https://app.melara.invalid.evil.com/x.html",
-                                    "http://app.melara.invalid/index.html", "about:blank", "", None,
-                                    "file:///C:/x/index.html"])
+                                    "http://app.melara.invalid/app.html", "about:blank", "", None,
+                                    "file:///C:/x/app.html"])
 def test_a_call_from_any_other_page_is_refused(guarded, caplog, source):
     bridge, window, chrome = guarded
     caplog.set_level(logging.WARNING)
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None], source=source)
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None], source=source)
     drain(bridge)
     assert bridge.refused == 1 and window.scripts == []
     assert "the bridge refused a message from another page" in caplog.text
@@ -300,12 +300,12 @@ def test_an_oversized_message_with_no_readable_id_is_logged_and_dropped(guarded,
 def test_the_window_answers_after_an_oversized_message(guarded):
     bridge, window, chrome = guarded
     post(chrome, "call", ["session.capabilities", {"page": "x" * (3 * 1024 * 1024)}, None], value_id="16")
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None])
     for _ in range(200):
         if len(window.scripts) == 2:
             break
         threading.Event().wait(0.05)
-    assert result_of(answer(window))["page"] == "index.html"
+    assert result_of(answer(window))["page"] == "app.html"
 
 
 # --- F6: a refused string body logs only its type and length ---------------------------------------------------------
@@ -382,16 +382,16 @@ def test_a_new_window_request_is_refused_logged_and_never_reaches_the_os(guarded
     drain(bridge)
     assert args.handled is True and chrome.loaded == [] and no_os == []
     assert "the host refused a new window" in caplog.text
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
-    assert result_of(answer(window))["page"] == "index.html"         # the window still answers
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None])
+    assert result_of(answer(window))["page"] == "app.html"         # the window still answers
 
 
 def test_a_new_window_for_an_app_page_opens_in_the_same_view(guarded, no_os):
     bridge, window, _ = guarded
     chrome = FakeChromeWithLoad(window)
-    args = FakeNewWindowArgs("https://app.melara.invalid/index.html")
+    args = FakeNewWindowArgs("https://app.melara.invalid/app.html")
     edgechromium.EdgeChrome.on_new_window_request(chrome, None, args)
-    assert args.handled is True and chrome.loaded == ["https://app.melara.invalid/index.html"] and no_os == []
+    assert args.handled is True and chrome.loaded == ["https://app.melara.invalid/app.html"] and no_os == []
 
 
 @pytest.mark.parametrize("uri", ["ms-settings:about", "https://example.com/", "mailto:a@example.com",
@@ -405,12 +405,12 @@ def test_a_link_with_another_protocol_is_cancelled_and_logged(guarded, no_os, ca
     assert args.Cancel is True and no_os == []
     assert "the host refused a navigation" in caplog.text
     assert uri not in caplog.text                                  # scheme and host only, never the whole address
-    post(chrome, "call", ["session.capabilities", {"page": "index.html"}, None])
-    assert result_of(answer(window))["page"] == "index.html"
+    post(chrome, "call", ["session.capabilities", {"page": "app.html"}, None])
+    assert result_of(answer(window))["page"] == "app.html"
 
 
 def test_a_link_inside_the_app_is_not_cancelled(guarded):
-    args = FakeNavigationArgs("https://app.melara.invalid/index.html")
+    args = FakeNavigationArgs("https://app.melara.invalid/app.html")
     bridge_module.on_navigation_starting(None, args)
     assert args.Cancel is False
 

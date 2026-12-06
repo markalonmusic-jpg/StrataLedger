@@ -47,7 +47,7 @@ def page(world):
                                  scope="none", input={}, output={}, handler=never),
                           Action(name="test.slow", service="t", permission="-", sub_phase="3.1", writes=False,
                                  scope="none", long=True, input={}, output={"stopped": "bool"}, handler=slow)],
-                     {"index.html": "3.1"})
+                     {"app.html": "3.1"})
     dispatcher = Dispatcher(world.master, registry)
     with TestAdapter(world.master, dispatcher=dispatcher) as adapter:
         with sync_api.sync_playwright() as playwright:
@@ -55,7 +55,7 @@ def page(world):
             try:
                 tab = browser.new_page()
                 tab.clock.install()
-                tab.goto(adapter.url + "/index.html")
+                tab.goto(adapter.url + "/app.html")
                 wait_for(tab, "document.body.dataset.ready === '1'")
                 tab.gates = gates
                 yield tab

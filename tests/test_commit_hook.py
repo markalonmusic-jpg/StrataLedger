@@ -184,11 +184,14 @@ def test_xdist_is_reported_missing_when_it_cannot_be_found(monkeypatch):
     assert hook.xdist_available() is False
 
 
-def test_plain_pytest_still_works_without_xdist():
-    """No addopts turn on xdist, so `python -m pytest -q` runs in one process when xdist is absent or disabled."""
+def test_plain_pytest_still_works_without_xdist(tmp_path):
+    """No addopts turn on xdist, so `python -m pytest -q` runs in one process when xdist is absent or disabled.
+    The nested run gets its own base temp folder and no PYTEST_ADDOPTS: it would otherwise inherit the outer run's
+    --basetemp and wipe the folder the outer run's tests are using (every later test then errors)."""
+    env = {name: value for name, value in os.environ.items() if name != "PYTEST_ADDOPTS"}
     result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:xdist", "-p", "no:cacheprovider",
-                             "tests/test_requirements.py"], cwd=HOOK.parent.parent.parent, capture_output=True,
-                            text=True, timeout=300)
+                             f"--basetemp={tmp_path / 'nested'}", "tests/test_requirements.py"],
+                            cwd=HOOK.parent.parent.parent, capture_output=True, text=True, timeout=300, env=env)
     assert result.returncode == 0, result.stdout[-2000:]
 
 

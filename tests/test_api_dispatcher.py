@@ -102,7 +102,7 @@ def make(meter, *, hold=0.05):
         Action(name="test.later", service="t", permission="-", sub_phase="3.5", writes=False),
     ]
     from modules.api.actions import BUILT
-    return build([], [*BUILT, *rows], {"index.html": "3.1"})
+    return build([], [*BUILT, *rows], {"app.html": "3.1"})
 
 
 @pytest.fixture
@@ -347,7 +347,7 @@ def test_a_repeat_from_another_person_is_refused(world, api, meter):
     w = Action(name="test.signed_write", service="t", permission="signed_in", sub_phase="3.1", writes=True,
                scope="session", input={}, output={"user_id": "id"},
                handler=lambda c, p: {"user_id": c.session.user_id})
-    api.registry = build([], [*registry.actions.values(), w], {"index.html": "3.1"})
+    api.registry = build([], [*registry.actions.values(), w], {"app.html": "3.1"})
     assert api.call("test.signed_write", {}, request)["ok"] is True
     api.call("session.signin", {"username": "bob", "password": PASSWORD}, rid())
     assert refused_as(api.call("test.signed_write", {}, request), "request_reused")
@@ -467,11 +467,11 @@ def test_shapes_refuse_unknown_types_and_secrets_never_go_out():
 
 def test_the_registry_holds_the_page_map_rows():
     registry = registry_module.default_registry()
-    # the map's 521 actions, plus session.capabilities and task.cancel (API-layer actions the map does not list)
-    assert len(registry.actions) == 521 + 2
-    assert sum(1 for a in registry.actions.values() if not a.built) == 521 - 2   # session.signin, company.list
+    # the map's 522 actions (bank_account.details split in two), plus session.capabilities and task.cancel (API-layer actions the map does not list)
+    assert len(registry.actions) == 522 + 2
+    assert sum(1 for a in registry.actions.values() if not a.built) == 522 - 2   # session.signin, company.list
     assert registry.page_sub_phases["companies.html"] == "3.1"
-    assert registry.get("company.list").pages == ("companies.html", "index.html")
+    assert registry.get("company.list").pages == ("app.html", "companies.html")
     assert registry.get("bill.post") is None or not registry.get("bill.post").built
 
 
@@ -528,7 +528,7 @@ def test_the_planned_rows_match_the_conversion_script(tmp_path, capsys):
 def test_the_conversion_script_writes_only_where_it_is_told(tmp_path):
     script = _conversion_script()
     out = tmp_path / "x.py"
-    script.write_rows(out, [("a.b", "-", "s", "exists", "3.1", ("index.html",), False)], {"index.html": "3.1"},
+    script.write_rows(out, [("a.b", "-", "s", "exists", "3.1", ("app.html",), False)], {"app.html": "3.1"},
                       "map.md")
     assert bytes([13, 10]) not in out.read_bytes() and out.read_text(encoding="utf-8").startswith('"""GENERATED')
 
@@ -590,7 +590,7 @@ def test_the_http_adapter_serves_the_same_api(world):
         assert [c["company_code"] for c in result_of(listed)["companies"]] == ["CHILD", "OTHER", "PARENT"]
         big = post(adapter.url, {"action": "session.capabilities", "params": {"page": "x" * (2 * 1024 * 1024)}})
         assert refused_as(big, "payload_too_large")
-        with urllib.request.urlopen(adapter.url + "/index.html", timeout=10) as page:
+        with urllib.request.urlopen(adapter.url + "/app.html", timeout=10) as page:
             assert b"shared/api.js" in page.read()
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(adapter.url + "/../config.py", timeout=10)

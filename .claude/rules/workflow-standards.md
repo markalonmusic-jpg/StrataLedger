@@ -24,3 +24,4 @@ applies the gate. Where this file and CLAUDE.md section 8 differ, this file wins
 ## Prevention rules
 - A test that checks a read wrote nothing compares the database file itself; an empty `-wal` and the `-shm`
   left by a read-only WAL reader (AX1) are not writes (seen twice in step B2).
+- A test never calls `monkeypatch.undo()`: it also undoes the fixtures' patches (`backup_dir`), and the next step then writes into the real app data folder (the nightly `addon-demo` backup leak, 12/05); use `monkeypatch.context()`. A test that starts pytest gives it its own `--basetemp` and drops `PYTEST_ADDOPTS`, or the nested run wipes the outer run's folder. `tests/write_guard.py` errors any test that writes outside its base temp folder.

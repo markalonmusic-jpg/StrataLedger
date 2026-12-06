@@ -253,16 +253,36 @@ def page_call_violations(rel, text, registry):
 
 
 # Only shared/api.js may reach Python: no page talks to the bridge, pywebview or the HTTP route itself, or takes the
-# client off the window other than as api.call / api.start (F3).
+# client off the window other than as api.call / api.start (F3). The CSP (below) blocks most of these at run time; these
+# rules keep a later page from relying on that alone (owner 12/05 14:10, 3.1-B re-verify). String literals joined with
+# + are read as one string first, so 'pywe' + 'bview' and "/api/" + "call" are caught as what they spell.
 CLIENT_FILE = "app/web/shared/api.js"
 OTHER_ROUTES = (
-    (re.compile(r"\bchrome\s*\.\s*webview\b|\bchrome\s*\[\s*[\"'`]webview"), "chrome.webview"),
+    (re.compile(r"\bchrome\s*(?:\?\.|\.)\s*webview\b|\bchrome\s*(?:\?\.\s*)?\[\s*[\"'`]webview"), "chrome.webview"),
+    (re.compile(r"\bchrome\s*\?\.|\bchrome\s*\["), "chrome reached by ?. or [ ]"),
+    (re.compile(r"\b(?:window|globalThis|self|top|parent|frames)\s*\.\s*chrome\b"), "window.chrome"),
+    (re.compile(r"[\"'`]chrome[\"'`]"), "the name chrome as a string"),
     (re.compile(r"\bpywebview\b"), "pywebview"),
-    (re.compile(r"/api/(?:call|events)\b"), "the /api/ route"),
+    (re.compile(r"[\"'`][^\"'`\n]*webview[^\"'`\n]*[\"'`]", re.IGNORECASE), "a string naming webview"),
+    (re.compile(r"/api/"), "the /api/ route"),
     (re.compile(r"\b(?:window|globalThis|self|top|parent|frames)\s*\[\s*[\"'`]api[\"'`]\s*\]"), 'window["api"]'),
     (re.compile(r"\b(?:window|globalThis|self|top|parent|frames)\s*\.\s*api\b(?!\s*\.\s*(?:call|start)\s*\()"),
      "window.api other than api.call"),
+    (re.compile(r"\beval\b"), "eval"),
+    (re.compile(r"\bnew\s+Function\b|(?<![\w.])Function\s*\("), "new Function"),
+    (re.compile(r"(?<![\w.])import\s*\("), "dynamic import()"),
+    (re.compile(r"<script\b[^>]*\bsrc\s*=\s*[\"']?\s*(?:https?:)?//", re.IGNORECASE), "a remote <script src>"),
 )
+CONCATENATION = re.compile(r"([\"'`])([^\"'`\n]*)\1\s*\+\s*([\"'`])([^\"'`\n]*)\3")
+
+
+def joined_strings(line):
+    """The line with "a" + "b" read as "ab", repeated until nothing joins."""
+    while True:
+        joined = CONCATENATION.sub(lambda m: m.group(1) + m.group(2) + m.group(4) + m.group(1), line)
+        if joined == line:
+            return line
+        line = joined
 
 
 def route_violations(rel, text):
@@ -270,8 +290,9 @@ def route_violations(rel, text):
         return []
     found = []
     for number, line in enumerate(text.splitlines(), 1):
-        found += [(number, what) for pattern, what in OTHER_ROUTES if pattern.search(line)]
-    return found
+        found += [(number, what) for line_text in {line, joined_strings(line)}
+                  for pattern, what in OTHER_ROUTES if pattern.search(line_text)]
+    return sorted(set(found))
 
 
 def test_only_the_client_reaches_python():
@@ -293,12 +314,38 @@ def test_the_client_file_exists_where_the_route_rule_expects_it():
     ('window["api"].call("bill.post", {});', 'window["api"]'),
     ("var a = window.api; a.call('bill.post');", "window.api other than api.call"),
     ("globalThis.api.start", "window.api other than api.call"),
+    ('window["chrome"].webview.postMessage(x);', "the name chrome as a string"),
+    ("window.chrome?.webview.postMessage(x);", "chrome.webview"),
+    ("const c = window.chrome; c?.webview;", "window.chrome"),
+    ("chrome?.webview.postMessage(x);", "chrome.webview"),
+    ("var h = chrome[k];", "chrome reached by ?. or [ ]"),
+    ("var w = window[ 'chrome' ];", "the name chrome as a string"),
+    ("var n = 'pywe' + 'bview'; window[n].api.call('x');", "pywebview"),
+    ("var n = 'web' + 'view'; chrome[n].postMessage(x);", "a string naming webview"),
+    ("fetch(`/api/${name}`, {method: 'POST'});", "the /api/ route"),
+    ('fetch("/ap" + "i/call", {method: "POST"});', "the /api/ route"),
+    ("fetch('/' + 'api' + '/call');", "the /api/ route"),
+    ("eval(code);", "eval"),
+    ("window.eval('1');", "eval"),
+    ("const f = new Function('return 1');", "new Function"),
+    ("const f = Function('return 1');", "new Function"),
+    ("import('./other.js').then(run);", "dynamic import()"),
+    ('<script src="https://cdn.example.com/x.js"></script>', "a remote <script src>"),
+    ('<script defer src="//cdn.example.com/x.js"></script>', "a remote <script src>"),
 ])
 def test_the_route_rule_catches_a_violation(snippet, what):
     assert what in [w for _, w in route_violations("app/web/pages/x.js", snippet)]
     assert not route_violations("app/web/pages/x.js", 'api.call("company.list", {});\n'
                                                      'window.api.call("company.list", {});')
     assert not route_violations(CLIENT_FILE, snippet)            # the client itself is the one route
+
+
+def test_the_route_rule_leaves_ordinary_page_code_alone():
+    ordinary = ('<script src="shared/api.js"></script>\n<script src="app.js"></script>\n'
+                'api.call("company.list", {}).then(function (r) { show(r.companies); });\n'
+                'var label = "Sign" + " in"; const evaluate = 1; function importance() {}\n')
+    assert route_violations("app/web/pages/x.js", ordinary) == []
+    assert route_violations("app/web/pages/x.js", "x = a + b; y = 'ab' + c;") == []
 
 
 def test_pages_call_only_registered_actions_of_their_sub_phase():
@@ -309,17 +356,83 @@ def test_pages_call_only_registered_actions_of_their_sub_phase():
 
 
 @pytest.mark.parametrize("rel, snippet", [
-    ("app/web/index.js", 'api.call("bill.post", {});'),             # registered, but built in 3.5
-    ("app/web/index.js", 'api.call("nothing.here", {});'),          # not registered
-    ("app/web/index.js", "api.call(name, {});"),                    # not a literal
+    ("app/web/app.js", 'api.call("bill.post", {});'),             # registered, but built in 3.5
+    ("app/web/app.js", 'api.call("nothing.here", {});'),          # not registered
+    ("app/web/app.js", "api.call(name, {});"),                    # not a literal
     ("app/web/pages/x/nowhere.js", 'api.call("company.list", {});'),  # not a registered page
-    ("app/web/index.js", 'var c = api.call; c("bill.post", {});'),  # the call taken out of the client
-    ("app/web/index.js", 'api["call"]("bill.post", {});'),          # reached by subscript
+    ("app/web/app.js", 'var c = api.call; c("bill.post", {});'),  # the call taken out of the client
+    ("app/web/app.js", 'api["call"]("bill.post", {});'),          # reached by subscript
 ])
 def test_the_page_call_rule_catches_a_violation(rel, snippet):
     from modules.api.registry import default_registry
     assert page_call_violations(rel, snippet, default_registry())
-    assert not page_call_violations("app/web/index.js", 'api.call("company.list", {});', default_registry())
+    assert not page_call_violations("app/web/app.js", 'api.call("company.list", {});', default_registry())
+
+
+# --- Rule 5b: every page carries the content-security policy (3.1-B re-verify, owner 12/05 14:10) ---------------------
+
+CSP_META = re.compile(r"<meta\b[^>]*http-equiv\s*=\s*[\"']Content-Security-Policy[\"'][^>]*>", re.IGNORECASE | re.DOTALL)
+CSP_CONTENT = re.compile(r"\bcontent\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", re.IGNORECASE | re.DOTALL)
+
+
+def csp_violations(text):
+    """What is wrong with the page's CSP meta tag: it must exist, allow scripts and connections from 'self' only, and
+    never name 'unsafe-eval' or (for scripts) 'unsafe-inline'."""
+    metas = CSP_META.findall(text)
+    if len(metas) != 1:
+        return [f"{len(metas)} CSP meta tags (one is required)"]
+    content = CSP_CONTENT.search(metas[0])
+    policy = (content.group(1) or content.group(2) or "") if content else ""
+    directives = {}
+    for part in policy.split(";"):
+        words = part.split()
+        if words:
+            directives[words[0].lower()] = words[1:]
+    found = []
+    if directives.get("script-src") != ["'self'"]:
+        found.append("script-src must be exactly 'self'")
+    if directives.get("connect-src") != ["'self'"]:
+        found.append("connect-src must be exactly 'self'")
+    if "'unsafe-eval'" in policy.lower():
+        found.append("'unsafe-eval' is named")
+    for name in ("script-src", "default-src", "script-src-elem", "script-src-attr"):
+        if "'unsafe-inline'" in [w.lower() for w in directives.get(name, [])]:
+            found.append(f"'unsafe-inline' is allowed for scripts in {name}")
+    return found
+
+
+def test_every_page_carries_the_csp():
+    pages = [(rel, text) for rel, text in web_files() if rel.endswith(".html")]
+    assert pages, "app/web holds at least the start page"
+    assert {rel: v for rel, text in pages if (v := csp_violations(text))} == {}
+
+
+GOOD_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "img-src 'self' data:")
+
+
+def page_with(policy):
+    return f'<head><meta http-equiv="Content-Security-Policy"\n content="{policy}"></head>'
+
+
+@pytest.mark.parametrize("text", [
+    "<head><title>x</title></head>",                                                           # no policy
+    page_with(GOOD_CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'")),
+    page_with(GOOD_CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")),
+    page_with(GOOD_CSP.replace("script-src 'self';", "")),                                    # no script-src
+    page_with(GOOD_CSP.replace("script-src 'self'", "script-src 'self' https://cdn.example.com")),
+    page_with(GOOD_CSP.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:8000")),
+    page_with(GOOD_CSP.replace("; connect-src 'self'", "")),                                  # no connect-src
+    page_with("script-src *; connect-src 'self'"),
+    page_with(GOOD_CSP) + page_with(GOOD_CSP),                                                  # two tags
+    page_with(GOOD_CSP).replace("Content-Security-Policy", "X-Other")])
+def test_the_csp_rule_catches_a_violation(text):
+    assert csp_violations(text)
+
+
+def test_the_csp_rule_accepts_the_start_page_policy():
+    assert csp_violations(page_with(GOOD_CSP)) == []
+    assert csp_violations(page_with("script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'")) == []
 
 
 # --- Rule 6: the test adapter is never imported by the entry point or packaged -----------------------------------
@@ -493,8 +606,8 @@ def test_the_host_switches_external_links_off():
 @pytest.mark.parametrize("snippet, what", [
     ("webview.create_window('x', html='', js_api=Api())", "js_api="),
     ("webview.start(go, w, http_server=True)", "http_server not False"),
-    ("webview.create_window('x', url='index.html')", "url= not an absolute https URL"),
-    ("webview.create_window('x', 'web/index.html')", "url= not an absolute https URL"),
+    ("webview.create_window('x', url='app.html')", "url= not an absolute https URL"),
+    ("webview.create_window('x', 'web/app.html')", "url= not an absolute https URL"),
     ("webview.settings['ALLOW_FILE_URLS'] = True", "ALLOW_FILE_URLS not False"),
     ("webview.settings['REMOTE_DEBUGGING_PORT'] = 9222", "REMOTE_DEBUGGING_PORT"),
     ("ARGS = '--disable-gpu --remote-debugging-port=9222'", "REMOTE_DEBUGGING_PORT"),

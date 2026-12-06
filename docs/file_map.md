@@ -26,11 +26,12 @@ in code (`tests/test_config_paths.py` fails on one).
   that lets only `call` and `pywebviewAsyncCallback` through, only from the app's own pages, refuses and logs
   everything else (bypass names, new windows, other protocols), and answers oversized calls `payload_too_large`.
 - `app/web/` - the pages. `shared/api.js` is the only route to Python (`api.call("area.action", params)`, typed
-  `ApiError` in the contract shape, 30 s timeout, caller-supplied request ids); `index.html` is the 3.1-B start page
+  `ApiError` in the contract shape, 30 s timeout, caller-supplied request ids); `app.html` is the 3.1-B start page
   (sign in, list companies). Static rules: tests/test_static_api.py.
 - `modules/api/` - the API layer between pages and services (plan 3A-3F): `registry.py` (one row per action; the
-  page map's 521 actions are generated into `planned_actions.py` by `scripts/convert_page_map.py`, unbuilt until
-  their sub-phase), `dispatcher.py` (bounded pool of 8, writer lock per database, request ids, `session_epoch` on every
+  page map's 522 actions are generated into `planned_actions.py` by `scripts/convert_page_map.py` from
+  docs/phase3/page_action_map_sectionB.md, unbuilt until their sub-phase; an action's sub-phase is its area's, and a
+  button for a later area is a link, listed in `LINKS`, never a call), `dispatcher.py` (bounded pool of 8, writer lock per database, request ids, `session_epoch` on every
   call, 1 MB limit, long calls with progress and cancel), `errors.py` (the contract's reply and error shape,
   docs/contracts/reports.md sections 1 and 9: kinds, refs in the log), `shapes.py`, `values.py`, `files.py` (files
   by opaque id), `actions.py` (the built actions). It imports only services; services never import it.

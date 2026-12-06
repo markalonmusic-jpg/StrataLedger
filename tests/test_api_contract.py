@@ -170,13 +170,13 @@ def test_contract_session_signin_ends_the_previous_persons_company(world, api):
 
 # --- session.capabilities -------------------------------------------------------------------------------------------
 
-def capabilities(api, page="index.html"):
+def capabilities(api, page="app.html"):
     return api.call("session.capabilities", {"page": page})
 
 
 def test_contract_session_capabilities_signed_out(world, api):
     data = ok(capabilities(api), "session.capabilities")
-    assert data == {"page": "index.html", "signed_in": False,
+    assert data == {"page": "app.html", "signed_in": False,
                     "allowed_actions": ["session.capabilities", "session.signin", "task.cancel"], "live_areas": []}
 
 
@@ -225,9 +225,9 @@ def test_contract_session_capabilities_checks_the_epoch_and_signs_out(world, api
 def test_contract_session_capabilities_repeat_reads_again(world, api):
     world.user("ann")
     request = rid()
-    first = api.call("session.capabilities", {"page": "index.html"}, request)
+    first = api.call("session.capabilities", {"page": "app.html"}, request)
     sign_in(api, "ann")
-    again = api.call("session.capabilities", {"page": "index.html"}, request)
+    again = api.call("session.capabilities", {"page": "app.html"}, request)
     assert result_of(first)["signed_in"] is False and result_of(again)["signed_in"] is True   # a read is never replayed
 
 
@@ -373,5 +373,5 @@ def test_threads_are_released(world, api):
     world.user("ann")
     before = threading.active_count()
     for _ in range(3):
-        api.submit("session.capabilities", {"page": "index.html"}).result(10)
+        api.submit("session.capabilities", {"page": "app.html"}).result(10)
     assert threading.active_count() <= before + api.max_concurrent

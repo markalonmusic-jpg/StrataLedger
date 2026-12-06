@@ -46,7 +46,7 @@
     });
   });
 
-  api.call("session.capabilities", { page: "index.html" }).then(function () {
+  api.call("session.capabilities", { page: "app.html" }).then(function () {
     document.body.setAttribute("data-ready", "1");
   }, function (error) {
     signinError.textContent = shown(error);

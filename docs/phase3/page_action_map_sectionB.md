@@ -1,10 +1,30 @@
 # Phase 3 page-to-action map, section B (repo copy)
 
+**Change note 2026-12-05 (placements; owner 12/05 12:50).** Section B changed as follows: 18 permission code
+corrections and 13 single-code fixes; 21 list exports and prints moved to the page's view code;
+2 capture codes; 1 row split (`bank_account.details` into `details_get` and `details_set`);
+1 row replaced (`company.backup_all` on company-group.html is `backup.run` on the group file; the Master-only
+`company.backup_all` stays on console-backups.html); 3 rows added (`period.reopen` and `period.unlock_area` on
+period-lock.html, `job.update` on jobs.html); 42 rows marked as links to a later area. New tables: Non-product pages
+that carry rows, API-layer actions, Placements (the page and action moves). Open until the company group merge: `report.consolidated`
+(`company.group_overview`), `user.revoke_access` (replaces `user.deny_access`), the per-company launcher. The repo copy is the source of
+truth; the converter reads it.
+
+
 Copied on 2026-12-05 from section B of `C:\Users\marka\Strata_Teams\docs\phase3_page_action_map_2026-12-03.md` (lines 184-1718 of that file; sections A and C-H stay in the planning folder). **This repo copy is now the source of truth** for `scripts/convert_page_map.py` and `modules/api/planned_actions.py` (owner v319, item 4); edit it here and keep the planning copy in step. `STRATALEDGER_PAGE_MAP` overrides the path.
 
 ## B. Actions per product page
 
 Rows are grouped by wave. A page named in two waves in the plan (for example `capture-inbox.html`: manual capture in 3, AI in 9) is listed once in its first wave.
+
+**Placement rules (2026-12-05, owner 12/05 12:50).** An action belongs to its area's sub-phase (`AREA_SUB_PHASE` in
+scripts/convert_page_map.py), not to the earliest page that shows a button for it. A row marked `(link, hidden until X)`
+is a button on an earlier page for a later area's action: it is a link that opens the owning page with details
+prefilled, hidden until that area is live, and it never calls the action (owner answer 1). A list export or print
+uses the page's own view code, with money columns hidden without `money.view`; `report.export` stays on report pages
+only (owner answer 5). `capture.confirm` and `capture.attach_to` take the target document's create code and are
+refused for the assistant (owner answer 4). A permission is one code or one of `-`, `signed_in`, `own`, `master`,
+`per_document`.
 
 ### Wave 0 Foundation
 
@@ -13,9 +33,9 @@ _Known issue: launcher shows archived companies; "Open Existing Ledger File" can
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `company.list` | - | companies.list_companies (archived hidden by flag) | exists | companies.html:12:119 |
-| `company.open` | company access | companies.open_company | exists | companies.html:12:200 |
-| `company.create` | company.create (Master for the first) | companies.create_company (today: require_master only) | partly exists | companies.html:12:493 |
+| `company.list` | signed_in | companies.list_companies (archived hidden by flag) | exists | companies.html:12:119 |
+| `company.open` | signed_in | companies.open_company; the per-company grant is checked in open_company | exists | companies.html:12:200 |
+| `company.create` | company.create | companies.create_company (today: require_master only); a new group file is Master-only, checked in the service (owner 12/03 answer 9) | partly exists | companies.html:12:493 |
 
 #### first-run.html: First-run: create Master and first company
 _Recovery code Download/Copy comes from the same create call._
@@ -23,8 +43,8 @@ _Recovery code Download/Copy comes from the same create call._
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `session.first_run_master` | - | auth.create_first_master, auth.master_setup_state | exists | first-run.html:4:4112 |
-| `company.creation_options` | - | companies.creation_options | exists | first-run.html:4:6026 |
-| `company.create` | company.create (Master for the first) | companies.create_company (today: require_master only) | partly exists | first-run.html:4:6949 |
+| `company.creation_options` | signed_in | companies.creation_options | exists | first-run.html:4:6026 |
+| `company.create` | company.create | companies.create_company (today: require_master only); a new group file is Master-only, checked in the service (owner 12/03 answer 9) | partly exists | first-run.html:4:6949 |
 
 #### login.html: Sign in
 
@@ -37,9 +57,9 @@ _Recovery code Download/Copy comes from the same create call._
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `company.creation_options` | - | companies.creation_options | exists | new-company.html:28:385 |
-| `company.create` | company.create (Master for the first) | companies.create_company (today: require_master only) | partly exists | new-company.html:28:10830 |
-| `company.create_sample` | company.create | NEW sample_company.build (owner 12/03 item 3) | missing | cg-r35.js:68:3 |
+| `company.creation_options` | signed_in | companies.creation_options | exists | new-company.html:28:385 |
+| `company.create` | company.create | companies.create_company (today: require_master only); a new group file is Master-only, checked in the service (owner 12/03 answer 9) | partly exists | new-company.html:28:10830 |
+| `company.create_sample` (link, hidden until 3.9) | company.create | NEW sample_company.build (owner 12/03 item 3) | missing | cg-r35.js:68:3; no page opens it yet |
 
 #### profile.html: My profile (password, recovery code, backup codes)
 _Change Master password has no screen; this page is the planned home (CLAUDE.md known issue)._
@@ -52,7 +72,7 @@ _Change Master password has no screen; this page is the planned home (CLAUDE.md 
 | `session.change_master_password` | master | auth.change_master_password | exists | profile.html:12:3747 |
 | `session.issue_recovery_code` | master | auth.issue_recovery_code | exists | profile.html:12:3079 |
 | `session.backup_codes` | own | backup_codes.issue_own_set / status | exists | profile.html:12:12130 |
-| `session.preferences_save` | own | NEW users.save_preferences (theme, density, email choices) | missing | profile.html:12:5169 |
+| `session.preferences_save` (link, hidden until 3.2) | own | NEW users.save_preferences (theme, density, email choices) | missing | profile.html:12:5169; no page opens it yet |
 | `session.signout` | - | API layer drops the session (no auth function) | partly exists | profile.html:12:389 |
 
 ### Wave 1 Setup and records
@@ -65,14 +85,14 @@ _Change Master password has no screen; this page is the planned home (CLAUDE.md 
 | `approver.save_policy` | company.roles.manage | approvals.create_policy | exists | approvers.html:18:25682 |
 | `approver.toggle_policy` | company.roles.manage | approvals.deactivate_policy (reactivate missing) | partly exists | approvers.html:18:124 |
 | `approver.set_limit` | company.roles.manage | approvals.set_approval_limit | exists | pages/approvers.js:157:70 |
-| `approval.export` | report.export | NEW exports.render_table | missing | approvers.html:18:1835 |
+| `approval.export` | per_document | NEW exports.render_table | missing | approvers.html:18:1835 |
 
 #### audit-log.html: Audit log
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `audit.list` | audit.view | NEW audit.list_events (written by triggers; nothing reads it) | missing | audit-log.html:17:113 |
-| `audit.export` | audit.view + report.export | NEW exports.render_table | missing | audit-log.html:17:250 |
+| `audit.export` | audit.view | NEW exports.render_table; export follows the page's view code (owner answer 5) | missing | audit-log.html:17:250 |
 
 #### backups.html: Company backups
 
@@ -94,7 +114,7 @@ _Change Master password has no screen; this page is the planned home (CLAUDE.md 
 | `account.update` | account.manage | accounts.rename_account / renumber_account / set_normal_balance / set_postable | exists | chart-of-accounts.html:34:1356 |
 | `account.deactivate` | account.manage | accounts.deactivate_account / reactivate_account | exists | pages/owner-account-status.js:15:28 |
 | `account.import_csv` | account.manage | chart_templates.parse_chart + validate_chart; NEW accounts.import_chart | partly exists | chart-of-accounts.html:34:194 |
-| `account.export` | report.export | NEW exports.render_table | missing | chart-of-accounts.html:45:2075 |
+| `account.export` | ledger.view | NEW exports.render_table | missing | chart-of-accounts.html:45:2075 |
 
 #### company-group.html: Company group overview
 _Needs consolidation (planned, not built)._
@@ -102,7 +122,7 @@ _Needs consolidation (planned, not built)._
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `company.group_overview` | ledger.view | NEW consolidation.group_summary (consolidation is planned, not built) | missing | company-group.html:12:207 |
-| `company.backup_all` | company.backup | NEW backups.run_all | missing | company-group.html:12:477 |
+| `backup.run` | company.backup | NEW backups.run_backup, on the group file (after the company group merge) | missing | company-group.html:12:477 |
 
 #### company.html: Company details
 
@@ -129,7 +149,7 @@ _Master console; Master-only._
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `backup.settings_save` | company.backup | NEW backups.save_schedule | missing | console-backups.html:12:349 |
-| `company.backup_all` | company.backup | NEW backups.run_all | missing | console-backups.html:12:528 |
+| `company.backup_all` | master | NEW backups.run_all; Master only (all companies) | missing | console-backups.html:12:528 |
 
 #### csv-import.html: Import hub (ten import types)
 _Imports stop at review (B2)._
@@ -148,7 +168,7 @@ _"Customer Details" card also on invoice and receive payment (owner 12/03)._
 | `customer.get` | ar.view | NEW contacts.get_contact (customer card + balances) | missing | pages/customer-detail.js:48:111 |
 | `customer.note_add` | customer.manage | NEW contacts.add_note | missing | customer-detail.html:12:1157 |
 | `customer.update` | customer.manage | contacts.update_contact | exists | customer-detail.html:24:2631 |
-| `invoice.save_draft` | invoice.create | NEW invoices.save_draft | missing | customer-detail.html:24:221 |
+| `invoice.save_draft` (link, hidden until 3.6) | invoice.create | NEW invoices.save_draft | missing | customer-detail.html:24:221; opens invoice.html |
 
 #### customer-intake.html: New customer
 
@@ -166,11 +186,11 @@ _"Customer Details" card also on invoice and receive payment (owner 12/03)._
 | `customer.list` | ar.view | contacts.list_customers (no balance, no filters) | partly exists | customers.html:12:199 |
 | `customer.create` | customer.manage | contacts.create_contact (is_customer=True) | exists | customers.html (built by script; no label text found) |
 | `customer.import` | import.run | NEW imports.stage_rows (csv_table.parse_table parses) | partly exists | customers.html:12:321 |
-| `customer.export` | report.export | NEW exports.render_table | missing | customers.html:12:1855 |
-| `customer.print_statements` | ar.view | NEW statements.build_batch + documents.render_pdf | missing | customers.html:12:3148 |
-| `invoice.save_draft` | invoice.create | NEW invoices.save_draft | missing | customers.html:12:4345 |
-| `receipt.record` | payment.receive | NEW receipts.record_payment (payments.allocate allocates) | partly exists | customers.html:12:4759 |
-| `estimate.create` | estimate.create | NEW estimates.create_estimate / request_estimate | missing | customers.html:12:4889 |
+| `customer.export` | ar.view | NEW exports.render_table | missing | customers.html:12:1855 |
+| `customer.print_statements` (link, hidden until 3.6) | ar.view | NEW statements.build_batch + documents.render_pdf | missing | customers.html:12:3148; opens statement.html |
+| `invoice.save_draft` (link, hidden until 3.6) | invoice.create | NEW invoices.save_draft | missing | customers.html:12:4345; opens invoice.html |
+| `receipt.record` (link, hidden until 3.6) | payment.receive | NEW receipts.record_payment (payments.allocate allocates) | partly exists | customers.html:12:4759; opens receive-payment.html |
+| `estimate.create` (link, hidden until 3.12b) | estimate.create | NEW estimates.create_estimate / request_estimate | missing | customers.html:12:4889; opens estimate-new.html |
 
 #### dimensions.html: Dimensions
 
@@ -211,7 +231,7 @@ _Imports stop at review (B2)._
 | `item.pull` | inventory.pull | NEW pull_tickets.create_ticket | missing | inventory-item.html:66:1411 |
 | `item.create_po` | po.create | NEW purchase_orders.create_from_shortage | missing | inventory-item.html:66:2146 |
 | `item.labels` | inventory.view | NEW documents.render_labels | missing | inventory-item.html:66:2254 |
-| `item.export_ledger` | report.export | NEW exports.render_table | missing | inventory-item.html:66:2337 |
+| `item.export_ledger` | inventory.view | NEW exports.render_table | missing | inventory-item.html:66:2337 |
 | `item.attach` | inventory.adjust | NEW attachments.add | missing | inventory-item.html:66:4055 |
 
 #### inventory.html: Inventory items
@@ -223,9 +243,9 @@ _Item master in wave 1 (plan: items and units); receiving and pulls belong to wa
 | `item.save` | inventory.adjust | NEW inventory.save_item | missing | inventory.html:36:3797 |
 | `item.import` | import.run | NEW imports.stage_rows | partly exists | inventory.html:51:214 |
 | `item.material_code_save` | inventory.adjust | NEW inventory.save_material_code | missing | inventory.html:51:464 |
-| `item.create_po` | po.create | NEW purchase_orders.create_from_shortage | missing | inventory.html:51:3033 |
-| `item.receive` | receiving.stock | NEW deliveries.receive | missing | inventory.html:51:4615 |
-| `item.pull` | inventory.pull | NEW pull_tickets.create_ticket | missing | inventory.html:51:4683 |
+| `item.create_po` (link, hidden until 3.11) | po.create | NEW purchase_orders.create_from_shortage | missing | inventory.html:51:3033; opens inventory-item.html |
+| `item.receive` (link, hidden until 3.11) | receiving.stock | NEW deliveries.receive | missing | inventory.html:51:4615; opens inventory-item.html |
+| `item.pull` (link, hidden until 3.11) | inventory.pull | NEW pull_tickets.create_ticket | missing | inventory.html:51:4683; opens inventory-item.html |
 
 #### lists.html: Lists (hub of payment terms, units, tax rates)
 _Hub of links._
@@ -308,10 +328,10 @@ _Today users.* is Master-only; the page needs company.users.manage._
 | `vendor.get` | ap.view | NEW contacts.get_contact (vendor card + open bills) | missing | vendor-detail.html:33:137 |
 | `vendor.update` | vendor.manage | contacts.update_contact | exists | vendor-detail.html:33:4076 |
 | `vendor.bank_payee_change` | view.bank_details (sensitive) | NEW contacts.set_bank_payee (design: bank_payee_id, no bank numbers stored) | missing | vendor-detail.html:33:4158 |
-| `vendor.certificate_add` | vendor.manage | NEW vendor_documents.add (insurance, W-9, lien waiver terms) | missing | vendor-detail.html:33:968 |
-| `vendor.certificate_verify` | vendor.manage | NEW vendor_documents.mark_verified | missing | vendor-detail.html:33:1346 |
-| `vendor.request_refund` | payment.make | NEW vendor_refunds.request_refund | missing | vendor-detail.html:33:10031 |
-| `pay_run.release_retainage` | retainage.release | NEW retainage.release_vendor | missing | vendor-detail.html:33:8435 |
+| `vendor.certificate_add` | vendor_document.save | NEW vendor_documents.add (insurance, W-9, lien waiver terms) | missing | vendor-detail.html:33:968 |
+| `vendor.certificate_verify` | vendor_document.save | NEW vendor_documents.mark_verified | missing | vendor-detail.html:33:1346 |
+| `vendor.request_refund` (link, hidden until 3.5) | payment.make | NEW vendor_refunds.request_refund | missing | vendor-detail.html:33:10031; opens vendor-refund.html |
+| `pay_run.release_retainage` (link, hidden until 3.10b) | retainage.release | NEW retainage.release_vendor | missing | vendor-detail.html:33:8435; opens payapp-new.html |
 
 #### vendor-new.html: New vendor
 
@@ -328,11 +348,11 @@ _Today users.* is Master-only; the page needs company.users.manage._
 | `vendor.list` | ap.view | NEW contacts.list_vendors (list_customers only) | missing | vendors.html:27:32 |
 | `vendor.create` | vendor.manage | contacts.create_contact (is_vendor=True) | exists | vendors.html:27:350 |
 | `vendor.import` | import.run | NEW imports.stage_rows (csv_table.parse_table parses) | partly exists | vendors.html:27:209 |
-| `vendor.export` | report.export | NEW exports.render_table | missing | vendors.html:48:773 |
-| `vendor.certificate_add` | vendor.manage | NEW vendor_documents.add (insurance, W-9, lien waiver terms) | missing | vendors.html:27:668 |
-| `vendor.request_refund` | payment.make | NEW vendor_refunds.request_refund | missing | vendors.html:48:21032 |
+| `vendor.export` | ap.view | NEW exports.render_table | missing | vendors.html:48:773 |
+| `vendor.certificate_add` | vendor_document.save | NEW vendor_documents.add (insurance, W-9, lien waiver terms) | missing | vendors.html:27:668 |
+| `vendor.request_refund` (link, hidden until 3.5) | payment.make | NEW vendor_refunds.request_refund | missing | vendors.html:48:21032; opens vendor-refund.html |
 | `vendor.update` | vendor.manage | contacts.update_contact | exists | vendors.html:48:2160 |
-| `pay_run.create_draft` | payment.make | NEW pay_runs.create_draft | missing | vendors.html:27:293 |
+| `pay_run.create_draft` (link, hidden until 3.5) | payment.make | NEW pay_runs.create_draft | missing | vendors.html:27:293; opens pay-run.html |
 
 ### Wave 2 General ledger
 
@@ -407,8 +427,10 @@ _Lock follows the role (12/02 23:15)._
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `period.list` | period.view | periods.list_years + periods.list_periods | exists | period-lock.html:20:32 |
-| `period.lock_save` | period.close | periods.set_books_closed_through (area and account locks missing) | partly exists | period-lock.html:20:2019 |
+| `period.lock_save` | period.lock (sensitive) | periods.set_books_closed_through (area and account locks missing) | partly exists | period-lock.html:20:2019 |
 | `period.close` | period.close | periods.close_period | exists | period-lock.html:20:116 |
+| `period.reopen` | period.reopen (sensitive) | periods.reopen_period | exists | close.html:27:4195 (also here from 3.4) |
+| `period.unlock_area` | period.reopen (sensitive) | NEW periods.unlock_area_or_account (partial locks) | missing | close.html:27:867 (also here from 3.4) |
 
 #### reclassify-transactions.html: Reclassify transactions
 _One date rule (OD-71 / Area 10 Q21)._
@@ -416,7 +438,7 @@ _One date rule (OD-71 / Area 10 Q21)._
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `reclass.preview` | ledger.view | NEW reclass.find_transactions (by account, job, date) | missing | reclassify-transactions.html:28:32 |
-| `reclass.post` | je.post | NEW reclass.post_reclass (OD-71 date rule; ledger.create_document_entry) | missing | reclassify-transactions.html:28:36 |
+| `reclass.post` | je.reclassify (sensitive) | NEW reclass.post_reclass (OD-71 date rule; ledger.create_document_entry) | missing | reclassify-transactions.html:28:36 |
 
 #### trial-balance.html: Trial balance
 
@@ -433,10 +455,10 @@ _Cross-wave: every document kind appears here; each kind wires with its own wave
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `approval.list` | (each document's approve code) | NEW approvals.list_pending (request_state reads one record) | partly exists | approvals.html:23:140 |
-| `approval.approve` | (document approve code, sensitive) | approvals.approve | exists | approvals.html:23:272 |
-| `approval.reject` | (document approve code, sensitive) | approvals.reject | exists | payflow.js:462:140 |
-| `approval.export` | report.export | NEW exports.render_table | missing | approvals.html:23:1714 |
+| `approval.list` | per_document | NEW approvals.list_pending (request_state reads one record); the service resolves the code from the request's document type | partly exists | approvals.html:23:140 |
+| `approval.approve` | per_document (sensitive) | approvals.approve; the service resolves the code from the request's document type | exists | approvals.html:23:272 |
+| `approval.reject` | per_document (sensitive) | approvals.reject; the service resolves the code from the request's document type | exists | payflow.js:462:140 |
+| `approval.export` | per_document | NEW exports.render_table | missing | approvals.html:23:1714 |
 
 #### bill-detail.html: Bill detail
 _Buttons are built by script, so locations are approximate._
@@ -459,13 +481,13 @@ _?po= and ?vendor= prefill; tolerance on PO match._
 | `bill.save_draft` | bill.create | NEW bills.save_draft | missing | bill-new.html:106:257 |
 | `bill.post` | bill.create | NEW bills.post_bill (ledger.create_document_entry; PO match; holds) | missing | bill-new.html:106:352 |
 | `bill.submit` | bill.create | approvals.submit_for_approval (generic) + NEW bills.submit | partly exists | bill-new.html:107:2712 |
-| `bill.match_check` | bill.create | NEW bills.match_to_po (tolerance, price difference lines) | missing | bill-new.html:86:7109 |
-| `bill.override_match` | bill.override_match (sensitive) | NEW bills.override_match | missing | bill-new.html:86:8981 |
+| `bill.match_check` (link, hidden until 3.11) | bill.create | NEW bills.match_to_po (tolerance, price difference lines) | missing | bill-new.html:86:7109; opens purchase-orders.html |
+| `bill.override_match` (link, hidden until 3.11) | bill.override_match (sensitive) | NEW bills.override_match | missing | bill-new.html:86:8981; opens purchase-orders.html |
 | `bill.vendor_credit_save` | bill.create | NEW vendor_credits.save / post | missing | bill-new.html:86:257 |
 | `bill.attach` | bill.create | NEW attachments.add | missing | bill-new.html:89:202 |
 | `bill.print` | ap.view | NEW documents.render_pdf | missing | bill-new.html:104:373 |
 | `bill.edit_posted` | bill.create | NEW bills.revise_posted (rule 8: reverse and repost under the same number) | missing | bill-new.html:86:266 |
-| `po.create_bill` | bill.create | NEW bills.create_from_po (?po=) | missing | bill-new.html:86:247 |
+| `po.create_bill` (link, hidden until 3.11) | bill.create | NEW bills.create_from_po (?po=) | missing | bill-new.html:86:247; opens purchase-orders.html |
 
 #### bills.html: Bills
 
@@ -479,7 +501,7 @@ _?po= and ?vendor= prefill; tolerance on PO match._
 | `bill.void` | bill.void | ledger.void_document_entry (generic) + NEW bills.void_bill | partly exists | bills.html:27:7766 |
 | `bill.print` | ap.view | NEW documents.render_pdf | missing | bills.html:27:22984 |
 | `bill.import` | import.run | NEW imports.stage_rows | partly exists | bills.html:27:165 |
-| `bill.export` | report.export | NEW exports.render_table | missing | bills.html:27:3215 |
+| `bill.export` | ap.view | NEW exports.render_table | missing | bills.html:27:3215 |
 | `bill.edit_posted` | bill.create | NEW bills.revise_posted (rule 8: reverse and repost under the same number) | missing | bills.html:27:695 |
 | `bill.save_draft` | bill.create | NEW bills.save_draft | missing | bills.html:27:32739 |
 | `pay_run.pay_bills` | payment.make | NEW payments_out.pay_bills (payments.allocate allocates; holds, credits) | partly exists | bills.html:27:5082 |
@@ -497,13 +519,13 @@ _Manual capture is wave 3; the AI part is wave 9._
 |---|---|---|---|---|
 | `capture.list` | capture.draft | NEW capture.list_items | missing | capture-inbox.html:29:287 |
 | `capture.change_type` | capture.draft | NEW capture.set_type | missing | capture-inbox.html:29:7823 |
-| `capture.attach_to` | capture.draft | NEW capture.attach_to_record | missing | capture-inbox.html:29:8343 |
-| `capture.confirm` | capture.draft | NEW capture.confirm_draft (creates a draft bill, receipt, etc.) | missing | capture-inbox.html:29:9716 |
+| `capture.attach_to` | bill.create | NEW capture.attach_to_record; also checks the target document's create code; refused for agent origin (owner answer 4) | missing | capture-inbox.html:29:8343 |
+| `capture.confirm` | bill.create | NEW capture.confirm_draft (creates a draft bill, receipt, etc.); also checks the target document's create code; refused for agent origin (owner answer 4) | missing | capture-inbox.html:29:9716 |
 | `capture.edit` | capture.draft | NEW capture.edit_item | missing | capture-inbox.html:29:7802 |
 | `capture.sender_allow` | company.settings | NEW capture.allow_sender | missing | capture-inbox.html:47:4846 |
 | `capture.upload` | capture.draft | NEW attachments.add + capture.add_item | missing | payflow.js:554:132 |
-| `capture.add_serials` | receiving.stock | NEW deliveries.add_serials | missing | capture-inbox.html:29:10891 |
-| `capture.export` | report.export | NEW exports.render_table | missing | capture-inbox.html:29:1992 |
+| `capture.add_serials` (link, hidden until 3.11) | receiving.stock | NEW deliveries.add_serials | missing | capture-inbox.html:29:10891; no page opens it yet |
+| `capture.export` | capture.draft | NEW exports.render_table | missing | capture-inbox.html:29:1992 |
 
 #### deliveries.html: Deliveries
 
@@ -541,7 +563,7 @@ _Manual capture is wave 3; the AI part is wave 9._
 | `pay_run.cancel` | payment.make | NEW pay_runs.cancel_run | missing | pay-run.html:43:7813 |
 | `pay_run.bank_file` | payment.make | NEW pay_runs.render_bank_file (ACH, positive-pay) | missing | pay-run.html:43:6895 |
 | `pay_run.print_checks` | payment.make | NEW documents.render_pdf (checks, remittance advice) | missing | pay-run.html:43:7378 |
-| `approval.reject` | (document approve code, sensitive) | approvals.reject | exists | pay-run.html:43:12261 |
+| `approval.reject` | per_document (sensitive) | approvals.reject; the service resolves the code from the request's document type | exists | pay-run.html:43:12261 |
 
 #### payroll.html: Payroll and time
 _Plan does not name payroll; planning reading: wave 3, since it posts from imported runs._
@@ -585,7 +607,7 @@ _Lien waiver choice kept when the PO type changes (12/03)._
 | `po.transfer_budget` | project.manage | NEW cost_codes.transfer_budget | missing | purchase-orders.html:25:8734 |
 | `po.log_sub_payapp` | payapp.create | NEW sub_pay_apps.log_from_po | missing | purchase-orders.html:33:6992 |
 | `po.resend` | po.create | NEW documents.send_email | missing | purchase-orders.html:33:8407 |
-| `po.export` | report.export | NEW exports.render_table | missing | purchase-orders.html:33:5082 |
+| `po.export` | po.view | NEW exports.render_table | missing | purchase-orders.html:33:5082 |
 | `po.print` | po.view | NEW documents.render_pdf | missing | purchase-orders.html:33:8492 |
 | `po.create_bill` | bill.create | NEW bills.create_from_po (?po=) | missing | purchase-orders.html:33:40663 |
 
@@ -623,7 +645,7 @@ _Lien waiver choice kept when the PO type changes (12/03)._
 | `customer_refund.save_draft` | payment.receive | NEW customer_refunds.save_draft | missing | customer-refund.html:42:9056 |
 | `customer_refund.record` | payment.receive | NEW customer_refunds.record_refund | missing | customer-refund.html:42:9172 |
 | `customer_refund.mark_sent` | payment.receive | NEW customer_refunds.mark_sent | missing | customer-refund.html:42:6843 |
-| `customer_refund.print` | payment.receive | NEW documents.render_pdf (check, letter) | missing | customer-refund.html:41:7 |
+| `customer_refund.print` | ar.view | NEW documents.render_pdf (check, letter) | missing | customer-refund.html:41:7 |
 
 #### invoice.html: Invoice (new / edit)
 
@@ -652,11 +674,11 @@ _Lien waiver choice kept when the PO type changes (12/03)._
 | `invoice.apply_credit` | payment.receive | payments.allocate | exists | invoices.html:27:1791 |
 | `invoice.write_off` | invoice.void | NEW write_offs.post_write_off | missing | invoices.html:27:1043 |
 | `invoice.refund` | payment.receive | NEW customer_refunds.record_refund | missing | invoices.html:27:1860 |
-| `invoice.reclass_job` | je.create | NEW reclass.reclass_job | missing | invoices.html:45:7512 |
+| `invoice.reclass_job` | je.reclassify (sensitive) | NEW reclass.reclass_job | missing | invoices.html:45:7512 |
 | `invoice.record_payment` | payment.receive | NEW receipts.record_payment | missing | invoices.html:45:3286 |
 | `invoice.import` | import.run | NEW imports.stage_rows | partly exists | invoices.html:27:663 |
 | `invoice.print` | ar.view | NEW documents.render_pdf | missing | invoices.html:43:7 |
-| `invoice.export` | report.export | NEW exports.render_table | missing | invoices.html:44:833 |
+| `invoice.export` | ar.view | NEW exports.render_table | missing | invoices.html:44:833 |
 
 #### payments.html: Payments received
 
@@ -720,13 +742,14 @@ _Unapplied credit posts to the liability, not AR (owner 11/24)._
 |---|---|---|---|---|
 | `bank_account.get` | ledger.view | NEW bank.get_account (register) | missing | bank-account.html:41:616 |
 | `bank_account.save` | account.manage | accounts.create_account / update (bank type) + bank_accounts.set_bank_details | partly exists | bank-account.html:41:1380 |
-| `bank_account.details` | view.bank_details (sensitive) | bank_accounts.get_bank_details / set_bank_details | exists | bank-account.html:41:2800 |
+| `bank_account.details_get` | view.bank_details (sensitive) | bank_accounts.get_bank_details | exists | bank-account.html:41:2800 |
+| `bank_account.details_set` | account.manage | bank_accounts.set_bank_details | exists | bank-account.html:41:2800 |
 | `bank_account.import` | bank.feed | NEW bank.import_statement (stages, stops at review) | missing | bank-account.html:41:1231 |
 | `bank_rec.start` | bank.reconcile | NEW reconciliation.start (statement date, ending balance) | missing | bank-account.html:41:880 |
 | `transfer.save` | bank.feed | NEW bank.save_transfer (ledger.create_document_entry) | missing | bank-account.html:41:10812 |
 | `bank_account.attach` | bank.feed | NEW attachments.add | missing | bank-account.html:41:2910 |
-| `bank_account.undo_added` | bank.feed | NEW bank.undo_category | missing | bank-account.html:41:13431 |
-| `bank_account.export` | report.export | NEW exports.render_table | missing | ui/mid-9f1ff9.js:13:39 (shared) |
+| `bank_account.undo_added` | bank.import_edit | NEW bank.undo_category | missing | bank-account.html:41:13431 |
+| `bank_account.export` | ledger.view | NEW exports.render_table | missing | ui/mid-9f1ff9.js:13:39 (shared) |
 
 #### bank-accounts.html: Bank and card accounts
 
@@ -734,11 +757,11 @@ _Unapplied credit posts to the liability, not AR (owner 11/24)._
 |---|---|---|---|---|
 | `bank_account.list` | ledger.view | NEW bank.list_accounts (accounts.list_accounts has no bank flag or balance) | partly exists | bank-accounts.html:27:32 |
 | `bank_account.save` | account.manage | accounts.create_account / update (bank type) + bank_accounts.set_bank_details | partly exists | bank-accounts.html:27:406 |
-| `bank_account.import` | bank.feed | NEW bank.import_statement (stages, stops at review) | missing | bank-accounts.html:27:319 |
-| `bank_rec.start` | bank.reconcile | NEW reconciliation.start (statement date, ending balance) | missing | bank-accounts.html:27:129 |
-| `transfer.save` | bank.feed | NEW bank.save_transfer (ledger.create_document_entry) | missing | bank-accounts.html:37:3506 |
-| `deposit.save` | bank.feed | NEW deposits.save_deposit (ledger.create_document_entry) | missing | bank-accounts.html:37:5911 |
-| `bank_account.export` | report.export | NEW exports.render_table | missing | bank-accounts.html:37:931 |
+| `bank_account.import` (link, hidden until 3.7) | bank.feed | NEW bank.import_statement (stages, stops at review) | missing | bank-accounts.html:27:319; opens bank-account.html |
+| `bank_rec.start` (link, hidden until 3.7) | bank.reconcile | NEW reconciliation.start (statement date, ending balance) | missing | bank-accounts.html:27:129; opens bank-rec.html |
+| `transfer.save` (link, hidden until 3.7) | bank.feed | NEW bank.save_transfer (ledger.create_document_entry) | missing | bank-accounts.html:37:3506; opens transfers.html |
+| `deposit.save` (link, hidden until 3.6) | bank.feed | NEW deposits.save_deposit (ledger.create_document_entry) | missing | bank-accounts.html:37:5911; opens deposit.html |
+| `bank_account.export` | ledger.view | NEW exports.render_table | missing | bank-accounts.html:37:931 |
 
 #### bank-feed.html: Bank feed
 _Imports stop at review (B2)._
@@ -752,8 +775,8 @@ _Imports stop at review (B2)._
 | `bank_feed.categorize` | bank.feed | NEW bank.categorize_lines | missing | bank-feed.html:64:3680 |
 | `bank_feed.set_payee` | bank.feed | NEW bank.set_payee | missing | bank-feed.html:64:3753 |
 | `bank_feed.match` | bank.feed | NEW bank.match_line | missing | bank-feed.html:64:65 |
-| `bank_feed.rules` | bank.feed | NEW bank_rules.list / save / delete / apply | missing | bank-feed.html:64:240 |
-| `bank_feed.export` | report.export | NEW exports.render_table | missing | bank-feed.html:64:2175 |
+| `bank_feed.rules` | bank.rule_create | NEW bank_rules.list / save / delete / apply | missing | bank-feed.html:64:240 |
+| `bank_feed.export` | ledger.view | NEW exports.render_table | missing | bank-feed.html:64:2175 |
 
 #### bank-rec.html: Reconcile
 _Difference = $0.00 tick-off (design 5.4)._
@@ -794,14 +817,14 @@ _Difference = $0.00 tick-off (design 5.4)._
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `report.ap_aging` | ap.view + report.financial | NEW reports.ap_aging | missing | ap-aging.html:13:135 |
+| `report.ap_aging` | report.financial | NEW reports.ap_aging; the service also checks ap.view | missing | ap-aging.html:13:135 |
 | `report.export` | report.export | NEW exports.render_table (Excel, with control header) | missing | ap-aging.html:13:430 |
 
 #### ar-aging.html: Receivables aging
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `report.ar_aging` | ar.view + report.financial | NEW reports.ar_aging (aging buckets belong here) | missing | ar-aging.html:13:135 |
+| `report.ar_aging` | report.financial | NEW reports.ar_aging (aging buckets belong here); the service also checks ar.view | missing | ar-aging.html:13:135 |
 | `report.export` | report.export | NEW exports.render_table (Excel, with control header) | missing | ar-aging.html:13:429 |
 
 #### balance-sheet.html: Balance sheet
@@ -940,7 +963,7 @@ _Asset revisions and account changes start next period (12/03)._
 | `asset.dispose_post` | asset.dispose | approvals.submit_for_approval (asset.approve) + NEW fixed_assets.post_disposal | partly exists | assets.html:40:698 |
 | `asset.reverse_disposal` | asset.dispose | NEW fixed_assets.reverse_disposal | missing | assets.html:40:7167 |
 | `asset.import` | import.run | NEW imports.stage_rows | partly exists | assets.html:40:203 |
-| `asset.export` | report.export | NEW exports.render_table | missing | assets.html:40:972 |
+| `asset.export` | asset.view | NEW exports.render_table | missing | assets.html:40:972 |
 
 #### change-order-approval.html: Record approval (change order)
 _Workflow step page; shares wf-co scripts._
@@ -1089,26 +1112,26 @@ _290 KB page; the largest in the set._
 | `job.update` | project.manage | NEW jobs.update_job | missing | job-detail.html:501:9092 |
 | `job.close` | project.manage | NEW jobs.close_job (closeout checklist) | missing | job-detail.html:536:54317 |
 | `job.reopen` | project.manage | NEW jobs.reopen_job | missing | job-detail.html:501:3436 |
-| `job.cancel_contract` | project.manage | NEW contracts.cancel_contract | missing | job-detail.html:501:1706 |
+| `job.cancel_contract` (link, hidden until 3.12b) | project.manage | NEW contracts.cancel_contract | missing | job-detail.html:501:1706; opens contract-cancel.html |
 | `job.budget_transfer` | project.manage | NEW cost_codes.transfer_budget | missing | job-detail.html:501:20661 |
 | `job.wip` | report.job_cost | NEW wip.compute_job (earned revenue; cost-to-cost or logged manual %) | missing | job-detail.html:501:2673 |
 | `job.request_final_bills` | project.manage | NEW jobs.request_final_bills | missing | job-detail.html:536:48174 |
 | `job.status_update` | project.manage | NEW jobs.post_update | missing | job-detail.html:537:4900 |
-| `job.log_case` | project.manage | NEW cases.create_case | missing | job-detail.html:501:1612 |
+| `job.log_case` (link, hidden until 3.12a) | project.manage | NEW cases.create_case | missing | job-detail.html:501:1612; opens cases.html |
 | `job.schedule_save` | project.manage | NEW schedules.save_task / mark_done / import | missing | job-detail.html:501:3914 |
-| `job.export_pdf` | report.export | NEW documents.render_pdf | missing | job-detail.html:501:9335 |
+| `job.export_pdf` | project.view | NEW documents.render_pdf | missing | job-detail.html:501:9335 |
 | `job.attach` | project.manage | NEW attachments.add | missing | job-detail.html:501:3536 |
 | `job.custom_fields_get` | project.view | custom_fields.list_fields / get_values | exists | jobsetup.js:2:36 |
 | `job.custom_fields_set` | project.manage | custom_fields.set_value | exists | jobsetup.js:2:36 |
-| `pay_app.list` | project.view | NEW pay_apps.list_pay_apps | missing | job-detail.html:501:939 |
-| `pay_app.create` | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | job-detail.html:536:12411 |
-| `pay_app.print` | project.view | NEW documents.render_pdf | missing | job-detail.html:525:871 |
-| `pay_app.waiver_request` | payapp.create | NEW lien_waivers.request / attach | missing | job-detail.html:501:2914 |
+| `pay_app.list` (link, hidden until 3.10b) | project.view | NEW pay_apps.list_pay_apps | missing | job-detail.html:501:939; opens payapps.html |
+| `pay_app.create` (link, hidden until 3.10b) | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | job-detail.html:536:12411; opens payapp-new.html |
+| `pay_app.print` (link, hidden until 3.10b) | project.view | NEW documents.render_pdf | missing | job-detail.html:525:871; opens payapp-detail.html |
+| `pay_app.waiver_request` (link, hidden until 3.10b) | waiver.save | NEW lien_waivers.request / attach | missing | job-detail.html:501:2914; opens payapp-new.html |
 | `pay_run.create_draft` | payment.make | NEW pay_runs.create_draft | missing | pages/wf-co.js:161:51 |
-| `po.save_draft` | po.create | NEW purchase_orders.save_draft | missing | pages/wf-co.js:161:51 |
-| `item.pull` | inventory.pull | NEW pull_tickets.create_ticket | missing | job-detail.html:536:975 |
-| `delivery.receive` | receiving.stock | NEW deliveries.receive (count and confirm) | missing | job-detail.html:501:3666 |
-| `change_order.pco_create` | change_order.create | NEW change_orders.create_pco (from a field event) | missing | pages/wf-co.js:126:3 |
+| `po.save_draft` (link, hidden until 3.11) | po.create | NEW purchase_orders.save_draft | missing | pages/wf-co.js:161:51; opens purchase-orders.html |
+| `item.pull` (link, hidden until 3.11) | inventory.pull | NEW pull_tickets.create_ticket | missing | job-detail.html:536:975; opens inventory-item.html |
+| `delivery.receive` (link, hidden until 3.11) | receiving.stock | NEW deliveries.receive (count and confirm) | missing | job-detail.html:501:3666; opens deliveries.html |
+| `change_order.pco_create` (link, hidden until 3.10b) | change_order.create | NEW change_orders.create_pco (from a field event) | missing | pages/wf-co.js:126:3; opens change-order-new.html |
 | `invoice.save_draft` | invoice.create | NEW invoices.save_draft | missing | pages/wf-co.js:161:51 |
 
 #### job-new.html: New job
@@ -1135,9 +1158,10 @@ _Overlaps service-types.html (planning: one page)._
 |---|---|---|---|---|
 | `job.list` | project.view | NEW jobs.list_jobs (job_scope filter; project table) | missing | jobs.html:30:32 |
 | `job.create` | project.create | NEW jobs.create_job (PM job assigned to that PM) | missing | jobs.html:30:512 |
-| `job.export` | report.export | NEW exports.render_table | missing | jobs.html:30:4263 |
-| `pay_app.create` | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | jobs.html:30:415 |
-| `change_order.pco_create` | change_order.create | NEW change_orders.create_pco (from a field event) | missing | jobs.html:30:6501 |
+| `job.export` | project.view | NEW exports.render_table | missing | jobs.html:30:4263 |
+| `job.update` | project.manage | NEW jobs.update_job (a minimal status change in 3.3) | missing | job-detail.html (status change; owner answer 2) |
+| `pay_app.create` (link, hidden until 3.10b) | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | jobs.html:30:415; opens payapp-new.html |
+| `change_order.pco_create` (link, hidden until 3.10b) | change_order.create | NEW change_orders.create_pco (from a field event) | missing | jobs.html:30:6501; opens change-order-new.html |
 
 #### loan.html: Loan detail
 
@@ -1180,7 +1204,7 @@ _Overlaps service-types.html (planning: one page)._
 |---|---|---|---|---|
 | `pay_app.create` | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | cg-r35.js:45:49 |
 | `pay_app.release_retainage` | retainage.release | NEW retainage.release_customer | missing | pages/wf-pa.js:102:234 |
-| `pay_app.waiver_request` | payapp.create | NEW lien_waivers.request / attach | missing | pages/wf-pa-data.js:3:14 |
+| `pay_app.waiver_request` | waiver.save | NEW lien_waivers.request / attach | missing | pages/wf-pa-data.js:3:14 |
 | `pay_app.print` | project.view | NEW documents.render_pdf | missing | pages/wf-pa.js:20:410 |
 | `pay_app.record_response` | payapp.create | NEW pay_apps.record_customer_response | missing | pages/wf-pa.js:170:27 |
 | `pay_app.create_invoice` | invoice.create | NEW pay_apps.create_invoice (draft invoice from the pay app) | missing | pages/wf-pa.js:185:242 |
@@ -1197,7 +1221,7 @@ _Overlaps service-types.html (planning: one page)._
 | `pay_app.cancel_draft` | payapp.create | NEW pay_apps.cancel_draft | missing | payapps.html:21:6863 |
 | `pay_app.approve` | payapp.approve (sensitive) | approvals.approve (generic) + NEW pay_apps.on_approved | partly exists | payapps.html:21:18635 |
 | `pay_app.send_back` | payapp.approve (sensitive) | approvals.reject (generic) + NEW pay_apps.send_back | partly exists | payapps.html:22:5069 |
-| `sub_pay_app.list` | project.view | NEW sub_pay_apps.list | missing | payapps.html:21:32 |
+| `sub_pay_app.list` | payapp.subcontractor.view | NEW sub_pay_apps.list | missing | payapps.html:21:32 |
 
 #### pco-approve.html: Approve PCO
 _Workflow step page; shares wf-co scripts._
@@ -1212,10 +1236,10 @@ _Workflow step page; shares wf-co scripts._
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
 | `pm_home.home` | project.view | NEW dashboards.pm_home (jobs, approvals waiting, pending COs) | missing | pm-home.html:41:740 |
-| `pm_home.start_pricing` | estimate.create | NEW estimates.start_pricing | missing | pm-home.html:41:2439 |
-| `pm_home.send_back` | estimate.approve (sensitive) | NEW estimates.send_back | missing | pm-home.html:41:2906 |
-| `pm_home.create_po` | po.create | NEW purchase_orders.save_draft | missing | pm-home.html:41:6922 |
-| `pm_home.pull_items` | inventory.pull | NEW pull_tickets.create_ticket | missing | pm-home.html:41:7211 |
+| `pm_home.start_pricing` (link, hidden until 3.12b) | estimate.create | NEW estimates.start_pricing | missing | pm-home.html:41:2439; opens estimate-new.html |
+| `pm_home.send_back` (link, hidden until 3.12b) | estimate.approve (sensitive) | NEW estimates.send_back | missing | pm-home.html:41:2906; opens estimate-approve.html |
+| `pm_home.create_po` (link, hidden until 3.11) | po.create | NEW purchase_orders.save_draft | missing | pm-home.html:41:6922; opens purchase-orders.html |
+| `pm_home.pull_items` (link, hidden until 3.11) | inventory.pull | NEW pull_tickets.create_ticket | missing | pm-home.html:41:7211; opens pull-tickets.html |
 | `pm_home.status_update` | project.manage | NEW jobs.post_update | missing | pm-home.html:41:7076 |
 
 #### pm-materials-settings.html: PM settings (materials)
@@ -1241,8 +1265,8 @@ _Report builder reached from PM; data is wave 7._
 | `job.list` | project.view | NEW jobs.list_jobs (job_scope filter; project table) | missing | projects-in-process.html:42:32 |
 | `job.move_stage` | project.manage | NEW jobs.move_stage | missing | projects-in-process.html:42:3907 |
 | `job.close` | project.manage | NEW jobs.close_job (closeout checklist) | missing | projects-in-process.html:42:4150 |
-| `pay_app.create` | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | cg-r35.js:45:49 |
-| `change_order.pco_create` | change_order.create | NEW change_orders.create_pco (from a field event) | missing | projects-in-process.html:42:4033 |
+| `pay_app.create` (link, hidden until 3.10b) | payapp.create | NEW pay_apps.create_pay_app (schedule of values; billed-to-date) | missing | cg-r35.js:45:49; opens payapp-new.html |
+| `change_order.pco_create` (link, hidden until 3.10b) | change_order.create | NEW change_orders.create_pco (from a field event) | missing | projects-in-process.html:42:4033; opens change-order-new.html |
 
 #### schedule-templates.html: Schedule templates
 
@@ -1255,8 +1279,8 @@ _Report builder reached from PM; data is wave 7._
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `sub_pay_app.get` | project.view | NEW sub_pay_apps.get | missing | sub-payapp-detail.html:34:24 |
-| `sub_pay_app.save_draft` | payapp.create | NEW sub_pay_apps.save_draft | missing | sub-payapp-detail.html:66:391 |
+| `sub_pay_app.get` | payapp.subcontractor.view | NEW sub_pay_apps.get | missing | sub-payapp-detail.html:34:24 |
+| `sub_pay_app.save_draft` | waiver.save | NEW sub_pay_apps.save_draft | missing | sub-payapp-detail.html:66:391 |
 | `sub_pay_app.approve` | subcontract.approve (sensitive) | approvals.approve (generic) + NEW sub_pay_apps.on_approved | partly exists | sub-payapp-detail.html:39:92 |
 | `sub_pay_app.send_back` | subcontract.approve (sensitive) | approvals.reject (generic) + NEW sub_pay_apps.send_back | partly exists | sub-payapp-detail.html:66:277 |
 | `sub_pay_app.attach` | payapp.create | NEW attachments.add | missing | sub-payapp-detail.html:39:291 |
@@ -1265,8 +1289,8 @@ _Report builder reached from PM; data is wave 7._
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `sub_pay_app.save_draft` | payapp.create | NEW sub_pay_apps.save_draft | missing | ui/wf-shared.js:22:64 (shared) |
-| `sub_pay_app.submit` | payapp.create | approvals.submit_for_approval (generic) + NEW sub_pay_apps.submit | partly exists | pages/wf-co-data.js:20:140 |
+| `sub_pay_app.save_draft` | waiver.save | NEW sub_pay_apps.save_draft | missing | ui/wf-shared.js:22:64 (shared) |
+| `sub_pay_app.submit` | waiver.save | approvals.submit_for_approval (generic) + NEW sub_pay_apps.submit | partly exists | pages/wf-co-data.js:20:140 |
 | `sub_pay_app.create_bill` | bill.create | NEW sub_pay_apps.create_bill | missing | cg-r35.js:4:29 |
 
 ### Wave 8 CRM and PM
@@ -1298,7 +1322,7 @@ _Report builder reached from PM; data is wave 7._
 | `case.close` | project.manage | NEW cases.close | missing | cases.html:14:1232 |
 | `case.reopen` | project.manage | NEW cases.reopen (asks for a reason) | missing | cases.html:14:3325 |
 | `case.follow_up` | project.manage | NEW cases.create_follow_up | missing | cases.html:14:12867 |
-| `case.export` | report.export | NEW exports.render_table | missing | cases.html:14:1662 |
+| `case.export` | project.view | NEW exports.render_table | missing | cases.html:14:1662 |
 
 #### contract-cancel.html: Cancel contract
 
@@ -1350,7 +1374,7 @@ _Becomes "Activities" after Batch F (decisions file)._
 |---|---|---|---|---|
 | `lead.home` | project.view | NEW dashboards.sales_home | missing | crm-home.html:41:815 |
 | `lead.create` | project.create | NEW leads.create_lead | missing | crm-home.html:41:2173 |
-| `estimate.create` | estimate.create | NEW estimates.create_estimate / request_estimate | missing | crm-home.html:41:3572 |
+| `estimate.create` (link, hidden until 3.12b) | estimate.create | NEW estimates.create_estimate / request_estimate | missing | crm-home.html:41:3572; opens estimate-new.html |
 | `lead.activity_save` | project.create | NEW activities.save_activity (follow-ups) | missing | crm-home.html:41:3849 |
 | `lead.import` | import.run | NEW imports.stage_rows (separate approver when "Require approval for lead imports") | partly exists | crm-home.html:41:9593 |
 
@@ -1364,7 +1388,7 @@ _Becomes "Activities" after Batch F (decisions file)._
 | `lead.move_stage` | project.create | NEW leads.move_stage (stage history timestamps feed turnover days) | missing | crm-pipeline.html:104:2482 |
 | `lead.save_view` | project.view | NEW saved_views.save | missing | crm-pipeline.html:104:7728 |
 | `lead.pipeline_create` | company.settings | NEW pipelines.create | missing | crm-pipeline.html:104:8111 |
-| `lead.export` | report.export | NEW exports.render_table | missing | crm-pipeline.html:104:4997 |
+| `lead.export` | project.view | NEW exports.render_table | missing | crm-pipeline.html:104:4997 |
 
 #### estimate-approve.html: Approve estimate
 _Workflow step page; shares wf-est scripts._
@@ -1423,7 +1447,7 @@ _Workflow step page; shares wf-est scripts._
 | `estimate.record_signature` | estimate.create | NEW estimates.record_signature | missing | estimates.html:31:1772 |
 | `estimate.send` | estimate.create | NEW estimates.send (moves lead to Proposal sent) | missing | estimates.html:25:414 |
 | `estimate.print` | project.view | NEW documents.render_pdf | missing | estimates.html:25:2328 |
-| `estimate.export` | report.export | NEW exports.render_table | missing | estimates.html:31:1937 |
+| `estimate.export` | project.view | NEW exports.render_table | missing | estimates.html:31:1937 |
 
 #### lead-detail.html: Lead
 
@@ -1436,7 +1460,7 @@ _Workflow step page; shares wf-est scripts._
 | `lead.reopen` | project.create | NEW leads.reopen | missing | pages/lead-detail.2.js:8:186 |
 | `lead.attach` | project.create | NEW attachments.add | missing | lead-detail.html:195:1309 |
 | `lead.activity_save` | project.create | NEW activities.save_activity (follow-ups) | missing | lead-detail.html (built by script; no label text found) |
-| `estimate.create` | estimate.create | NEW estimates.create_estimate / request_estimate | missing | pages/lead-detail.3.js:68:290 |
+| `estimate.create` (link, hidden until 3.12b) | estimate.create | NEW estimates.create_estimate / request_estimate | missing | pages/lead-detail.3.js:68:290; opens estimate-new.html |
 
 #### lead-new.html: New lead
 
@@ -1498,7 +1522,7 @@ _Overlaps job-type-fields.html._
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `playbook.get` | ai.use | NEW playbook.get_page | missing | playbook-page.html:90:152 |
+| `playbook.get` | playbook.view | NEW playbook.get_page | missing | playbook-page.html:90:152 |
 | `playbook.save_page` | playbook.rules | NEW playbook.save_page (draft) | missing | playbook-page.html:90:1004 |
 | `playbook.publish` | playbook.rules | NEW playbook.publish | missing | playbook-page.html:90:650 |
 | `playbook.mark_reviewed` | playbook.rules | NEW playbook.mark_reviewed | missing | playbook-page.html:90:1641 |
@@ -1516,8 +1540,92 @@ _Overlaps job-type-fields.html._
 
 | Action | Permission | Service on main | Status | Mockup does it at |
 |---|---|---|---|---|
-| `playbook.list` | ai.use | NEW playbook.list_pages (ai/menu read_playbook_page uses a stand-in) | missing | playbook.html:28:91 |
+| `playbook.list` | playbook.view | NEW playbook.list_pages (ai/menu read_playbook_page uses a stand-in) | missing | playbook.html:28:91 |
 | `playbook.mark_reviewed` | playbook.rules | NEW playbook.mark_reviewed | missing | playbook.html:28:3025 |
+
+### Non-product pages that carry rows
+
+Pages whose class in section A is not `product`. The converter skips them and their rows.
+
+| Page | Class | Why |
+|---|---|---|
+| dashboard-builder.html | duplicate | Near-duplicate of dashboards-view.html; plan section 10 drops it by name (merge into one page with a mode). |
+
+### API-layer actions (called by every page, not listed per page)
+
+These are part of the API layer, not of any one page. They are built in modules/api/actions.py. A page calls them through
+the shared helpers (`shared/api.js`), never directly.
+
+| Action | Permission | Service | Used by |
+|---|---|---|---|
+| `session.capabilities` | - | authz.is_allowed, once per registered action (before sign-in it returns no actions) | every page, through the shared capability helper (wiring plan 3B) |
+| `task.cancel` | - | (API layer: stops a long call between steps) | the shared long-call helper (spike notes 2f) |
+
+### Placements (2026-12-05)
+
+Page moves. The converter's tables hold them (`PAGE_SUB_PHASE`); a test checks this list against the registry.
+
+| Page | From | To | Why |
+|---|---|---|---|
+| inventory-item.html | 3.3 | 3.11 | every action but `item.get` was stock; the stock side is 3.11 (all ten moved with it) |
+| service-job.html | 3.12a | 3.12b | wf-est step page; its parent flow is estimating |
+| service-quote-sign.html | 3.12a | 3.12b | wf-est step page; a signed quote is an estimate |
+| service-settings.html | 3.12a | 3.12b | wf-est step page |
+| jobs.html | 3.10a | 3.3 | owner answer 2: the minimal job record needs a list in 3.3 (`job.list`, `job.export`, `job.update`) |
+| dashboard-builder.html | 3.8 | dropped | duplicate of dashboards-view.html (non-product page) |
+
+Action moves (47): the review's 44 plus owner answer 2's three. A test checks each row's sub-phase against the registry.
+
+| Action | From | To | Why |
+|---|---|---|---|
+| `invoice.save_draft` | 3.3 | 3.6 | invoices are 3.6 |
+| `receipt.record` | 3.3 | 3.6 | receive payment is 3.6 |
+| `customer.print_statements` | 3.3 | 3.6 | statements are 3.6 |
+| `deposit.save` | 3.3 | 3.6 | make a deposit is 3.6 |
+| `estimate.create` | 3.3 | 3.12b | estimates are 3.12b |
+| `estimate.get` | 3.12a | 3.12b | follows the wf-est page move |
+| `estimate.service_quote_sign` | 3.12a | 3.12b | follows the wf-est page move |
+| `pay_run.create_draft` | 3.3 | 3.5 | pay runs are 3.5 |
+| `vendor.request_refund` | 3.3 | 3.5 | refund requests are 3.5 |
+| `pay_run.release_retainage` | 3.3 | 3.10b | retainage is 3.10b |
+| `bank_rec.start` | 3.3 | 3.7 | reconciliation is 3.7 |
+| `transfer.save` | 3.3 | 3.7 | transfers are 3.7 |
+| `bank_account.import` | 3.3 | 3.7 | statement import is 3.7 |
+| `item.receive` | 3.3 | 3.11 | stock side and POs are 3.11 |
+| `item.pull` | 3.3 | 3.11 | stock side |
+| `item.create_po` | 3.3 | 3.11 | POs are 3.11 |
+| `item.get` | 3.3 | 3.11 | follows inventory-item.html |
+| `item.adjust` | 3.3 | 3.11 | follows inventory-item.html |
+| `item.count` | 3.3 | 3.11 | follows inventory-item.html |
+| `item.transfer` | 3.3 | 3.11 | follows inventory-item.html |
+| `item.labels` | 3.3 | 3.11 | follows inventory-item.html |
+| `item.export_ledger` | 3.3 | 3.11 | follows inventory-item.html |
+| `item.attach` | 3.3 | 3.11 | follows inventory-item.html |
+| `change_order.pco_create` | 3.10a | 3.10b | change orders are 3.10b |
+| `pay_app.create` | 3.10a | 3.10b | pay apps are 3.10b |
+| `pay_app.list` | 3.10a | 3.10b | pay apps are 3.10b |
+| `pay_app.print` | 3.10a | 3.10b | pay apps are 3.10b |
+| `pay_app.waiver_request` | 3.10a | 3.10b | pay apps are 3.10b |
+| `po.save_draft` | 3.10a | 3.11 | POs are 3.11 (owner 12/03 answer 8) |
+| `delivery.receive` | 3.10a | 3.11 | deliveries are 3.11 |
+| `pm_home.create_po` | 3.10a | 3.11 | POs are 3.11 |
+| `pm_home.pull_items` | 3.10a | 3.11 | pulls are 3.11 |
+| `pm_home.start_pricing` | 3.10a | 3.12b | estimate action |
+| `pm_home.send_back` | 3.10a | 3.12b | estimate action |
+| `job.log_case` | 3.10a | 3.12a | cases are 3.12a |
+| `job.cancel_contract` | 3.10a | 3.12b | contracts are 3.12b |
+| `po.create_bill` | 3.5 | 3.11 | 'New bill from a PO' is 3.11 (owner 12/03 answer 8) |
+| `bill.match_check` | 3.5 | 3.11 | PO matching and tolerance are 3.11 |
+| `bill.override_match` | 3.5 | 3.11 | PO matching and tolerance are 3.11 |
+| `capture.add_serials` | 3.5 | 3.11 | serials are received stock |
+| `company.create_sample` | 3.1 | 3.9 | plan 3.9: Create sample company |
+| `session.preferences_save` | 3.1 | 3.2 | plan 3.2: the user-preference service |
+| `period.reopen` | 3.8 | 3.4 | 3.4 scope: periods and partial locks (also on period-lock.html) |
+| `period.unlock_area` | 3.8 | 3.4 | 3.4 scope: periods and partial locks (also on period-lock.html) |
+| `job.list` | 3.10a | 3.3 | owner answer 2 |
+| `job.export` | 3.10a | 3.3 | owner answer 2 |
+| `job.update` | 3.10a | 3.3 | owner answer 2 (a minimal status change) |
+
 
 ### Pages with no actions of their own
 
