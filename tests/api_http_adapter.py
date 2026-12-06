@@ -73,7 +73,7 @@ class _Handler(BaseHTTPRequestHandler):
                 events, self.server.events[:] = list(self.server.events), []
             self._send(200, events)
             return
-        relative = self.path.split("?", 1)[0].lstrip("/") or "index.html"
+        relative = self.path.split("?", 1)[0].lstrip("/") or "app.html"
         target = (WEB_DIR / relative).resolve()
         if WEB_DIR.resolve() not in target.parents or not target.is_file():
             self._send(404, b"not found", "text/plain")

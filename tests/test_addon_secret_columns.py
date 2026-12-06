@@ -175,12 +175,15 @@ def test_the_runners_own_failure_is_redacted_the_same_way(company, tmp_path, mon
             raise database.sqlite3.OperationalError("detail that could quote 'lit'")
         return real_execute(conn, sql, *args)
     for frozen, shown in ((True, "(OperationalError)"), (False, "(detail that could quote 'lit')")):
-        monkeypatch.setattr(database.config, "FROZEN", frozen)
-        monkeypatch.setattr(database, "get_connection", _wrapping(database.get_connection, failing))
-        with pytest.raises(database.AddonMigrationError) as raised:
-            database.apply_addon_migrations(company, KEY, folder)
-        assert shown in str(raised.value)
-        monkeypatch.undo()
+        # A context, not monkeypatch.undo(): undo() would also undo the backup_dir fixture's patch of
+        # database.BACKUP_DIR, and the second pass would then write its add-on backup into the real
+        # StrataLedger-dev\Backups folder (the nightly "addon-demo" leak, owner 12/05 16:25).
+        with monkeypatch.context() as patched:
+            patched.setattr(database.config, "FROZEN", frozen)
+            patched.setattr(database, "get_connection", _wrapping(database.get_connection, failing))
+            with pytest.raises(database.AddonMigrationError) as raised:
+                database.apply_addon_migrations(company, KEY, folder)
+            assert shown in str(raised.value)
 
 
 def _wrapping(get_connection, execute):

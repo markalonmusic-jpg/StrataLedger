@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import modules.database as database
+from tests.write_guard import _no_writes_outside_basetemp  # noqa: F401  (autouse: no test writes outside its basetemp)
 
 # The tests never open real database files; every database is built in tmp_path.
 

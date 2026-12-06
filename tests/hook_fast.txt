@@ -28,6 +28,10 @@ tests/test_commit_hook.py
 tests/test_api_bridge_guard.py
 tests/test_api_contract.py
 tests/test_api_dispatcher.py
+tests/test_api_placements.py
+
+# The write guard (autouse in conftest): no test writes outside its base temp folder.
+tests/test_write_guard.py
 
 # Other files that finish quickly (15 s or less in total each).
 tests/ai/test_ai_assistant_post.py

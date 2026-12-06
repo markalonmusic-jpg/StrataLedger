@@ -9,7 +9,7 @@ from modules.api import navigation
 from modules.api.registry import Action
 from modules.services import auth, authz, companies
 from modules.services.errors import NotFoundError
-from modules.services.permissions import PERMISSIONS
+from modules.services.permissions import APPROVE_PERMISSION, PERMISSIONS
 
 
 # --- session.signin --------------------------------------------------------------------------------------------------
@@ -27,7 +27,7 @@ SIGNIN = Action(
     input={"username": "text", "password": "secret"},
     output={"user_id": "id", "username": "str", "first_name": "str", "is_master": "bool",
             "must_change_password": "bool", "backup_codes_prompt": "bool"},
-    handler=signin, pages=("index.html", "login.html"))
+    handler=signin, pages=("app.html", "login.html"))
 
 
 # --- session.capabilities --------------------------------------------------------------------------------------------
@@ -47,6 +47,11 @@ def _allowed(action, call):
     if action.permission == "master":
         return call.user is not None and call.user["is_master"] == 1
     _, company = call.holder.snapshot()
+    if action.permission == "per_document" and company is not None:
+        # The code depends on the request's document type; the page shows the action when the person may approve
+        # any type. The service (approvals.approve / reject) checks the real code for the one request.
+        context = companies.action_context(company)
+        return any(authz.is_allowed(context, code) for code in APPROVE_PERMISSION.values())
     if action.permission in PERMISSIONS and company is not None:
         return authz.is_allowed(companies.action_context(company), action.permission)
     return False
@@ -66,7 +71,7 @@ CAPABILITIES = Action(
     sub_phase="3.1", writes=False, scope="none", password_change_pending_ok=True,
     input={"page": "text"},
     output={"page": "str", "signed_in": "bool", "allowed_actions": ["str"], "live_areas": ["str"]},
-    handler=capabilities, pages=("index.html",))
+    handler=capabilities, pages=("app.html",))
 
 
 # --- company.list ----------------------------------------------------------------------------------------------------
@@ -84,7 +89,7 @@ COMPANY_LIST = Action(
     input={},
     output={"companies": [{"company_id": "id", "company_code": "str", "legal_name": "str",
                            "parent_company_id": "id?"}]},
-    handler=company_list, pages=("index.html",))
+    handler=company_list, pages=("app.html",))
 
 
 # --- task.cancel (long calls; spike notes 2f) -------------------------------------------------------------------------
@@ -97,7 +102,7 @@ TASK_CANCEL = Action(
     name="task.cancel", service="(API layer: stops a long call between steps)", permission="-", sub_phase="3.1",
     writes=False, scope="none", control=True, password_change_pending_ok=True,
     input={"task_id": "text"}, output={"cancelled": "bool"},
-    handler=task_cancel, pages=("index.html",))
+    handler=task_cancel, pages=("app.html",))
 
 
 BUILT = (SIGNIN, CAPABILITIES, COMPANY_LIST, TASK_CANCEL)

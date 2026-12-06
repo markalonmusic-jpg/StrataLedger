@@ -11,7 +11,10 @@ Rows come from two places:
   pages; its sub-phase must not be later than the planned one.
 
 Permission values: "-" (anyone, before sign-in), "signed_in" (any signed-in person), "own" (the person's own
-record), "master" (the Master only), or a code from modules/services/permissions.py, which needs an open company.
+record), "master" (the Master only), "per_document" (the approvals inbox: the service resolves the code from the
+request's document type, so session.capabilities asks the service whether the person may approve any document type),
+or a code from modules/services/permissions.py, which needs an open company. A planned row's permission is always
+one of these (the converter and a test hold it to that).
 Scope says what the dispatcher must have before the handler runs: "none", "session" (signed in; the master
 database) or "company" (a company is open; its file).
 """
@@ -24,7 +27,7 @@ from modules.api import shapes
 SUB_PHASES = ("3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7", "3.8", "3.9",
               "3.10a", "3.10b", "3.11", "3.12a", "3.12b", "3.13")
 SCOPES = ("none", "session", "company")
-SPECIAL_PERMISSIONS = ("-", "signed_in", "own", "master")
+SPECIAL_PERMISSIONS = ("-", "signed_in", "own", "master", "per_document")
 
 
 def sub_phase_order(sub_phase):
@@ -91,6 +94,8 @@ def check_row(action):
             raise ValueError(f"{action.name}: unknown permission {action.permission!r}")
         if action.permission in PERMISSIONS and action.scope != "company":
             raise ValueError(f"{action.name}: a permission code is checked in an open company (scope company)")
+        if action.permission == "per_document" and action.scope != "company":
+            raise ValueError(f"{action.name}: per_document is resolved in an open company (scope company)")
         if action.permission == "-" and action.scope != "none":
             raise ValueError(f"{action.name}: an action anyone may call before sign-in has scope none")
 
@@ -114,9 +119,9 @@ def build(planned_rows, built_actions, page_sub_phases):
     return Registry(MappingProxyType(dict(sorted(rows.items()))), MappingProxyType(dict(page_sub_phases)))
 
 
-# Pages of the app that are not mockup pages, with their sub-phase. index.html is the 3.1-B start page (sign in,
+# Pages of the app that are not mockup pages, with their sub-phase. app.html is the 3.1-B start page (sign in,
 # list companies) until 3.1-C's session screens replace it.
-HOST_PAGES = {"index.html": "3.1"}
+HOST_PAGES = {"app.html": "3.1"}
 
 
 def default_registry():

@@ -20,7 +20,7 @@ from app.host import bridge as bridge_module
 from modules.api.dispatcher import Dispatcher
 
 APP_HOST = bridge_module.APP_HOST
-START_PAGE = "index.html"
+START_PAGE = "app.html"
 WEB_DIR = os.path.join(config.RESOURCE_DIR, "app", "web")
 BOOT_HTML = "<!doctype html><meta charset=\"utf-8\"><title>%s</title><body>Starting...</body>"
 # WebView2 switches (owner 12/05 01:45 item 2; measured in the spike notes' 3.1-B addendum). The environment variable
